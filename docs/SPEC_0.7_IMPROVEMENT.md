@@ -36,7 +36,7 @@
 ### P1-1 影像管線成本過高
 
 - 每一幀都是 IDR（`MaxKeyFrameInterval=1`），平均位元率 48 Mbps。
-- 影像訊框是 JSON，H.264 資料用 base64 編碼（`frames.rs:342`）。base64 增加 33% 流量，兩端各做一次編解碼。
+- 更正（2026-11-26）：初版寫「影像訊框是 JSON 加 base64」，這是錯的。實際傳輸是 `video.rs` 的二進位格式（magic `SSVIDEO1`、定長 header、H.264 Annex B）。`frames.rs:342` 的 base64 只屬於保留給模擬的 `VideoMsg` 型別。
 - Windows 接收器在 CPU 把 NV12 轉 BGRA，再用 GDI `StretchDIBits` 繪製。
 - 結果：固定 1080p30，Wi-Fi 與 60fps 目標無法驗收。
 
@@ -131,11 +131,10 @@ R3 之前不再新增功能。依下列順序執行並記錄到 `hardware-runs/`
 
 ### R5 影像管線（對應 P1-1）
 
-分三步，每步獨立驗收：
+分兩步，每步獨立驗收（初版的「二進位影像訊框」已存在，已刪除）：
 
-1. 二進位影像訊框：定長 header（frame ID、timestamp、flags、長度）＋原始 H.264。用 Capabilities 協商，舊版接收端仍收 JSON。
-2. 改用 P-frame。IDR 觸發條件：串流開始、接收端要求、傳送端丟棄影格之後、每 2 秒一次。
-3. Windows 接收器改用 D3D11 解碼與呈現，移除 CPU 色彩轉換。GDI 路徑保留作為 fallback。
+1. 改用 P-frame。IDR 觸發條件：串流開始、接收端要求、傳送端丟棄影格之後、每 2 秒一次。
+2. Windows 接收器改用 D3D11 解碼與呈現，移除 CPU 色彩轉換。GDI 路徑保留作為 fallback。
 
 驗收：
 
@@ -184,7 +183,7 @@ R3 之前不再新增功能。依下列順序執行並記錄到 `hardware-runs/`
 | 0.7.2 | R3 | 2–3 天 | 是，完整矩陣 |
 | 0.7.3 | R4 | 0.5 天 | 是 |
 | 0.7.4 | R6、R8 | 2–3 天 | 否 |
-| 0.8.x | R5 三步 | 5–8 天 | 是，每步 1 次 |
+| 0.8.x | R5 兩步 | 4–6 天 | 是，每步 1 次 |
 
 估計以單人加代理協作計算，不含等待實機的時間。
 
@@ -220,6 +219,23 @@ R3 之前不再新增功能。依下列順序執行並記錄到 `hardware-runs/`
 5. 執行 `swift test --filter PointerTraceTests`；有 bounce 時 `testRecordedTracesReplayWithoutBounces` 會失敗並列出位置。
 
 已知限制：bounce 檢查只涵蓋「跳回」。「卡在邊界」需要看到實際軌跡後再定義判斷條件。
+
+### 0.7.4 進度（2026-11-26）
+
+| 項目 | 狀態 |
+|---|---|
+| R6.1 `SPEC.md` 只含目前需求、F01–F14 附狀態 | 完成；狀態依 VALIDATION、HARDWARE_ACCEPTANCE、hardware-runs 填寫 |
+| R6.2 `CHANGELOG.md` | 完成 |
+| R6.3 `ARCHITECTURE.md` 依主題重組、`docs/decisions/` | 完成；4 份決策紀錄 |
+| R6.4 `README.md` | 完成 |
+| R6.5 `HARDWARE_ACCEPTANCE.md` 矩陣 | 完成；`dist/windows/` 內的副本在下次封裝前是舊版 |
+| R6.6 `PROTOCOL.md`、crate 說明 | 完成；協定版本常數確實是 0.1，改為明寫它和 App 版本分開 |
+| R8.1 swift-format | 完成；`verify.sh` 與 CI 執行 lint。18 行長字串常值仍超過 120 字元 |
+| R8.2 拆分 `process` | 完成；事件分派、tap 生命週期、指標、鍵盤、捲動 |
+| R8.3 拆分 `AppState` | 未做；6 個 view 直接綁定它，目前無法操作介面驗證，等 R3 實機通過後再做 |
+| R8.4 FFI panic 防護 | 完成盤點；決策見 `decisions/0004-ffi-panic-policy.md`，不改程式 |
+| R8.5 量測 `moveMeanMS` | 待實機 |
+| 單一函式不超過 60 行 | 未達成；格式化後仍有 12 個函式超過，主要是 SwiftUI `body` 與 `AppState` |
 
 ## 5. 非目標
 

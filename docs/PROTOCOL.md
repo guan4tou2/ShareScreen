@@ -1,4 +1,6 @@
-# ShareScreen Protocol（0.1）
+# ShareScreen Protocol
+
+協定版本：`PROTOCOL_CURRENT = (0, 1)`（major 0、minor 1，定義在 `crates/sharescreen-protocol/src/frames.rs`）。協定版本與 App 版本（根目錄 `VERSION`）分開計算；0.3 之後新增的訊息都以能力協商與 optional 欄位加入，沒有提升協定版本。
 
 傳輸分兩路：control/input（可靠、有序）與 video（獨立通道，避免大畫格阻塞
 按鍵釋放）。M2 已提供 TCP + mutual TLS 1.3 控制／輸入通道；M3 另提供已綁定控制 session 的影像通道。
@@ -8,7 +10,7 @@
 
 ```
 control frame: 4-byte LE length (u32) + JSON encoding(Envelope)
-video frame  : 純 JSON bytes（長度由傳輸層訊框決定；上限 6 MiB）
+video frame  : 定長二進位 header + H.264 Annex B（見「M3 Binary Video 與切換」；上限 6 MiB）
 ```
 
 - `MAX_FRAME = 16 KiB`（control），`MAX_FRAME_VIDEO = 6 MiB`。
@@ -35,16 +37,16 @@ video frame  : 純 JSON bytes（長度由傳輸層訊框決定；上限 6 MiB）
 
 Input kind：`MouseMove`、`MouseButton`、`Scroll`、`Key`、`MouseAbsoluteMove`。
 
-Video frame：`frame_id`、`timestamp_ms`、`codec`（僅 `h264`）、`keyframe`、
-`codec_configuration`(SPS/PPS base64)、`data`(base64)。
+協定 crate 內的 `VideoMsg`（`frame_id`、`timestamp_ms`、`codec`、`keyframe`、
+`codec_configuration`、`data`，bytes 以 base64 表示）是早期的 JSON 型別，只供模擬使用。
+實際影像傳輸使用下方「M3 Binary Video 與切換」的二進位格式。
 
 ## 未支援 / 待實作（明示）
 
 - **其他 codec／視訊 JSON**：M3 runtime 使用下述定長 binary framing；早期 VideoMsg JSON 型別保留供模擬，非實際傳輸。
-- **配對 UI**：M2 人工交換公開憑證與核對指紋，Windows 為 CLI；自動發現／圖形化配對仍待完成。
+- **配對**：配對碼流程在獨立的 TCP 53002 listener 上進行，不屬於本文件的控制協定；見 PAIRING.md。人工交換公開憑證保留為進階備援。
 - **序列窗**：僅嚴格遞增，無亂序緩衝。
-- **編碼壓縮**：video payload 以 base64 JSON；若 1080p@60 量測不過門檻，
-  之後協商 CBOR/binary 標記（保留在 capabilities 擴充）。
+- **控制訊息編碼**：控制與輸入訊息是 JSON。影像已使用二進位格式，不經 base64。
 - **未知 type**：serde 標籤層直接拒收。
 
 ## 相容性
@@ -69,7 +71,7 @@ FFI client 額外要求本機控制迴圈存活租約：主 run loop 定期 ss_s
 
 ## M3 Binary Video 與切換
 
-Capabilities.fullscreen_receiver + codecs.h264 表示支援 M3；monitors 可帶 is_internal（true/false/null）。只有已確認外接（false）的 1080p landscape 目標能啟用。
+Capabilities.fullscreen_receiver + codecs.h264 表示支援 M3；monitors 可帶 is_internal（true/false/null）。0.5 起接收目標可以是內建、外接或角色未知的螢幕，由使用者明確選擇，兩端共用目標幾何驗證。
 
 控制訊息：stream-prepare(stream_id,monitor)、stream-ready(stream_id,grant)、stream-presented(stream_id,frame_id)、stream-commit、stream-committed、stream-stop、stream-stopped、stream-failed(stream_id,reason)。所有 Envelope session_id／generation 仍為控制 nonce；stream_id 為每次交易獨立非零 random ID。Late/cancelled ACK 忽略，不能復活交易；有效交易在首幀繪製前不得 commit。
 

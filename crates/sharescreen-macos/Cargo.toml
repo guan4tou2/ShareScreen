@@ -3,7 +3,7 @@ name = "sharescreen-macos"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "ShareScreen macOS 平台 adapter（Flutter/Rust 側共用核心的示範宿主；正式 UI 為 SwiftUI，未在此 crate）"
+description = "ShareScreen macOS 平台 adapter：顯示偵測與權限查詢的 C ABI（正式 UI 為 apps/macos 的 SwiftUI，不在此 crate）"
 
 [lib]
 name = "sharescreen_macos"
