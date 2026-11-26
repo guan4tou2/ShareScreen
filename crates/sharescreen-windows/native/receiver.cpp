@@ -37,7 +37,10 @@ struct Receiver {
     IMFTransform *decoder;
     uint32_t output_w,output_h,pitch;
     uint64_t perf_start,received,painted,converted,overwritten,decode_time,convert_time,paint_time;
-    uint32_t metrics[8];int client_width,client_height;bool metrics_ready;
+    uint32_t metrics[12];int client_width,client_height;bool metrics_ready;
+    // Cursor overlay measurements, guarded by `lock`: updates received, updates
+    // painted, and how long the oldest unpainted update waited.
+    uint64_t cursor_received,cursor_painted,cursor_wait_total,cursor_wait_max,cursor_pending_since;
     // UI-thread-owned canvas. No visible clear until a complete frame is composed.
     HDC canvas;
     HBITMAP canvas_bitmap;
@@ -230,6 +233,9 @@ static LRESULT CALLBACK wndproc(HWND window,UINT msg,WPARAM w,LPARAM l) {
             if(!IsRectEmpty(&r->cursor_drawn))InvalidateRect(window,&r->cursor_drawn,FALSE);
             const auto next=sharescreen::clip_rect(full,client.right-client.left,client.bottom-client.top);
             if(visible&&!next.empty()){RECT area={next.x,next.y,next.x+next.width,next.y+next.height};InvalidateRect(window,&area,FALSE);}
+            // WM_PAINT is the lowest-priority message. Paint now instead of after
+            // whatever else is queued, so the cursor follows the hand.
+            UpdateWindow(window);
             return 0;
         }
         case WM_PAINT: {
@@ -259,6 +265,7 @@ static LRESULT CALLBACK wndproc(HWND window,UINT msg,WPARAM w,LPARAM l) {
             const int picture_width=r->cursor_width,picture_height=r->cursor_height;
             const auto full=sharescreen::cursor_rect(content,r->cursor_x,r->cursor_y,picture_width,picture_height,r->cursor_hot_x,r->cursor_hot_y);
             if(cursor_visible)memcpy(picture,r->cursor_pixels,(size_t)picture_width*picture_height*4);
+            const uint64_t cursor_pending=r->cursor_pending_since;r->cursor_pending_since=0;
             LeaveCriticalSection(&r->lock);
             const auto visible=cursor_visible?sharescreen::clip_rect(full,width,height):sharescreen::CursorRect{0,0,0,0};
             // Blend onto a scratch copy of the canvas, so the canvas stays clean.
@@ -279,6 +286,8 @@ static LRESULT CALLBACK wndproc(HWND window,UINT msg,WPARAM w,LPARAM l) {
             if(presented&&cursor_ready)BitBlt(dc,visible.x,visible.y,visible.width,visible.height,r->patch,0,0,SRCCOPY);
             if(cursor_ready)r->cursor_drawn={visible.x,visible.y,visible.x+visible.width,visible.y+visible.height};
             else SetRectEmpty(&r->cursor_drawn);
+            if(presented&&cursor_pending){const uint64_t waited=perf_us()-cursor_pending;EnterCriticalSection(&r->lock);
+                r->cursor_painted++;r->cursor_wait_total+=waited;r->cursor_wait_max=std::max(r->cursor_wait_max,waited);LeaveCriticalSection(&r->lock);}
             if(presented&&r->pixels){EnterCriticalSection(&r->lock);
                 if(r->painted_id!=r->decoded_id){r->painted++;r->paint_time+=perf_us()-started;}
                 r->painted_id=r->decoded_id;r->client_width=width;r->client_height=height;LeaveCriticalSection(&r->lock);}
@@ -348,7 +357,8 @@ static void notify_cursor(Receiver *r) {
 extern "C" int ss_receiver_cursor(void *handle,int x,int y,int visible) {
     Receiver *r=(Receiver*)handle;if(!r)return 0;
     if(InterlockedCompareExchange(&r->closed,0,0)||InterlockedCompareExchange(&r->stopping,0,0))return 0;
-    EnterCriticalSection(&r->lock);r->cursor_x=x;r->cursor_y=y;r->cursor_visible=visible!=0;LeaveCriticalSection(&r->lock);
+    EnterCriticalSection(&r->lock);r->cursor_x=x;r->cursor_y=y;r->cursor_visible=visible!=0;
+    r->cursor_received++;if(!r->cursor_pending_since)r->cursor_pending_since=perf_us();LeaveCriticalSection(&r->lock);
     notify_cursor(r);return 1;
 }
 extern "C" int ss_receiver_cursor_image(void *handle,const uint8_t *bgra,size_t length,int width,int height,int hot_x,int hot_y) {
@@ -372,6 +382,9 @@ extern "C" int ss_receiver_stats(void *handle,uint32_t *out) {
         r->metrics[4]=bounded(r->painted?r->paint_time/r->painted:0);
         r->metrics[5]=(uint32_t)r->client_width;r->metrics[6]=(uint32_t)r->client_height;
         r->metrics[7]=bounded(r->overwritten*1000000/elapsed);
+        r->metrics[8]=bounded(r->cursor_received*1000000/elapsed);r->metrics[9]=bounded(r->cursor_painted*1000000/elapsed);
+        r->metrics[10]=bounded(r->cursor_painted?r->cursor_wait_total/r->cursor_painted:0);r->metrics[11]=bounded(r->cursor_wait_max);
+        r->cursor_received=r->cursor_painted=r->cursor_wait_total=r->cursor_wait_max=0;
         r->perf_start=now;r->received=r->painted=r->converted=r->overwritten=0;
         r->decode_time=r->convert_time=r->paint_time=0;r->metrics_ready=true;
     }

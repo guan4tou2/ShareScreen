@@ -249,6 +249,10 @@ mod tests {
             width: 1920,
             height: 1080,
             overwritten_fps_milli: 10000,
+            cursor_received_hz_milli: 125_000,
+            cursor_painted_hz_milli: 60_000,
+            cursor_latency_us: 4000,
+            cursor_latency_max_us: 21_000,
         };
         let token = d.ping().unwrap();
         d.pong_with_video(token + 1, None, Some(sample.clone()))

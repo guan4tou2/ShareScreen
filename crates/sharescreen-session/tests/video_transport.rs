@@ -55,6 +55,10 @@ impl VideoBackend for Receiver {
             width: 1920,
             height: 1080,
             overwritten_fps_milli: 9000,
+            cursor_received_hz_milli: 0,
+            cursor_painted_hz_milli: 0,
+            cursor_latency_us: 0,
+            cursor_latency_max_us: 0,
         })
     }
     fn stop(&self) -> Result<(), String> {

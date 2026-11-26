@@ -183,6 +183,16 @@ pub struct VideoStats {
     pub width: u32,
     pub height: u32,
     pub overwritten_fps_milli: u32,
+    /// Cursor overlay (0.8.2): updates received and painted per second, and the
+    /// time from receiving an update to painting it. Zero from older receivers.
+    #[serde(default)]
+    pub cursor_received_hz_milli: u32,
+    #[serde(default)]
+    pub cursor_painted_hz_milli: u32,
+    #[serde(default)]
+    pub cursor_latency_us: u32,
+    #[serde(default)]
+    pub cursor_latency_max_us: u32,
 }
 impl VideoStats {
     pub fn valid(&self) -> bool {
@@ -195,6 +205,10 @@ impl VideoStats {
             && self.decode_us <= 5_000_000
             && self.convert_us <= 5_000_000
             && self.paint_us <= 5_000_000
+            && self.cursor_received_hz_milli <= 10_000_000
+            && self.cursor_painted_hz_milli <= 10_000_000
+            && self.cursor_latency_us <= 60_000_000
+            && self.cursor_latency_max_us <= 60_000_000
     }
 }
 
@@ -521,8 +535,22 @@ mod video_stats_tests {
             width: 1920,
             height: 1080,
             overwritten_fps_milli: 0,
+            cursor_received_hz_milli: 125_000,
+            cursor_painted_hz_milli: 60_000,
+            cursor_latency_us: 3000,
+            cursor_latency_max_us: 20_000,
         };
         assert!(sample.valid());
+        sample.cursor_latency_max_us = u32::MAX;
+        assert!(!sample.valid());
+        sample.cursor_latency_max_us = 0;
+        // A receiver older than the cursor overlay omits the cursor numbers.
+        let old: VideoStats = serde_json::from_str(
+            r#"{"stream_id":1,"received_fps_milli":1,"painted_fps_milli":1,"decode_us":1,"convert_us":1,"paint_us":1,"width":1,"height":1,"overwritten_fps_milli":0}"#,
+        )
+        .unwrap();
+        assert_eq!(old.cursor_received_hz_milli, 0);
+        assert!(old.valid());
         sample.painted_fps_milli = u32::MAX;
         assert!(!sample.valid());
     }

@@ -42,6 +42,11 @@ struct ReceiverPerformance: Decodable {
     let width: UInt32
     let height: UInt32
     let overwritten_fps_milli: UInt32
+    /// Cursor overlay measurements; absent from receivers before 0.8.2.
+    var cursor_received_hz_milli: UInt32? = nil
+    var cursor_painted_hz_milli: UInt32? = nil
+    var cursor_latency_us: UInt32? = nil
+    var cursor_latency_max_us: UInt32? = nil
 }
 struct NetworkSnapshot: Decodable {
     let supported: Bool

@@ -29,8 +29,10 @@ enum CursorOverlay {
         guard display.width > 0, display.height > 0, location.x.isFinite, location.y.isFinite,
             display.contains(location)
         else { return nil }
-        let x = ((location.x - display.minX) / display.width * streamSize.width).rounded(.down)
-        let y = ((location.y - display.minY) / display.height * streamSize.height).rounded(.down)
+        // Multiply before dividing: dividing first loses a pixel to rounding on
+        // some columns, which would repeat one position and skip the next.
+        let x = ((location.x - display.minX) * streamSize.width / display.width).rounded(.down)
+        let y = ((location.y - display.minY) * streamSize.height / display.height).rounded(.down)
         return Position(
             x: Int32(min(streamSize.width - 1, max(0, x))), y: Int32(min(streamSize.height - 1, max(0, y))))
     }
@@ -84,9 +86,11 @@ final class CursorOverlaySender {
     private var polls = 0
     private(set) var isRunning = false
 
-    /// The mouse reports at about 125 Hz; the cursor picture changes far less often.
-    static let interval: TimeInterval = 1.0 / 120
-    static let picturePolls = 6
+    /// Positions normally arrive with each mouse event through `update`. The
+    /// timer is the fallback when no event tap is running, and the clock for
+    /// picture checks: about 20 per second.
+    static let interval: TimeInterval = 1.0 / 60
+    static let picturePolls = 3
 
     init(
         location: @escaping () -> CGPoint?, display: @escaping () -> CGRect,
@@ -120,18 +124,30 @@ final class CursorOverlaySender {
         polls = 0
     }
 
-    /// One step: hide when the cursor left the display, otherwise send the
-    /// picture if it changed and then the position if it changed.
+    /// Timer step: reads the cursor itself and also re-checks the picture.
     func poll() {
         guard isRunning else { return }
+        step(at: location(), checkPicture: polls % Self.picturePolls == 0)
+        polls &+= 1
+    }
+
+    /// Event step: the caller already knows where the cursor is. Sends the
+    /// position at once; the picture is only checked when the cursor arrives.
+    func update(location: CGPoint) {
+        guard isRunning else { return }
+        step(at: location, checkPicture: false)
+    }
+
+    /// Hide when the cursor left the display; otherwise send the picture if it
+    /// changed and then the position if it changed.
+    private func step(at point: CGPoint?, checkPicture: Bool) {
         let bounds = display()
-        guard let point = location(), let position = CursorOverlay.position(location: point, display: bounds) else {
+        guard let point, let position = CursorOverlay.position(location: point, display: bounds) else {
             if sentVisible, let last = sentPosition, sendPosition?(last, false) == true { sentVisible = false }
             return
         }
-        defer { polls &+= 1 }
-        // Check the picture at once when the cursor arrives, then at a lower rate.
-        if !sentVisible || polls % Self.picturePolls == 0 {
+        // Check the picture at once when the cursor arrives, then at the timer's lower rate.
+        if !sentVisible || checkPicture {
             let scale = bounds.width > 0 ? Double(CursorOverlay.streamSize.width / bounds.width) : 1
             if let current = picture(scale), current != sentPicture, sendPicture?(current) == true {
                 sentPicture = current

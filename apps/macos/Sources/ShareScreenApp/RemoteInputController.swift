@@ -80,6 +80,8 @@ final class RemoteInputController {
     var send: (([String: Any]) -> Bool)?
     var onStop: ((String, InputStopDisposition) -> Void)?
     var onRecovery: ((String) -> Void)?
+    /// Native location of each motion event while the Mac owns the pointer.
+    var onMacPointer: ((CGPoint) -> Void)?
     /// Informational only: control continues. Each distinct notice is reported once per start.
     var onNotice: ((String) -> Void)?
     private var reportedNotices = Set<String>()
@@ -384,7 +386,13 @@ final class RemoteInputController {
             notice("此滑鼠按鈕尚未支援，已略過；鍵鼠控制繼續")
             return nil
         }
-        if measuresMotion { return routePointer(type, event) }
+        if measuresMotion {
+            let result = routePointer(type, event)
+            // While the Mac owns the pointer, report where it is with this very
+            // event, so a cursor overlay need not wait for its next poll.
+            if !remote, tap != nil { onMacPointer?(event.location) }
+            return result
+        }
         if !remote {
             trackLocalInput(type, code: code, flags: event.flags)
             return pass

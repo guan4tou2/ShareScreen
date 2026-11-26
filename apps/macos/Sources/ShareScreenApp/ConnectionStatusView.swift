@@ -76,6 +76,15 @@ struct ConnectionStatusView: View {
                         Text(
                             "接收畫布：\(receiver.width)×\(receiver.height) · 解碼：\(Double(receiver.decode_us)/1000,specifier:"%.1f") ms · 色彩轉換：\(Double(receiver.convert_us)/1000,specifier:"%.1f") ms · 顯示：\(Double(receiver.paint_us)/1000,specifier:"%.1f") ms"
                         )
+                        if let received = receiver.cursor_received_hz_milli,
+                            let painted = receiver.cursor_painted_hz_milli,
+                            let wait = receiver.cursor_latency_us, let longest = receiver.cursor_latency_max_us,
+                            received > 0
+                        {
+                            Text(
+                                "游標：Windows 每秒收到 \(Double(received)/1000,specifier:"%.0f") 次 · 重畫 \(Double(painted)/1000,specifier:"%.0f") 次 · 收到至重畫平均 \(Double(wait)/1000,specifier:"%.1f") ms · 最長 \(Double(longest)/1000,specifier:"%.1f") ms"
+                            )
+                        }
                     } else {
                         Text("Windows 處理量測：等待近期樣本／接收端未提供").foregroundStyle(.secondary)
                     }

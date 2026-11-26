@@ -153,6 +153,31 @@ final class CursorOverlayTests: XCTestCase {
         sender.stop()
     }
 
+    func testMouseEventsUpdateThePositionWithoutWaitingForTheTimer() {
+        let recorder = Recorder()
+        var pictures = 0
+        let sender = sender(
+            at: { nil },
+            picture: {
+                pictures += 1
+                return self.picture(1)
+            }, into: recorder)
+        sender.update(location: CGPoint(x: 0, y: -540))
+        XCTAssertTrue(recorder.positions.isEmpty, "nothing before start")
+        sender.start()
+        sender.update(location: CGPoint(x: 0, y: -540))
+        XCTAssertEqual(recorder.positions.map(\.0), [.init(x: 956, y: 540)])
+        XCTAssertEqual(recorder.pictures.count, 1, "the picture goes out when the cursor arrives")
+        for step in 1...50 { sender.update(location: CGPoint(x: Double(step), y: -540)) }
+        XCTAssertEqual(recorder.positions.count, 51, "every event is sent")
+        XCTAssertEqual(pictures, 1, "events never re-render the cursor picture")
+        sender.update(location: CGPoint(x: 50, y: -540))
+        XCTAssertEqual(recorder.positions.count, 51, "an unchanged position is not repeated")
+        sender.update(location: CGPoint(x: 300, y: 300))
+        XCTAssertEqual(recorder.positions.last?.1, false, "leaving the display hides it at once")
+        sender.stop()
+    }
+
     func testOlderSessionLibraryWithoutTheFieldMeansNoOverlay() throws {
         let old = try JSONDecoder().decode(
             VideoSnapshot.self, from: Data(#"{"phase":"ready","stream_id":7,"monitor":"m","error":null}"#.utf8))

@@ -92,7 +92,7 @@ impl VideoBackend for NativeReceiver {
     fn stats(&self) -> Option<sharescreen_protocol::VideoStats> {
         let guard = self.0.lock().ok()?;
         let handle = (*guard)?;
-        let mut values = [0u32; 8];
+        let mut values = [0u32; 12];
         if unsafe { ss_receiver_stats(handle as *mut _, values.as_mut_ptr()) } == 0 {
             return None;
         }
@@ -106,6 +106,10 @@ impl VideoBackend for NativeReceiver {
             width: values[5],
             height: values[6],
             overwritten_fps_milli: values[7],
+            cursor_received_hz_milli: values[8],
+            cursor_painted_hz_milli: values[9],
+            cursor_latency_us: values[10],
+            cursor_latency_max_us: values[11],
         })
     }
     fn supports_cursor(&self) -> bool {

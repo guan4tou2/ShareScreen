@@ -134,8 +134,10 @@ extension AppState {
         sender.sendPicture = { [weak self] picture in self?.session.streamCursorPicture(picture) ?? false }
         sender.start()
         cursorOverlay = sender
+        input.onMacPointer = { [weak sender] location in sender?.update(location: location) }
     }
     func stopCursorOverlay() {
+        input.onMacPointer = nil
         cursorOverlay?.stop()
         cursorOverlay = nil
     }
