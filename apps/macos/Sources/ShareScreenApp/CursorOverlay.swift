@@ -85,6 +85,15 @@ final class CursorOverlaySender {
     private var sentPicture: CursorOverlay.Picture?
     private var polls = 0
     private(set) var isRunning = false
+    /// True while Windows owns the pointer. The Mac cursor is then frozen and
+    /// hidden wherever it left the Mac, which can be on the extension itself;
+    /// drawing it there would show a cursor that no longer follows the hand.
+    var suspended = false {
+        didSet {
+            guard suspended, suspended != oldValue, isRunning else { return }
+            if sentVisible, let last = sentPosition, sendPosition?(last, false) == true { sentVisible = false }
+        }
+    }
 
     /// Positions normally arrive with each mouse event through `update`. The
     /// timer is the fallback when no event tap is running, and the clock for
@@ -118,6 +127,7 @@ final class CursorOverlaySender {
         timer = nil
         if isRunning, sentVisible, let last = sentPosition { _ = sendPosition?(last, false) }
         isRunning = false
+        suspended = false
         sentPosition = nil
         sentVisible = false
         sentPicture = nil
@@ -141,6 +151,8 @@ final class CursorOverlaySender {
     /// Hide when the cursor left the display; otherwise send the picture if it
     /// changed and then the position if it changed.
     private func step(at point: CGPoint?, checkPicture: Bool) {
+        // Retry the hide if it could not be queued when ownership changed.
+        let point = suspended ? nil : point
         let bounds = display()
         guard let point, let position = CursorOverlay.position(location: point, display: bounds) else {
             if sentVisible, let last = sentPosition, sendPosition?(last, false) == true { sentVisible = false }

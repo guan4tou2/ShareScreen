@@ -23,7 +23,10 @@ extension AppState {
         }
         input.onRecovery = { [weak self] reason in self?.connectionMessage = reason }
         input.onNotice = { [weak self] message in self?.connectionMessage = message }
-        input.onOwnership = { [weak self] in self?.remoteOwnership = $0 }
+        input.onOwnership = { [weak self] remote in
+            self?.remoteOwnership = remote
+            self?.cursorOverlay?.suspended = remote
+        }
         do {
             let physical = physicalDisplays
             var native = Dictionary(uniqueKeysWithValues: physical.map { ($0.block.id, $0.bounds) })

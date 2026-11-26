@@ -133,6 +133,7 @@ extension AppState {
         }
         sender.sendPicture = { [weak self] picture in self?.session.streamCursorPicture(picture) ?? false }
         sender.start()
+        sender.suspended = remoteOwnership
         cursorOverlay = sender
         input.onMacPointer = { [weak sender] location in sender?.update(location: location) }
     }

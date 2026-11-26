@@ -178,6 +178,42 @@ final class CursorOverlayTests: XCTestCase {
         sender.stop()
     }
 
+    /// Entering Windows from the extension freezes the Mac cursor on the extension.
+    /// The overlay must disappear at once and stay hidden until the Mac owns the pointer again.
+    func testOverlayIsHiddenWhileWindowsOwnsThePointer() {
+        let recorder = Recorder()
+        let frozen = CGPoint(x: -658, y: -0.5)  // bottom row of the extension, where the cursor left it
+        let sender = sender(at: { frozen }, picture: { self.picture(1) }, into: recorder)
+        sender.start()
+        sender.poll()
+        XCTAssertEqual(recorder.positions.last?.1, true)
+        sender.suspended = true
+        XCTAssertEqual(recorder.positions.count, 2)
+        XCTAssertEqual(recorder.positions.last?.1, false, "hidden the moment Windows takes over")
+        for _ in 0..<10 { sender.poll() }
+        sender.update(location: frozen)
+        XCTAssertEqual(recorder.positions.count, 2, "the frozen cursor is never drawn")
+        sender.suspended = false
+        sender.update(location: CGPoint(x: -600, y: -40))
+        XCTAssertEqual(recorder.positions.last?.1, true, "shown again when the Mac owns the pointer")
+        XCTAssertEqual(recorder.positions.count, 3)
+        sender.stop()
+    }
+
+    func testHideIsRetriedWhenItCouldNotBeQueued() {
+        let recorder = Recorder()
+        let sender = sender(at: { CGPoint(x: 0, y: -540) }, picture: { self.picture(1) }, into: recorder)
+        sender.start()
+        sender.poll()
+        recorder.accept = false
+        sender.suspended = true
+        XCTAssertEqual(recorder.positions.count, 1, "the hide was rejected")
+        recorder.accept = true
+        sender.poll()
+        XCTAssertEqual(recorder.positions.last?.1, false, "and delivered on the next poll")
+        sender.stop()
+    }
+
     func testOlderSessionLibraryWithoutTheFieldMeansNoOverlay() throws {
         let old = try JSONDecoder().decode(
             VideoSnapshot.self, from: Data(#"{"phase":"ready","stream_id":7,"monitor":"m","error":null}"#.utf8))
