@@ -98,6 +98,9 @@ struct ConnectionStatusView: View {
                     Text(
                         "Mac 移動處理：平均 \(app.pointerRoutingStats.moveMeanMS,specifier:"%.2f") ms · 最長 \(Double(app.pointerRoutingStats.moveMaxUS)/1000,specifier:"%.2f") ms"
                     )
+                    Text(
+                        "事件等待處理：最長 \(Double(app.pointerRoutingStats.waitMaxUS)/1000,specifier:"%.0f") ms · 超過 20 ms：\(app.pointerRoutingStats.waitsOver20MS) 次 · 超過 50 ms：\(app.pointerRoutingStats.waitsOver50MS) 次"
+                    )
                     if let input = app.networkSnapshot?.input, app.connectionState == "connected" {
                         Text(
                             "Windows 移動處理：平均 \(Double(input.mean_us)/1000,specifier:"%.2f") ms · 最長 \(Double(input.max_us)/1000,specifier:"%.2f") ms（\(input.samples) 次）"

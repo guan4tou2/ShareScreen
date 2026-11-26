@@ -31,6 +31,8 @@ struct PointerTraceEntry: Codable, Equatable {
     var gain: Double?
     /// A reset that also cleared the fractional pointer-scale remainders.
     var scaleReset: Bool?
+    /// Microseconds the event waited before the event tap callback ran.
+    var waitMicros: UInt32?
     var note: String?
 }
 

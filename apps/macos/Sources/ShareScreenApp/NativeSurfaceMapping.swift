@@ -150,4 +150,14 @@ struct PointerRoutingStats: Equatable {
         moveMaxUS = max(moveMaxUS, us)
     }
     var moveMeanMS: Double { moveSamples == 0 ? 0 : Double(moveTotalUS) / Double(moveSamples) / 1000 }
+    /// How long motion events waited before the event tap callback ran. The tap
+    /// shares the main thread with the interface, so a long wait means something
+    /// else was running there. Counts only; no positions.
+    var waitMaxUS: UInt64 = 0, waitsOver20MS: UInt64 = 0, waitsOver50MS: UInt64 = 0
+    mutating func recordWait(nanoseconds: UInt64) {
+        let us = nanoseconds / 1000
+        waitMaxUS = max(waitMaxUS, us)
+        if us > 20_000 { waitsOver20MS &+= 1 }
+        if us > 50_000 { waitsOver50MS &+= 1 }
+    }
 }

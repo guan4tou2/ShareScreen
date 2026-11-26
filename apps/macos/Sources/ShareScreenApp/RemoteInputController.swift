@@ -80,6 +80,9 @@ final class RemoteInputController {
     var send: (([String: Any]) -> Bool)?
     var onStop: ((String, InputStopDisposition) -> Void)?
     var onRecovery: ((String) -> Void)?
+    /// Nanoseconds the current motion event waited before this callback ran.
+    private var eventWait: UInt64 = 0
+    private var waitMicros: UInt32? { eventWait > 0 ? UInt32(clamping: eventWait / 1000) : nil }
     /// Native location of each motion event while the Mac owns the pointer.
     var onMacPointer: ((CGPoint) -> Void)?
     /// Informational only: control continues. Each distinct notice is reported once per start.
@@ -346,6 +349,9 @@ final class RemoteInputController {
             [CGEventType.mouseMoved, .leftMouseDragged, .rightMouseDragged].contains(type)
             || (remote && type == .otherMouseDragged)
         let started = measuresMotion ? DispatchTime.now().uptimeNanoseconds : 0
+        // Event timestamps use the same monotonic clock. A zero timestamp is unknown.
+        eventWait = measuresMotion && event.timestamp > 0 && started > event.timestamp ? started - event.timestamp : 0
+        if eventWait > 0 { routingStats.recordWait(nanoseconds: eventWait) }
         defer {
             if measuresMotion { routingStats.recordMove(nanoseconds: DispatchTime.now().uptimeNanoseconds - started) }
         }
@@ -367,7 +373,9 @@ final class RemoteInputController {
         if measuresMotion && handoffBarrier.discards(event.timestamp) {
             routingStats.staleMoves &+= 1
             if let trace {
-                trace.append(PointerTraceEntry(event: .stale, sample: sample(type, event), state: routerState))
+                trace.append(
+                    PointerTraceEntry(
+                        event: .stale, sample: sample(type, event), state: routerState, waitMicros: waitMicros))
             }
             return nil
         }
@@ -471,7 +479,8 @@ final class RemoteInputController {
         let traceIndex = trace.flatMap { recorder -> Int? in
             guard !recorder.isFull else { return nil }
             recorder.append(
-                PointerTraceEntry(event: .motion, sample: sample, state: before, decision: outcome.decision))
+                PointerTraceEntry(
+                    event: .motion, sample: sample, state: before, decision: outcome.decision, waitMicros: waitMicros))
             return recorder.entries.count - 1
         }
         switch outcome.decision {
