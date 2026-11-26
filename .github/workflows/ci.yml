@@ -1,0 +1,58 @@
+# ci.yml — 修正精簡版（避免 YAML 錯字）
+name: ci
+
+on: [push, pull_request, workflow_dispatch]
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: cargo build --locked --release -p sharescreen-core -p sharescreen-macos -p sharescreen-session
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: swift build app
+        run: cd apps/macos && swift test
+      - run: bash scripts/check_receiver_geometry.sh
+      - run: python3 scripts/test_build_all.py
+
+  windows:
+    runs-on: windows-latest
+    env:
+      RUSTFLAGS: '-C target-feature=+crt-static'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - run: cargo clippy --workspace --exclude sharescreen-macos --all-targets -- -D warnings
+      - run: cargo test --locked --workspace --exclude sharescreen-macos
+      - run: cargo build --locked --release -p sharescreen-windows --bin sharescreen-windows
+      - run: cargo fetch --locked
+      - name: Package standalone per-user installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/windows/licenses | Out-Null
+          Copy-Item target/release/sharescreen-windows.exe dist/windows/ShareScreenAgent.exe
+          Copy-Item docs/QUICK_START.md,docs/CONNECTION_DETECTION.md,docs/HARDWARE_ACCEPTANCE.md,docs/PAIRING.md,docs/INSTALLATION.md dist/windows/
+          Copy-Item VERSION dist/windows/VERSION.txt
+          python scripts/collect_licenses.py dist/windows/licenses x86_64-pc-windows-msvc
+          $env:SHARESCREEN_SETUP_PAYLOAD = (Resolve-Path dist/windows).Path
+          cargo build --locked --release -p sharescreen-windows --bin sharescreen-setup
+          Copy-Item target/release/sharescreen-setup.exe dist/ShareScreenSetup-Windows-x64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ShareScreen-windows-x64
+          path: |
+            dist/ShareScreenSetup-Windows-x64.exe
+            dist/windows/
+

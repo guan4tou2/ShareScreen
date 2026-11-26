@@ -1,0 +1,21 @@
+fn main() {
+    let version_file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../VERSION");
+    let version = std::fs::read_to_string(&version_file).expect("VERSION");
+    let version = version.trim();
+    assert!(
+        version.len() < 32
+            && version.split('.').count() == 3
+            && version
+                .split('.')
+                .all(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))
+    );
+    println!("cargo:rerun-if-changed={}", version_file.display());
+    println!("cargo:rustc-env=SHARESCREEN_APP_VERSION={version}");
+    cc::Build::new()
+        .file("c/abi_check.c")
+        .include("include")
+        .warnings(true)
+        .compile("ss_abi_check");
+    println!("cargo:rerun-if-changed=c/abi_check.c");
+    println!("cargo:rerun-if-changed=include/sharescreen_session.h");
+}

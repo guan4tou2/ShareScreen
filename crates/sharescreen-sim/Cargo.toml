@@ -1,0 +1,16 @@
+[package]
+name = "sharescreen-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ShareScreen 模擬 CLI：以 loopback 傳輸驅動核心，示範模式切換／拓撲路由／故障復原"
+
+[[bin]]
+name = "sharescreen-sim"
+path = "src/main.rs"
+
+[dependencies]
+sharescreen-core = { path = "../sharescreen-core" }
+sharescreen-protocol = { path = "../sharescreen-protocol" }
+serde = { workspace = true }
+serde_json = { workspace = true }

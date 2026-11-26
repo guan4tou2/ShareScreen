@@ -1,0 +1,420 @@
+//! staticlib C ABI（Swift SessionBridge 已依此綁定；簽名與回傳 JSON
+//! 詳見 `include/sharescreen_session.h`）。
+//!
+//! Handle 規則（明確安全規範）：
+//! - `ss_session_connect` 回 handle 指標（`ss_session_handle_t*`）；
+//!   NULL = 立即失敗（身分／信任／位址不可用）。
+//! - handle 只能傳 connect 回傳之指標（或 NULL）；NULL 回錯誤 JSON
+//!   或 no-op，不 crash。
+//! - `ss_session_free` 對每個 handle 恰好一次；free 之後不得再傳入
+//!   其他函式（raw-pointer handle 的標準 C 規則）。
+//! - `ss_session_string_free` 可安全傳 NULL（no-op）。
+//!
+//! # 個別函式之 Safety
+//! 以上 handle／pointer 規則即各 unsafe fn 的安全性要求。
+#![allow(clippy::missing_safety_doc)]
+
+use std::ffi::{c_char, CStr, CString};
+use std::mem::ManuallyDrop;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde_json::json;
+
+use crate::identity::Identity;
+use crate::input::InputPayload;
+use crate::session::{encode_client_send, Phase, SessionInner, SessionLimits};
+use crate::trust::TrustStore;
+
+const MAX_INPUT_JSON: usize = 8192;
+
+/// Called after the controller stops work on sleep/lock or application exit.
+#[no_mangle]
+pub extern "C" fn ss_session_clear_cached_secrets() {
+    crate::store::clear_default_store_cache();
+}
+
+/// 回傳字串一律由呼叫方以 `ss_session_string_free` 釋放。
+fn to_c(json: String) -> *mut c_char {
+    match CString::new(json) {
+        Ok(c) => c.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+fn fail(token: &str) -> *mut c_char {
+    to_c(json!({"ok": false, "error": token}).to_string())
+}
+
+/// # Safety
+/// `p` 必須為呼叫方持有的合法 `const char*`（或 NULL）。
+unsafe fn opt_str<'a>(p: *const c_char) -> Option<&'a str> {
+    if p.is_null() {
+        None
+    } else {
+        CStr::from_ptr(p).to_str().ok()
+    }
+}
+
+/// 借用 FFI handle（不改 Arc 計數；呼叫棧內有效）。
+fn inner_of(handle: *mut SessionInner) -> Arc<SessionInner> {
+    let borrowed = ManuallyDrop::new(unsafe { Arc::from_raw(handle) });
+    Arc::clone(&borrowed)
+}
+
+// ─── 身分與信任 ───────────────────────────────────────────────────
+
+/// 建立（或載入）身分；私鑰走 Keychain/DPAPI，只輸出指紋與憑證路徑。
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_init_identity(directory: *const c_char) -> *mut c_char {
+    let Some(dir) = (unsafe { opt_str(directory) }) else {
+        return fail("null-argument");
+    };
+    let path = PathBuf::from(dir);
+    match Identity::create_or_load(&path, crate::store::default_store()) {
+        Ok(identity) => {
+            let cert = crate::identity::cert_path(&path);
+            let cert = std::fs::canonicalize(&cert)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| cert.to_string_lossy().into_owned());
+            to_c(
+                json!({
+                    "ok": true,
+                    "fingerprint": identity.fingerprint_hex,
+                    "certificate_path": cert,
+                })
+                .to_string(),
+            )
+        }
+        Err(e) => fail(&format!("{e}")),
+    }
+}
+
+/// 以人核對過的 SHA-256 釘選對端公開憑證（PEM 路徑）；
+/// 原子寫 `trust/<fingerprint>.pem`，可撤銷。
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_trust(
+    directory: *const c_char,
+    certificate: *const c_char,
+    fingerprint: *const c_char,
+) -> *mut c_char {
+    let Some(dir) = (unsafe { opt_str(directory) }) else {
+        return fail("null-argument");
+    };
+    let Some(cert_path) = (unsafe { opt_str(certificate) }) else {
+        return fail("null-argument");
+    };
+    let Some(expected) = (unsafe { opt_str(fingerprint) }) else {
+        return fail("null-argument");
+    };
+    let Ok(pem) = std::fs::read_to_string(cert_path) else {
+        return fail("peer-certificate-unreadable");
+    };
+    let Ok(store) = TrustStore::open(&PathBuf::from(dir)) else {
+        return fail("trust-directory-unavailable");
+    };
+    match store.add_with_expected_sha256(&pem, expected) {
+        Ok(fp) => {
+            let stored = store.stored_pem_path(&fp);
+            let stored = std::fs::canonicalize(&stored)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| stored.to_string_lossy().into_owned());
+            to_c(json!({"ok": true, "fingerprint": fp, "certificate_path": stored}).to_string())
+        }
+        Err(e) => fail(&format!("{e}")),
+    }
+}
+
+/// 撤銷信任指紋；serve 端逐 inbound frame 動態檢查，撤銷最慢一個
+/// 心跳週期內生效並釋放輸入。
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_revoke(
+    directory: *const c_char,
+    fingerprint: *const c_char,
+) -> *mut c_char {
+    let Some(dir) = (unsafe { opt_str(directory) }) else {
+        return fail("null-argument");
+    };
+    let Some(fp) = (unsafe { opt_str(fingerprint) }) else {
+        return fail("null-argument");
+    };
+    let Ok(store) = TrustStore::open(&PathBuf::from(dir)) else {
+        return fail("trust-directory-unavailable");
+    };
+    match store.revoke(fp) {
+        Ok(removed) => to_c(json!({"ok": true, "revoked": removed}).to_string()),
+        Err(e) => fail(&format!("{e}")),
+    }
+}
+
+// ─── session ──────────────────────────────────────────────────────
+
+/// 開始連線（非阻塞）：回 handle 或 NULL（立即失敗）；
+/// 狀態由 `ss_session_status` 查詢（connecting → connected／error）。
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_connect(
+    directory: *const c_char,
+    address: *const c_char,
+) -> *mut SessionInner {
+    let Some(dir) = (unsafe { opt_str(directory) }) else {
+        return std::ptr::null_mut();
+    };
+    let Some(address) = (unsafe { opt_str(address) }) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(identity) = Identity::load(&PathBuf::from(dir), crate::store::default_store()) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(trust) = TrustStore::open(&PathBuf::from(dir)) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(pins) = trust.pinned_leaf_fingerprints() else {
+        return std::ptr::null_mut();
+    };
+    if pins.is_empty() {
+        return std::ptr::null_mut();
+    }
+    match crate::client::connect(identity, pins, address, SessionLimits::default()) {
+        Ok(inner) => {
+            *inner.local_poll.lock().unwrap() = Some(std::time::Instant::now());
+            Arc::into_raw(inner) as *mut SessionInner
+        }
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// 查詢狀態 JSON。NULL handle → 明確錯誤 JSON，不 crash。
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_status(handle: *mut SessionInner) -> *mut c_char {
+    if handle.is_null() {
+        return fail("null-handle");
+    }
+    let inner = inner_of(handle);
+    *inner.local_poll.lock().unwrap() = Some(std::time::Instant::now());
+    to_c(inner.status_json())
+}
+
+/// 送出輸入（try_send，非阻塞）。隊列滿載／未驗證／斷線立即回錯誤。
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_send(
+    handle: *mut SessionInner,
+    input_json: *const c_char,
+) -> *mut c_char {
+    if handle.is_null() || input_json.is_null() {
+        return fail("null-handle");
+    }
+    let inner = inner_of(handle);
+    let Some(json) = (unsafe { opt_str(input_json) }) else {
+        return fail("invalid-input-json");
+    };
+    if json.len() > MAX_INPUT_JSON {
+        return fail("input-too-large");
+    }
+    if !matches!(inner.phase(), Phase::Connected { .. }) {
+        return fail("not-connected");
+    }
+    match serde_json::from_str::<InputPayload>(json) {
+        Ok(payload) => match encode_client_send(&inner, &payload) {
+            Ok(()) => to_c(json!({"ok": true, "queued": true}).to_string()),
+            Err(e) => fail(&format!("{e}")),
+        },
+        Err(_) => fail("invalid-input-json"),
+    }
+}
+
+/// 停止（idempotent）：斷線、server 端釋放輸入；handle 之後仍可
+/// 查 status，直到 `ss_session_free`。
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_stop(handle: *mut SessionInner) {
+    if handle.is_null() {
+        return;
+    }
+    inner_of(handle).teardown(Phase::Disconnected {
+        reason: Some("stopped".into()),
+    });
+}
+
+/// free handle：恰好一次（NULL no-op）。
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_free(handle: *mut SessionInner) {
+    if handle.is_null() {
+        return;
+    }
+    let inner = unsafe { Arc::from_raw(handle) };
+    inner.teardown(Phase::Disconnected {
+        reason: Some("freed".into()),
+    });
+    drop(inner);
+}
+
+/// # Safety
+/// 必須只傳本 crate 之前回傳的指標（或 NULL）。
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_string_free(pointer: *mut c_char) {
+    if !pointer.is_null() {
+        drop(unsafe { CString::from_raw(pointer) });
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ss_stream_prepare(
+    handle: *mut SessionInner,
+    monitor: *const c_char,
+) -> *mut c_char {
+    if handle.is_null() {
+        return fail("null-handle");
+    }
+    let Some(monitor) = opt_str(monitor) else {
+        return fail("null-monitor");
+    };
+    match crate::video::prepare(&inner_of(handle), monitor.into()) {
+        Ok(id) => to_c(json!({"ok":true,"stream_id":id}).to_string()),
+        Err(e) => fail(&e.to_string()),
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn ss_stream_stop(handle: *mut SessionInner) -> *mut c_char {
+    if handle.is_null() {
+        return fail("null-handle");
+    }
+    match crate::video::stop(&inner_of(handle)) {
+        Ok(()) => to_c(json!({"ok":true}).to_string()),
+        Err(e) => fail(&e),
+    }
+}
+pub struct VideoSender {
+    inner: Arc<SessionInner>,
+    stream: u64,
+}
+#[no_mangle]
+pub unsafe extern "C" fn ss_video_sender_create(
+    handle: *mut SessionInner,
+    stream: u64,
+) -> *mut VideoSender {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let inner = inner_of(handle);
+    if inner.video.status().stream_id != stream || inner.is_breaking_down() {
+        return std::ptr::null_mut();
+    }
+    Box::into_raw(Box::new(VideoSender { inner, stream }))
+}
+#[no_mangle]
+pub unsafe extern "C" fn ss_video_sender_frame(
+    sender: *mut VideoSender,
+    data: *const u8,
+    length: usize,
+    frame: u64,
+) -> i32 {
+    if sender.is_null() || data.is_null() || length == 0 || length > crate::video::MAX_VIDEO {
+        return 0;
+    }
+    let sender = &*sender;
+    if sender.inner.is_breaking_down() || sender.inner.video.status().stream_id != sender.stream {
+        return 0;
+    }
+    sender
+        .inner
+        .video
+        .submit(frame, std::slice::from_raw_parts(data, length).to_vec())
+        .is_ok()
+        .into()
+}
+#[no_mangle]
+pub unsafe extern "C" fn ss_video_sender_free(sender: *mut VideoSender) {
+    if !sender.is_null() {
+        drop(Box::from_raw(sender));
+    }
+}
+
+// Main-loop-owned handle; its task owns a separate result Arc. Free aborts the read-only probe.
+struct LinkProbeHandle {
+    result: Arc<std::sync::Mutex<Option<serde_json::Value>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+#[no_mangle]
+pub unsafe extern "C" fn ss_link_probe_start(
+    handle: *mut SessionInner,
+    address: *const c_char,
+) -> *mut std::ffi::c_void {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Some(address) = opt_str(address).and_then(|s| s.parse::<std::net::SocketAddr>().ok())
+    else {
+        return std::ptr::null_mut();
+    };
+    Arc::increment_strong_count(handle);
+    let inner = Arc::from_raw(handle);
+    let result = Arc::new(std::sync::Mutex::new(None));
+    let output = result.clone();
+    let task = crate::session::runtime::shared().spawn(async move {
+        let reply = match crate::link_probe::probe(inner, address).await {
+            Ok(reply) => reply,
+            Err(e) => json!({"ok":false,"state":"error","error":e}),
+        };
+        *output.lock().unwrap() = Some(reply);
+    });
+    Box::into_raw(Box::new(LinkProbeHandle { result, task })).cast()
+}
+#[no_mangle]
+pub unsafe extern "C" fn ss_link_probe_status(handle: *mut std::ffi::c_void) -> *mut c_char {
+    if handle.is_null() {
+        return fail("null-probe");
+    }
+    let probe = &*handle.cast::<LinkProbeHandle>();
+    to_c(
+        probe
+            .result
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or(json!({"state":"checking"}))
+            .to_string(),
+    )
+}
+#[no_mangle]
+pub unsafe extern "C" fn ss_link_probe_free(handle: *mut std::ffi::c_void) {
+    if !handle.is_null() {
+        let probe = Box::from_raw(handle.cast::<LinkProbeHandle>());
+        probe.task.abort();
+    }
+}
+
+/// Read-only probe of a Bonjour-advertised address; pin must already exist in local trust.
+#[no_mangle]
+pub unsafe extern "C" fn ss_discovery_probe_start(
+    directory: *const c_char,
+    address: *const c_char,
+    fingerprint: *const c_char,
+) -> *mut std::ffi::c_void {
+    let (Some(dir), Some(address), Some(expected)) = (
+        opt_str(directory),
+        opt_str(address).and_then(|s| s.parse::<std::net::SocketAddr>().ok()),
+        opt_str(fingerprint),
+    ) else {
+        return std::ptr::null_mut();
+    };
+    let dir = PathBuf::from(dir);
+    let identity = match Identity::load(&dir, crate::store::default_store()) {
+        Ok(i) => i,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let pins = match TrustStore::open(&dir).and_then(|s| s.pinned_leaf_fingerprints()) {
+        Ok(p) => p,
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let expected = expected.to_ascii_lowercase();
+    let result = Arc::new(std::sync::Mutex::new(None));
+    let output = result.clone();
+    let task = crate::session::runtime::shared().spawn(async move {
+        let reply =
+            match crate::link_probe::discovery_probe(identity, pins, address, expected).await {
+                Ok(v) => v,
+                Err(e) => json!({"ok":false,"state":"error","error":e}),
+            };
+        *output.lock().unwrap() = Some(reply);
+    });
+    Box::into_raw(Box::new(LinkProbeHandle { result, task })).cast()
+}

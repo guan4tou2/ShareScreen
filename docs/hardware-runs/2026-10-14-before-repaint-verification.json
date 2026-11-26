@@ -1,0 +1,17 @@
+{
+  "version": "0.5.2-dev",
+  "packages": {
+    "ShareScreen-Mac.dmg": {
+      "bytes": 9338969,
+      "sha256": "bc61ad803ff5ac87ced77261ce44402b034886f321c722262026328c5088f6f9"
+    },
+    "ShareScreenSetup-Windows-x64.exe": {
+      "bytes": 5914624,
+      "sha256": "174eb7363c15574412ef6e254f2afd456f809f065594adafab3fb7776219194d"
+    },
+    "ShareScreenAgent-Windows-x64.zip": {
+      "bytes": 2321562,
+      "sha256": "b6ccb9a6f2076a3eef30766afc977c8de31f2d626c10edb91644a902d99014ad"
+    }
+  }
+}

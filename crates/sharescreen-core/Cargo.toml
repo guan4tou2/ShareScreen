@@ -1,0 +1,16 @@
+[package]
+name = "sharescreen-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ShareScreen 共用核心：拓撲、模式狀態機、租約與設定（不依賴 UI／網路／OS API）"
+
+[lib]
+name = "sharescreen_core"
+path = "src/lib.rs"
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }

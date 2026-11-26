@@ -1,0 +1,23 @@
+{
+  "date": "2026-10-15",
+  "version": "0.5.7-dev",
+  "scope": "Synthetic in-process Mac route only; not OS event capture, network, Windows injection or visual latency.",
+  "baseline_before_change": {
+    "steps": 3000,
+    "legacy_total_ms": 65.358958,
+    "legacy_us_per_step": 21.78631933333333
+  },
+  "same_run_comparison": [
+    {
+      "steps": 3000,
+      "legacy_total_ms": 64.361666,
+      "legacy_us_per_step": 21.453888666666664
+    },
+    {
+      "steps": 3000,
+      "prepared_total_ms": 0.121667,
+      "prepared_us_per_step": 0.04055566666666667
+    }
+  ],
+  "interpretation": "Legacy route is already microseconds, so this optimization alone does not establish the Windows stutter cause. Real Windows handling telemetry and user interaction remain required."
+}

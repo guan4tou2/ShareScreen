@@ -1,0 +1,116 @@
+# ShareScreen Protocol（0.1）
+
+傳輸分兩路：control/input（可靠、有序）與 video（獨立通道，避免大畫格阻塞
+按鍵釋放）。M2 已提供 TCP + mutual TLS 1.3 控制／輸入通道；M3 另提供已綁定控制 session 的影像通道。
+**在加密配對完成前，任何非 loopback 輸入注入皆為禁止**。
+
+## Frame 形式
+
+```
+control frame: 4-byte LE length (u32) + JSON encoding(Envelope)
+video frame  : 純 JSON bytes（長度由傳輸層訊框決定；上限 6 MiB）
+```
+
+- `MAX_FRAME = 16 KiB`（control），`MAX_FRAME_VIDEO = 6 MiB`。
+- `Envelope.protocol = [major, minor]`；major 不同或 minor > 本端即拒：
+  `ProtocolError::VersionMismatch`。
+- `seq` 單調遞增；低於或等於最後接受值→ `ProtocolError::Sequence`（防重放）。
+- `session_id`／`generation` 由配對協商與 reducer 維護；過期
+  generation 的回覆由核心 reducer 忽略並留 note。
+
+## Message set
+
+| type | 說明 |
+|---|---|
+| `hello` | 開場：公開 ID 指紋、app version |
+| `capabilities` | max_protocol、codecs(H264)、receiver、virtual_display、權限狀態 |
+| `prepare-mode` | 請求切換至 Mac 延伸桌面；width/height/fps |
+| `ready` | 對端就緒（附 generation） |
+| `commit-mode` | 首幀確認後提交 |
+| `abort` | 回滾通知（reason token） |
+| `heartbeat` | t_ms |
+| `input` | 輸入事件（generation 綁定） |
+| `release-all` | 釋放所有注入 |
+| `error` | code（英文 token）+ message（不得含機密） |
+
+Input kind：`MouseMove`、`MouseButton`、`Scroll`、`Key`、`MouseAbsoluteMove`。
+
+Video frame：`frame_id`、`timestamp_ms`、`codec`（僅 `h264`）、`keyframe`、
+`codec_configuration`(SPS/PPS base64)、`data`(base64)。
+
+## 未支援 / 待實作（明示）
+
+- **其他 codec／視訊 JSON**：M3 runtime 使用下述定長 binary framing；早期 VideoMsg JSON 型別保留供模擬，非實際傳輸。
+- **配對 UI**：M2 人工交換公開憑證與核對指紋，Windows 為 CLI；自動發現／圖形化配對仍待完成。
+- **序列窗**：僅嚴格遞增，無亂序緩衝。
+- **編碼壓縮**：video payload 以 base64 JSON；若 1080p@60 量測不過門檻，
+  之後協商 CBOR/binary 標記（保留在 capabilities 擴充）。
+- **未知 type**：serde 標籤層直接拒收。
+
+## 相容性
+
+- 版本檢查做在 encode 與 decode 兩端。
+- 新增欄位一律 optional（serde default），舊端可安全跳讀；移除欄位或
+  改變型別視為 major bump。
+
+## M2 Session 規則
+
+TLS 僅允許 1.3；雙端釘選 SHA-256 葉憑證，仍透過 rustls/ring 驗證握手簽章。自簽憑證模式不另外強制 DNS 名稱或有效期；人工核對與撤銷為信任依據。
+
+client Hello 帶隨機非零 u64 session nonce；server 驗證 public_id 等於 TLS peer 指紋，回 Hello 與 Capabilities。M2 的 Envelope session_id／generation 及 InputEvent.generation 均等於此 nonce；不同即關閉 session。seq 嚴格遞增，統一由單一 writer 按實際寫出順序產生，包含心跳。
+
+Capabilities 帶 `monitors: [{id,name,x,y,width,height,scale}]`，x/y 為 Windows 原生 desktop 像素原點，width/height 為實體像素；scale 為百分比。Mac 以 scale 轉換排列邏輯尺寸，傳輸 move 為選取 monitor 的本地像素。
+
+心跳每 1 秒；3 秒未收到 frame 撤銷 session。client DNS／TCP／TLS／應用握手共限 5 秒；Agent TLS 與應用握手亦共限 5 秒。header 讀取有固定期限，body 收齊限 2 秒（不因每次收到片段而延長），寫出單幀限 2 秒。控制 frame 16KiB、送出佇列 256 項；滿載撤銷 session，不丟棄 key-up 後繼續。
+
+M2 只接受 Hello、Capabilities、Heartbeat、Input、ReleaseAll、Error 的角色合法子集；M3 runtime 使用下述 Stream* 訊息；早期 PrepareMode／Ready／CommitMode 型別仍未接線。輸入越界、未選取 monitor、序號重播、未知訊息、錯誤 session／generation、後端注入失敗均撤銷控制。ReleaseAll 清除 monitor 選取，下一輪必須先送有效 move。
+
+FFI client 額外要求本機控制迴圈存活租約：主 run loop 定期 ss_session_status 續租；3 秒未續租撤銷 session，即使背景 TLS 收送仍正常也不能維持遠端輸入。
+
+## M3 Binary Video 與切換
+
+Capabilities.fullscreen_receiver + codecs.h264 表示支援 M3；monitors 可帶 is_internal（true/false/null）。只有已確認外接（false）的 1080p landscape 目標能啟用。
+
+控制訊息：stream-prepare(stream_id,monitor)、stream-ready(stream_id,grant)、stream-presented(stream_id,frame_id)、stream-commit、stream-committed、stream-stop、stream-stopped、stream-failed(stream_id,reason)。所有 Envelope session_id／generation 仍為控制 nonce；stream_id 為每次交易獨立非零 random ID。Late/cancelled ACK 忽略，不能復活交易；有效交易在首幀繪製前不得 commit。
+
+第二條 TLS 的第一個控制 frame 為 video-open，seq=1、相同控制 nonce／generation，帶 stream_id 和 64-hex 一次性 grant。TLS peer fingerprint 必須與控制端完全相同，即使另一裝置也在信任清單仍拒絕。拒絕影像握手不影響正常控制連線。
+
+```
+8 bytes  magic "SSVIDEO1"
+8 bytes  stream_id (LE u64)
+8 bytes  frame_id  (LE u64)
+4 bytes  body_length (LE u32)
+N bytes  H.264 Annex B (SPS + PPS + IDR)
+```
+
+影格最多 6MiB，frame ID 嚴格增加，限制到 i64::MAX/333333 以安全映射 Windows sample time。frame_id=0/body_length=0 為影像 keepalive，其他空 body 不接受。Header 3 秒、body 與 write 2 秒固定期限；prepare 後 8 秒未繪製首幀回滾。靜態桌面可持續 keepalive，不累積重複畫面。
+
+所有畫面獨立解碼，最新單槽可替換舊 IDR。只有繪製後發送 stream-presented，client 才 commit；server 回 stream-committed 後，Mac 才啟用新的 input binding。正常 stop 確認關閉視窗後回 stream-stopped。控制斷線關閉兩路；影像單獨失效以 stream-failed 回報並還原 Windows。
+
+## 連線診斷協商
+
+Hello.body.network_diagnostics 與 Capabilities.body.network_diagnostics 缺省 false；Capabilities.network 可缺省 null。MonitorInfo.connector 缺省 null，為 OS 訊號類型。新 client 與舊 Agent 只使用既有心跳，不送未協商的新訊息。
+
+- LinkPing `{token:u64}` / LinkPong `{token:u64,network:NetworkInventory|null,video_stats?:VideoStats}`：沿用控制通道 seq、nonce/generation、防重播與上限。Server 回應 read-only inventory，Client 只接受自己 pending token 的資料。
+- LinkProbe / LinkProbeAck `{public_id:SHA256}`：在獨立已驗證 TLS 首幀中使用，seq=1、非零獨立 session_id、generation=session_id；ACK 必須同值、同指紋。不能混入既有控制管線。此連線不建立控制權或模式。
+- NetworkInventory：adapters `{id,name,kind,up,addresses,link_speed_bps}`、listeners（完整 IP:port）、error（可為 null）。kind 限 wifi/ethernet/thunderbolt/other，不按 label 猜測。JSON inventory≤10KiB，最多 16 介面、8 IP/介面、8 listeners；listener 不能 wildcard／multicast／port 0／hostname。地址為觀察值，是否可達仍需驗證。
+
+新變體使用前需能力協商，不提升既有 protocol (0,1)。未協商／錯誤角色的 Ping/Pong 拒絕；失配／晚到的 Pong 不更新樣本。Probe 的連線數量限制與讀寫期限沿用 Agent，應用層查詢上限三秒。
+
+## M4 探索與顯示器 metadata
+
+MonitorInfo 新增 optional stable_id，預設 None 保持舊訊息相容；同一回報中的重複 stable_id 清除。事件仍以本次 monitor id 定位，stable_id 僅用於排列／目標重新綁定。
+
+LinkProbeAck 可帶 optional NetworkInventory，沿用 10KiB inventory 與 16KiB control 限制。已知路徑 probe 仍需最近 60 秒由活躍原 peer 宣告；discovery probe 是另一入口，只允許已在 trust pin 集合中的 expected leaf 及 private／link-local IPv4（loopback 供測試），TLS client pin 縮為該 leaf。兩者都使用獨立 nonce／generation／seq=1，不發 Hello、不取得控制 lease、不影響活躍輸入。
+
+DNS-SD _sharescreen._tcp.local 廣播 full public fp、pv、SRV port 與 A 位址。這是未驗證 hint，不能取代 PEM 信任、不能把廣播中的 fingerprint 自動加入 TrustStore。Windows 僅在已建立 listener 的介面公告，停止／地址更新送 TTL 0 goodbye。Mac 最多 16 個 service／每個 8 位址，不掃描 IP 範圍。
+
+Guardian JSON IPC 為本機匿名 pipe，不是區網協定。每筆最多 4096 bytes，Request 包含 seq 與 tagged command，Reply 原樣確認 seq；Pulse 500ms、失聯 3 秒永久撤銷、回覆 2 秒超時。SendInput 僅由 guardian 執行，held set 不由 network worker 的退出清理負責。詳細見 M4_IMPLEMENTATION.md。
+
+VideoStats 為可省略數字量測：stream_id、received_fps_milli／painted_fps_milli／overwritten_fps_milli、decode_us／convert_us／paint_us、width／height。stream_id 非零、尺寸 1..32768、影格率最高 1000 fps、分段均值最高 5 秒；不合理統計忽略，不影響輸入授權。統計只由目前 active receiver 提供，沿用認證控制通道與 LinkPong token／seq 驗證，不包含影像或輸入事件。
+
+### 0.5.7 optional pointer handoff and telemetry
+
+`release-all.body.returning_to_mac` defaults to false and is omitted when false. `release_all` FFI accepts the same flag. Only true during a normal ownership return; after a successful release and only with the session's active receiver, the native backend may park its pointer under that receiver. Emergency releases, teardown, missing/inactive receiver do not park. Older receivers ignore the added field; deploy both ends for the new behavior.
+
+`link-pong.body.input_stats` is optional: successful inbound mouse-move handling sample count (1–512), mean/max microseconds (mean ≤ max ≤ 2,000,000). Bounded last-two-second samples include protocol/trust/guard/native injection, no coordinates or key data. Measurements bind to a matching pending probe and expire after three seconds. No changes to sequence, nonce, trust checks, input order or queue limits.

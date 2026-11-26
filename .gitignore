@@ -1,0 +1,8 @@
+/target/
+/apps/macos/.build/
+/dist/
+.DS_Store
+*.db
+*.db-shm
+*.db-wal
+*.log

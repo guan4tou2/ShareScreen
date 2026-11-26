@@ -1,0 +1,73 @@
+import Foundation
+
+struct WorkspaceIssue:Equatable {
+    let title:String,detail:String,action:String
+    static func explain(_ raw:String)->Self? {
+        let value=raw.lowercased()
+        if value.contains("handshake-timeout") {
+            return Self(title:"Windows 尚未完成安全連線",detail:"請確認 Windows 已解鎖並啟動共享。可先重試；若持續失敗，再於 Windows 停止並重新啟動共享。",action:"重試連線")
+        }
+        if value.contains("first-frame") {
+            return Self(title:"尚未收到延伸桌面的第一張畫面",detail:"連線可能仍正常。請確認 Windows 已解鎖，再重試延伸模式；尚未成功前不會切換畫面。",action:"重試延伸模式")
+        }
+        if value.contains("身分不同") || value.contains("trust") || value.contains("fingerprint") || value.contains("certificate") {
+            return Self(title:"電腦身分無法確認",detail:"請核對已配對的電腦。身分不同時不會自動重試或接管輸入。",action:"查看配對設定")
+        }
+        if value.contains("heartbeat") || value.contains("transport:") || value.contains("write-failed") || value.contains("connect-timeout") {
+            return Self(title:"與 Windows 的連線中斷",detail:"輸入已釋放。請確認兩台電腦與線路就緒，再重試；已開啟自動連線時會尋找原本的電腦。",action:"重試連線")
+        }
+        return nil
+    }
+}
+
+struct AppRelease:Equatable,Comparable {
+    let major:Int,minor:Int,patch:Int
+    init?(_ raw:String?) {
+        guard let raw,raw.count<=40 else{return nil}
+        let numbers=raw.hasSuffix("-dev") ? String(raw.dropLast(4)):raw
+        let parts=numbers.split(separator:".",omittingEmptySubsequences:false)
+        guard parts.count==3,parts.allSatisfy({!$0.isEmpty && $0.utf8.allSatisfy{(48...57).contains($0)}}),
+              let a=Int(parts[0]),let b=Int(parts[1]),let c=Int(parts[2]),max(a,b,c)<1_000_000 else{return nil}
+        major=a;minor=b;patch=c
+    }
+    static func <(a:Self,b:Self)->Bool {(a.major,a.minor,a.patch)<(b.major,b.minor,b.patch)}
+    var label:String {"\(major).\(minor).\(patch)"}
+}
+
+enum RecoveryPolicy {
+    static func retryable(_ error:String?)->Bool {
+        guard let error else{return true}
+        let value=error.lowercased()
+        if ["trust","certificate","fingerprint","protocol","revok","locked","environment","backend"].contains(where:value.contains) {return false}
+        return ["heartbeat","transport:","write-failed","handshake-timeout","connect-timeout","peer-closed"].contains(where:value.contains)
+    }
+}
+
+enum SpeedPreset:String,CaseIterable,Identifiable {
+    case slow="慢",standard="標準",fast="快"
+    var id:String {rawValue}
+    var pointer:Double {switch self {case .slow:return 1;case .standard:return 1.5;case .fast:return 2.2}}
+    var scroll:Double {switch self {case .slow:return 0.25;case .standard:return 0.5;case .fast:return 0.8}}
+}
+
+struct DisplayPassage:Identifiable {
+    let first:String,second:String
+    let x1:Double,y1:Double,x2:Double,y2:Double
+    var id:String {first+"|"+second}
+    static func shared(_ blocks:[AppState.Block])->[Self] {
+        var result:[Self]=[]
+        for i in blocks.indices {for j in blocks.indices where j>i {
+            let a=blocks[i],b=blocks[j]
+            let left=max(a.x,b.x),right=min(a.x+a.width,b.x+b.width)
+            let top=max(a.y,b.y),bottom=min(a.y+a.height,b.y+b.height)
+            if bottom>top && (a.x+a.width==b.x || b.x+b.width==a.x) {
+                let x=a.x+a.width==b.x ? b.x:a.x
+                result.append(Self(first:a.id,second:b.id,x1:Double(x),y1:Double(top),x2:Double(x),y2:Double(bottom)))
+            } else if right>left && (a.y+a.height==b.y || b.y+b.height==a.y) {
+                let y=a.y+a.height==b.y ? b.y:a.y
+                result.append(Self(first:a.id,second:b.id,x1:Double(left),y1:Double(y),x2:Double(right),y2:Double(y)))
+            }
+        }}
+        return result
+    }
+}

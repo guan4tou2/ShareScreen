@@ -1,0 +1,735 @@
+//! Independent authenticated H.264 transport. Each packet is an independently decodable IDR.
+use crate::{
+    error::Error,
+    session::{Phase, SessionInner},
+};
+use serde::Serialize;
+use sharescreen_protocol::{ControlMsg, MonitorInfo};
+use std::{
+    net::SocketAddr,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    sync::watch,
+};
+
+pub const MAX_FRAME_ID: u64 = (i64::MAX as u64) / 333333;
+pub const MAX_VIDEO: usize = 6 * 1024 * 1024;
+const MAGIC: &[u8; 8] = b"SSVIDEO1";
+#[derive(Clone)]
+pub struct VideoLink {
+    pub config: Arc<rustls::ClientConfig>,
+    pub address: SocketAddr,
+}
+#[derive(Clone, Debug)]
+pub struct Packet {
+    pub id: u64,
+    pub data: Vec<u8>,
+}
+/// Real native receiver and recorder tests cross this same interface.
+pub trait VideoBackend: Send + Sync + 'static {
+    fn prepare(&self, monitor: &MonitorInfo) -> Result<(), String>;
+    fn submit(&self, packet: &Packet) -> Result<(), String>;
+    /// Only returns a frame ID after its pixels have actually been painted.
+    fn presented(&self) -> Result<Option<u64>, String>;
+    fn stop(&self) -> Result<(), String>;
+    fn stats(&self) -> Option<sharescreen_protocol::VideoStats> {
+        None
+    }
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Status {
+    pub phase: String,
+    pub stream_id: u64,
+    pub monitor: Option<String>,
+    pub error: Option<String>,
+}
+struct State {
+    status: Status,
+    grant: Option<String>,
+    last_frame: u64,
+    started: std::time::Instant,
+}
+pub struct VideoHub {
+    pub failed_shutdown: AtomicBool,
+    state: Mutex<State>,
+    pub backend: Option<Arc<dyn VideoBackend>>,
+    pub link: Mutex<Option<VideoLink>>,
+    latest: watch::Sender<Option<Arc<Packet>>>,
+    tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+}
+impl VideoHub {
+    pub fn new(backend: Option<Arc<dyn VideoBackend>>) -> Self {
+        let (latest, _) = watch::channel(None);
+        Self {
+            failed_shutdown: AtomicBool::new(false),
+            state: Mutex::new(State {
+                status: Status {
+                    phase: "off".into(),
+                    stream_id: 0,
+                    monitor: None,
+                    error: None,
+                },
+                grant: None,
+                last_frame: 0,
+                started: std::time::Instant::now(),
+            }),
+            backend,
+            link: Mutex::new(None),
+            latest,
+            tasks: Mutex::new(vec![]),
+        }
+    }
+    pub fn status(&self) -> Status {
+        self.state.lock().unwrap().status.clone()
+    }
+    pub fn receiver_stats(&self) -> Option<sharescreen_protocol::VideoStats> {
+        let state = self.state.lock().unwrap();
+        if state.status.phase != "active" {
+            return None;
+        }
+        let mut stats = self.backend.as_ref()?.stats()?;
+        stats.stream_id = state.status.stream_id;
+        stats.valid().then_some(stats)
+    }
+    pub fn blocked_monitor(&self) -> Option<String> {
+        let st = self.state.lock().unwrap();
+        (!matches!(st.status.phase.as_str(), "off" | "error"))
+            .then(|| st.status.monitor.clone())
+            .flatten()
+    }
+    pub fn stop(&self, error: Option<String>) -> Result<(), String> {
+        self.stop_for(None, error).map(|_| ())
+    }
+    fn stop_for(&self, id: Option<u64>, error: Option<String>) -> Result<bool, String> {
+        let mut state = self.state.lock().unwrap();
+        if id.is_some_and(|id| id != state.status.stream_id) {
+            return Ok(false);
+        }
+        state.grant = None;
+        state.last_frame = 0;
+        state.status.phase = if error.is_some() { "error" } else { "off" }.into();
+        state.status.error = error;
+        for task in self.tasks.lock().unwrap().drain(..) {
+            task.abort();
+        }
+        self.latest.send_replace(None);
+        let result = self.backend.as_ref().map_or(Ok(()), |b| b.stop());
+        if let Err(e) = &result {
+            self.failed_shutdown.store(true, Ordering::SeqCst);
+            state.status.phase = "error".into();
+            state.status.error = Some(e.clone());
+        }
+        result.map(|_| true)
+    }
+    fn task(&self, task: tokio::task::JoinHandle<()>) {
+        let state = self.state.lock().unwrap();
+        if matches!(state.status.phase.as_str(), "off" | "error" | "stopping") {
+            task.abort();
+            return;
+        }
+        self.tasks.lock().unwrap().push(task);
+    }
+    pub fn begin(&self, monitor: String, id: u64) -> Result<(), String> {
+        let mut st = self.state.lock().unwrap();
+        if !matches!(st.status.phase.as_str(), "off" | "error") || id == 0 {
+            return Err("stream already active".into());
+        }
+        st.status = Status {
+            phase: "preparing".into(),
+            stream_id: id,
+            monitor: Some(monitor),
+            error: None,
+        };
+        st.started = std::time::Instant::now();
+        st.last_frame = 0;
+        Ok(())
+    }
+    pub fn submit(&self, id: u64, data: Vec<u8>) -> Result<(), String> {
+        validate_idr(&data)?;
+        let mut st = self.state.lock().unwrap();
+        if !matches!(st.status.phase.as_str(), "ready" | "presented" | "active")
+            || id <= st.last_frame
+            || id > MAX_FRAME_ID
+        {
+            return Err("stale frame or stream not ready".into());
+        }
+        st.last_frame = id;
+        drop(st);
+        self.latest
+            .send_replace(Some(Arc::new(Packet { id, data })));
+        Ok(())
+    }
+}
+
+pub fn random_id() -> u64 {
+    let mut bytes = [0; 8];
+    getrandom::fill(&mut bytes).expect("CSPRNG");
+    u64::from_le_bytes(bytes).max(1)
+}
+fn grant() -> String {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).expect("CSPRNG");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+pub fn validate_idr(data: &[u8]) -> Result<(), String> {
+    if data.len() > MAX_VIDEO || data.len() < 15 || !data.starts_with(&[0, 0, 0, 1]) {
+        return Err("invalid video size/Annex B".into());
+    }
+    let mut sps = false;
+    let mut pps = false;
+    let mut idr = false;
+    let mut i = 0;
+    while i + 4 < data.len() {
+        if data[i..i + 4] == [0, 0, 0, 1] {
+            match data[i + 4] & 31 {
+                7 => sps = true,
+                8 => pps = true,
+                5 => idr = true,
+                1 => return Err("dependent video frame rejected".into()),
+                _ => {}
+            }
+            i += 4;
+        } else {
+            i += 1;
+        }
+    }
+    if sps && pps && idr {
+        Ok(())
+    } else {
+        Err("each frame requires SPS/PPS/IDR".into())
+    }
+}
+
+/// Receiver window dimensions may differ from the fixed 1080p encoded image.
+/// Selection is explicit: an internal laptop panel is a valid target too.
+fn valid_target(info: &MonitorInfo) -> bool {
+    (1..=32768).contains(&info.width)
+        && (1..=32768).contains(&info.height)
+        && info.x >= i64::from(i32::MIN)
+        && info.y >= i64::from(i32::MIN)
+        && info
+            .x
+            .checked_add(info.width)
+            .is_some_and(|v| v <= i64::from(i32::MAX))
+        && info
+            .y
+            .checked_add(info.height)
+            .is_some_and(|v| v <= i64::from(i32::MAX))
+}
+
+pub fn prepare(inner: &Arc<SessionInner>, monitor: String) -> Result<u64, Error> {
+    if !matches!(inner.phase(), Phase::Connected { .. }) {
+        return Err(Error::State("not connected".into()));
+    }
+    if !inner.peer_video.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(Error::State("peer has no video receiver".into()));
+    }
+    let info = inner
+        .monitors()
+        .into_iter()
+        .find(|m| m.id == monitor)
+        .ok_or_else(|| Error::Input("unknown stream monitor".into()))?;
+    if !valid_target(&info) {
+        return Err(Error::Input("unsupported stream target geometry".into()));
+    }
+    let id = random_id();
+    inner
+        .video
+        .begin(monitor.clone(), id)
+        .map_err(Error::State)?;
+    inner.try_enqueue(ControlMsg::StreamPrepare {
+        stream_id: id,
+        monitor,
+    })?;
+    Ok(id)
+}
+
+pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Result<(), String> {
+    match msg {
+        ControlMsg::StreamPrepare { stream_id, monitor } if !client => {
+            let Some(backend) = &inner.video.backend else {
+                return Err("video receiver unsupported".into());
+            };
+            let info = inner
+                .monitors()
+                .into_iter()
+                .find(|m| m.id == monitor)
+                .ok_or("unknown stream monitor")?;
+            if !valid_target(&info) {
+                return Err("unsupported stream target geometry".into());
+            }
+            inner.video.begin(monitor, stream_id)?;
+            if let Err(e) = backend.prepare(&info) {
+                return stream_error(inner, stream_id, e);
+            }
+            let token = grant();
+            {
+                let mut st = inner.video.state.lock().unwrap();
+                if inner.is_breaking_down()
+                    || st.status.stream_id != stream_id
+                    || st.status.phase != "preparing"
+                {
+                    return Err("stream preparation cancelled".into());
+                }
+                st.grant = Some(token.clone());
+                st.status.phase = "ready".into();
+            }
+            inner
+                .try_enqueue(ControlMsg::StreamReady {
+                    stream_id,
+                    grant: token,
+                })
+                .map_err(|e| e.to_string())?;
+            let session = inner.clone();
+            inner.video.task(crate::session::runtime::spawn(async move {
+                receiver_watch(session, stream_id).await;
+            }));
+        }
+        ControlMsg::StreamReady { stream_id, grant } if client => {
+            {
+                let mut st = inner.video.state.lock().unwrap();
+                if st.status.stream_id != stream_id || st.status.phase != "preparing" {
+                    return Ok(());
+                }
+                if crate::trust::hex_to_32(&grant).is_none() {
+                    return Err("invalid video grant".into());
+                }
+                st.status.phase = "ready".into();
+            }
+            let session = inner.clone();
+            inner.video.task(crate::session::runtime::spawn(async move {
+                if let Err(e) = send_video(session.clone(), stream_id, grant).await {
+                    let _ = stream_error(&session, stream_id, e);
+                }
+            }));
+        }
+        ControlMsg::StreamPresented {
+            stream_id,
+            frame_id,
+        } if client => {
+            let mut st = inner.video.state.lock().unwrap();
+            if st.status.stream_id != stream_id
+                || st.status.phase != "ready"
+                || frame_id == 0
+                || frame_id > st.last_frame
+            {
+                return Ok(());
+            }
+            st.status.phase = "presented".into();
+            drop(st);
+            inner
+                .try_enqueue(ControlMsg::StreamCommit { stream_id })
+                .map_err(|e| e.to_string())?;
+        }
+        ControlMsg::StreamCommit { stream_id } if !client => {
+            let mut st = inner.video.state.lock().unwrap();
+            if st.status.stream_id != stream_id
+                || matches!(st.status.phase.as_str(), "off" | "error" | "stopping")
+            {
+                return Ok(());
+            }
+            if st.status.phase != "presented" {
+                return Err("stream commit before presentation".into());
+            }
+            st.status.phase = "active".into();
+            drop(st);
+            inner
+                .try_enqueue(ControlMsg::StreamCommitted { stream_id })
+                .map_err(|e| e.to_string())?;
+        }
+        ControlMsg::StreamCommitted { stream_id } if client => {
+            let mut st = inner.video.state.lock().unwrap();
+            if st.status.stream_id != stream_id || st.status.phase != "presented" {
+                return Ok(());
+            }
+            st.status.phase = "active".into();
+        }
+        ControlMsg::StreamStop { stream_id } => {
+            if inner.video.status().stream_id != stream_id {
+                return Ok(());
+            }
+            inner.video.stop(None)?;
+            if !client {
+                inner
+                    .try_enqueue(ControlMsg::StreamStopped { stream_id })
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        ControlMsg::StreamStopped { stream_id } if client => {
+            if inner.video.status().stream_id != stream_id {
+                return Ok(());
+            }
+            inner.video.stop(None)?;
+        }
+        ControlMsg::StreamFailed { stream_id, reason } => {
+            if inner.video.status().stream_id != stream_id {
+                return Ok(());
+            }
+            inner.video.stop(Some(reason))?;
+        }
+        _ => return Err("unexpected stream message".into()),
+    }
+    Ok(())
+}
+fn stream_error(inner: &Arc<SessionInner>, id: u64, error: String) -> Result<(), String> {
+    if inner.video.status().stream_id != id {
+        return Ok(());
+    }
+    if !inner.video.stop_for(Some(id), Some(error.clone()))? {
+        return Ok(());
+    }
+    if !inner.is_breaking_down() {
+        inner
+            .try_enqueue(ControlMsg::StreamFailed {
+                stream_id: id,
+                reason: error,
+            })
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+pub fn stop(inner: &Arc<SessionInner>) -> Result<(), String> {
+    let status = inner.video.status();
+    if matches!(status.phase.as_str(), "off" | "error") {
+        return Ok(());
+    }
+    inner.video.stop(None)?;
+    inner.video.state.lock().unwrap().status.phase = "stopping".into();
+    inner
+        .try_enqueue(ControlMsg::StreamStop {
+            stream_id: status.stream_id,
+        })
+        .map_err(|e| e.to_string())
+}
+async fn receiver_watch(inner: Arc<SessionInner>, id: u64) {
+    let mut tick = tokio::time::interval(Duration::from_millis(20));
+    loop {
+        tick.tick().await;
+        let status = inner.video.status();
+        if status.stream_id != id
+            || matches!(status.phase.as_str(), "off" | "error")
+            || inner.is_breaking_down()
+        {
+            break;
+        }
+        let presented = {
+            let mut state = inner.video.state.lock().unwrap();
+            if state.status.stream_id != id
+                || matches!(state.status.phase.as_str(), "off" | "error" | "stopping")
+            {
+                break;
+            }
+            match inner.video.backend.as_ref().unwrap().presented() {
+                Ok(Some(frame)) if state.status.phase == "ready" => {
+                    state.status.phase = "presented".into();
+                    Ok(Some(frame))
+                }
+                Ok(_) => Ok(None),
+                Err(e) => Err(e),
+            }
+        };
+        match presented {
+            Ok(Some(frame)) => {
+                if inner
+                    .try_enqueue(ControlMsg::StreamPresented {
+                        stream_id: id,
+                        frame_id: frame,
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            Err(e) => {
+                let _ = stream_error(&inner, id, e);
+                break;
+            }
+            _ => {}
+        }
+        if status.phase == "ready"
+            && inner.video.state.lock().unwrap().started.elapsed() > Duration::from_secs(8)
+        {
+            let _ = stream_error(&inner, id, "first-frame-timeout".into());
+            break;
+        }
+    }
+}
+async fn send_video(inner: Arc<SessionInner>, id: u64, token: String) -> Result<(), String> {
+    let link = inner
+        .video
+        .link
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or("video endpoint unavailable")?;
+    let tcp = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::net::TcpStream::connect(link.address),
+    )
+    .await
+    .map_err(|_| "video connect timeout")?
+    .map_err(|e| e.to_string())?;
+    tcp.set_nodelay(true).map_err(|e| e.to_string())?;
+    let name =
+        rustls_pki_types::ServerName::try_from(format!("{}.ip.sharescreen", link.address.ip()))
+            .map_err(|e| e.to_string())?;
+    let mut tls = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio_rustls::TlsConnector::from(link.config).connect(name, tcp),
+    )
+    .await
+    .map_err(|_| "video TLS timeout")?
+    .map_err(|e| e.to_string())?;
+    if crate::client::peer_fingerprint_hex(&tls).map_err(|e| e.to_string())?
+        != inner
+            .peer_fingerprint
+            .read()
+            .unwrap()
+            .clone()
+            .unwrap_or_default()
+    {
+        return Err("video peer differs from control peer".into());
+    }
+    let env = sharescreen_protocol::Envelope {
+        protocol: sharescreen_protocol::PROTOCOL_CURRENT,
+        session_id: inner.nonce_get(),
+        generation: inner.nonce_get(),
+        seq: 1,
+        payload: ControlMsg::VideoOpen {
+            stream_id: id,
+            grant: token,
+        },
+    };
+    let hello = sharescreen_protocol::codec::encode(&env).map_err(|e| e.to_string())?;
+    crate::framing::write_all_with_timeout(&mut tls, &hello, Duration::from_secs(2))
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut latest = inner.video.latest.subscribe();
+    let initial = latest.borrow_and_update().clone();
+    if let Some(packet) = initial {
+        write_packet(&mut tls, id, Some(&packet)).await?;
+        inner.diagnostics.record_video(packet.data.len());
+    }
+    let mut heartbeat = tokio::time::interval(Duration::from_secs(1));
+    loop {
+        tokio::select! {
+            result=latest.changed()=>{result.map_err(|_|"video queue closed")?;let packet=latest.borrow_and_update().clone();
+                if let Some(packet)=packet {write_packet(&mut tls,id,Some(&packet)).await?;inner.diagnostics.record_video(packet.data.len());}
+            }
+            _=heartbeat.tick()=>{write_packet(&mut tls,id,None).await?;}
+        }
+    }
+}
+pub async fn accept_video(
+    inner: Arc<SessionInner>,
+    mut tls: tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
+    env: sharescreen_protocol::Envelope,
+    peer: &str,
+) -> Result<(), String> {
+    let ControlMsg::VideoOpen { stream_id, grant } = env.payload else {
+        return Err("video-open required".into());
+    };
+    if env.seq != 1
+        || env.session_id != inner.nonce_get()
+        || env.generation != inner.nonce_get()
+        || inner.peer_fingerprint.read().unwrap().as_deref() != Some(peer)
+    {
+        return Err("video binding mismatch".into());
+    }
+    {
+        let mut st = inner.video.state.lock().unwrap();
+        if st.status.stream_id != stream_id
+            || st.status.phase != "ready"
+            || st
+                .grant
+                .as_ref()
+                .is_none_or(|token| !crate::identity::ct_hex_eq(token, &grant))
+        {
+            return Err("video grant mismatch".into());
+        }
+        st.grant = None; // single use
+    }
+    let session = inner.clone();
+    inner.video.task(crate::session::runtime::spawn(async move {
+        let mut last = 0;
+        loop {
+            if session.is_breaking_down()
+                || session.video.status().stream_id != stream_id
+                || matches!(
+                    session.video.status().phase.as_str(),
+                    "off" | "error" | "stopping"
+                )
+            {
+                break;
+            }
+            let result = read_packet(&mut tls, stream_id, last).await;
+            match result {
+                Ok(Some(packet)) => {
+                    last = packet.id;
+                    let outcome = {
+                        let state = session.video.state.lock().unwrap();
+                        if session.is_breaking_down()
+                            || state.status.stream_id != stream_id
+                            || matches!(state.status.phase.as_str(), "off" | "error" | "stopping")
+                        {
+                            break;
+                        }
+                        session.video.backend.as_ref().unwrap().submit(&packet)
+                    };
+                    if let Err(e) = outcome {
+                        let _ = stream_error(&session, stream_id, e);
+                        break;
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    let _ = stream_error(&session, stream_id, e);
+                    break;
+                }
+            }
+        }
+    }));
+    Ok(())
+}
+async fn write_packet<W: tokio::io::AsyncWrite + Unpin>(
+    writer: &mut W,
+    stream: u64,
+    packet: Option<&Packet>,
+) -> Result<(), String> {
+    let id = packet.map_or(0, |p| p.id);
+    let data = packet.map_or(&[][..], |p| p.data.as_slice());
+    let mut header = Vec::with_capacity(28);
+    header.extend_from_slice(MAGIC);
+    header.extend_from_slice(&stream.to_le_bytes());
+    header.extend_from_slice(&id.to_le_bytes());
+    header.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    tokio::time::timeout(Duration::from_secs(2), async {
+        writer.write_all(&header).await?;
+        writer.write_all(data).await?;
+        writer.flush().await
+    })
+    .await
+    .map_err(|_| "video write timeout")?
+    .map_err(|e: std::io::Error| e.to_string())
+}
+async fn read_packet<R: tokio::io::AsyncRead + Unpin>(
+    reader: &mut R,
+    stream: u64,
+    last: u64,
+) -> Result<Option<Packet>, String> {
+    let mut header = [0; 28];
+    tokio::time::timeout(Duration::from_secs(3), reader.read_exact(&mut header))
+        .await
+        .map_err(|_| "video idle timeout")?
+        .map_err(|e| e.to_string())?;
+    if &header[..8] != MAGIC || u64::from_le_bytes(header[8..16].try_into().unwrap()) != stream {
+        return Err("invalid video stream header".into());
+    }
+    let id = u64::from_le_bytes(header[16..24].try_into().unwrap());
+    let len = u32::from_le_bytes(header[24..].try_into().unwrap()) as usize;
+    if len == 0 && id == 0 {
+        return Ok(None);
+    }
+    if len > MAX_VIDEO || id <= last || id > MAX_FRAME_ID {
+        return Err("video size/replay rejected".into());
+    }
+    let mut data = vec![0; len];
+    tokio::time::timeout(Duration::from_secs(2), reader.read_exact(&mut data))
+        .await
+        .map_err(|_| "video body timeout")?
+        .map_err(|e| e.to_string())?;
+    validate_idr(&data)?;
+    Ok(Some(Packet { id, data }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn idr() -> Vec<u8> {
+        vec![
+            0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 1, 0, 0, 0, 1, 0x65, 1,
+        ]
+    }
+    #[test]
+    fn independent_frames_and_latest_slot_are_bounded() {
+        assert!(validate_idr(&idr()).is_ok());
+        let mut dependent = idr();
+        dependent[16] = 0x61;
+        assert!(validate_idr(&dependent).is_err());
+        assert!(validate_idr(&vec![0; MAX_VIDEO + 1]).is_err());
+        let hub = VideoHub::new(None);
+        hub.begin("Dell".into(), 1).unwrap();
+        hub.state.lock().unwrap().status.phase = "ready".into();
+        for id in 1..=200 {
+            hub.submit(id, idr()).unwrap();
+        }
+        assert_eq!(hub.latest.borrow().as_ref().unwrap().id, 200);
+        assert!(hub.submit(199, idr()).is_err());
+        assert!(hub.submit(MAX_FRAME_ID + 1, idr()).is_err());
+        assert_eq!(hub.blocked_monitor().as_deref(), Some("Dell"));
+        hub.stop(None).unwrap();
+        assert!(hub.latest.borrow().is_none());
+        assert!(hub.blocked_monitor().is_none());
+    }
+    #[test]
+    fn selected_receiver_accepts_internal_panels_and_scaled_high_resolution_targets() {
+        let mut info = MonitorInfo {
+            id: "selected".into(),
+            name: "Any brand".into(),
+            x: -3840,
+            y: 0,
+            width: 3840,
+            height: 2160,
+            scale: 150,
+            stable_id: None,
+            connector: None,
+            is_internal: Some(false),
+        };
+        assert!(valid_target(&info));
+        info.is_internal = Some(true);
+        info.width = 1920;
+        info.height = 1200;
+        assert!(valid_target(&info));
+        info.is_internal = None;
+        info.width = 1080;
+        info.height = 1920;
+        assert!(valid_target(&info));
+        info.width = 0;
+        assert!(!valid_target(&info));
+        info.width = 32769;
+        assert!(!valid_target(&info));
+        info.width = 1920;
+        info.x = i64::MAX;
+        assert!(!valid_target(&info));
+        info.x = i64::from(i32::MAX);
+        assert!(!valid_target(&info));
+    }
+    #[tokio::test]
+    async fn binary_framing_rejects_replay_binding_and_oversize() {
+        for variant in ["valid", "replay", "binding", "oversize"] {
+            let (mut tx, mut rx) = tokio::io::duplex(256);
+            let variant = variant.to_string();
+            let stream = if variant == "binding" { 2 } else { 1 };
+            let mut data = Vec::new();
+            data.extend_from_slice(MAGIC);
+            data.extend_from_slice(&(stream as u64).to_le_bytes());
+            data.extend_from_slice(&1u64.to_le_bytes());
+            let length = if variant == "oversize" {
+                MAX_VIDEO + 1
+            } else {
+                idr().len()
+            };
+            data.extend_from_slice(&(length as u32).to_le_bytes());
+            data.extend_from_slice(&idr());
+            tx.write_all(&data).await.unwrap();
+            let result = read_packet(&mut rx, 1, if variant == "replay" { 1 } else { 0 }).await;
+            assert_eq!(result.is_ok(), variant == "valid");
+        }
+    }
+}

@@ -1,0 +1,15 @@
+{
+  "version": "0.5.2-dev",
+  "scope": "Windows repaint candidate only; Mac/DMG pending repack",
+  "hardware_status": "awaiting Windows update and visual test",
+  "packages": {
+    "ShareScreenSetup-Windows-x64.exe": {
+      "bytes": 5916672,
+      "sha256": "a8127e6c0da7d498a820449e105ce9766436c648050365689887cb0f01766322"
+    },
+    "ShareScreenAgent-Windows-x64.zip": {
+      "bytes": 2322787,
+      "sha256": "3ee76feb3550c04a1ce43d28d2810b85c720da5f0b9962babf84babe6469004e"
+    }
+  }
+}

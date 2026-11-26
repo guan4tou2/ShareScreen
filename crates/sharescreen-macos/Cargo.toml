@@ -1,0 +1,18 @@
+[package]
+name = "sharescreen-macos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ShareScreen macOS 平台 adapter（Flutter/Rust 側共用核心的示範宿主；正式 UI 為 SwiftUI，未在此 crate）"
+
+[lib]
+name = "sharescreen_macos"
+path = "src/lib.rs"
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[build-dependencies]
+
+[dependencies]
+sharescreen-core = { path = "../sharescreen-core" }
+sharescreen-protocol = { path = "../sharescreen-protocol" }
+serde_json = { workspace = true }

@@ -1,0 +1,282 @@
+//! 協定測試：版本／長度／序號／base64 roundtrip／未知型別。
+
+use serde::{Deserialize, Serialize};
+use sharescreen_protocol::codec::*;
+use sharescreen_protocol::error::ProtocolError;
+use sharescreen_protocol::frames::*;
+use sharescreen_protocol::seq::Seq;
+
+fn hello_env(seq: u64) -> Envelope {
+    Envelope {
+        protocol: PROTOCOL_CURRENT,
+        session_id: 1,
+        generation: 1,
+        seq,
+        payload: ControlMsg::Hello {
+            network_diagnostics: false,
+            public_id: "fp-secret".into(),
+            app_version: "0.1.0".into(),
+        },
+    }
+}
+
+#[test]
+fn encode_decode_roundtrip() {
+    let frame = encode(&hello_env(3)).unwrap();
+    let env = decode_wire(&frame).unwrap();
+    assert_eq!(env.seq, 3);
+    assert!(matches!(env.payload, ControlMsg::Hello { .. }));
+}
+
+#[test]
+fn rejects_bad_protocol_version() {
+    let mut env = hello_env(1);
+    env.protocol = (1, 0);
+    assert!(matches!(
+        encode(&env),
+        Err(ProtocolError::VersionMismatch { .. })
+    ));
+    // encode 後攔截：直接 decode 偽造協調幀
+    let raw = br#"{"protocol":[9,9],"session_id":1,"generation":1,"seq":1,"type":"hello","body":{"public_id":"x","app_version":"0.1.0"}}"#;
+    assert!(matches!(
+        decode(raw),
+        Err(ProtocolError::VersionMismatch { .. })
+    ));
+}
+
+#[test]
+fn rejects_oversized() {
+    // 湊出帶錯誤大長度前綴的 frame
+    let big: Vec<u8> = {
+        let mut env = hello_env(1);
+        env.payload = ControlMsg::Error {
+            code: "big".into(),
+            message: "z".repeat(30_000),
+        };
+        let b = serde_json::to_vec(&env).unwrap();
+        assert!(b.len() > MAX_FRAME);
+        let mut out = (b.len() as u32).to_le_bytes().to_vec();
+        out.extend_from_slice(&b);
+        out
+    };
+    let r = decode_wire(&big);
+    assert!(matches!(r, Err(ProtocolError::TooLarge { .. })));
+}
+
+#[test]
+fn seq_rejects_replay() {
+    let mut s = Seq::new();
+    assert!(s.accept(1).is_ok());
+    assert!(s.accept(5).is_ok());
+    // 重播 5
+    assert!(matches!(
+        s.accept(5),
+        Err(ProtocolError::Sequence { got: 5, last: 5 })
+    ));
+    // 倒退
+    assert!(matches!(s.accept(2), Err(ProtocolError::Sequence { .. })));
+}
+
+#[test]
+fn base64_roundtrip() {
+    #[derive(Serialize, Deserialize, PartialEq, Debug)]
+    struct T {
+        #[serde(with = "sharescreen_protocol::frames::serde_bytes_base64")]
+        data: Vec<u8>,
+    }
+    let payloads: Vec<Vec<u8>> = vec![
+        vec![],
+        vec![0u8],
+        (0..255u8).cycle().take(1024).collect(),
+        rand_bytes(67),
+        rand_bytes(1024),
+    ];
+    for p in payloads {
+        let t = T { data: p.clone() };
+        let json = serde_json::to_string(&t).unwrap();
+        let back: T = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.data, p);
+    }
+}
+
+fn rand_bytes(n: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(n);
+    let mut x: u64 = 0x8badf00d;
+    for _ in 0..n {
+        x = x
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        out.push((x >> 33) as u8);
+    }
+    out
+}
+
+#[test]
+fn video_frame_roundtrip_and_limits() {
+    let frame_data = rand_bytes(128);
+    let msg = VideoMsg {
+        protocol: PROTOCOL_CURRENT,
+        session_id: 1,
+        generation: 2,
+        frame: VideoFrame {
+            frame_id: 10,
+            timestamp_ms: 12345,
+            codec: CodecConfig::H264,
+            keyframe: true,
+            codec_configuration: Some(vec![0x67, 0x64, 0x00]),
+            data: frame_data,
+        },
+    };
+    let bytes = encode_video(&msg).unwrap();
+    let back = decode_video(&bytes).unwrap();
+    assert!(back.frame.keyframe);
+    assert_eq!(back.frame.data, msg.frame.data);
+}
+
+#[test]
+fn unknown_frame_kind_is_rejected() {
+    // 修改 payload 的 type 成未知字串
+    let raw = br#"{"protocol":[0,1],"session_id":1,"generation":1,"seq":1,"type":"exploit","body":{"x":1}}"#;
+    let r: Result<Envelope, _> = serde_json::from_slice(raw);
+    assert!(r.is_err(), "未知 type 應在 serde 標籤層拒絕");
+}
+
+#[test]
+fn all_documented_types_serialize() {
+    let msg: Vec<ControlMsg> = vec![
+        ControlMsg::Hello {
+            network_diagnostics: false,
+            public_id: "a".into(),
+            app_version: "b".into(),
+        },
+        ControlMsg::Capabilities(Capabilities {
+            network_diagnostics: false,
+            network: None,
+            max_protocol: PROTOCOL_CURRENT,
+            codecs: vec![CodecConfig::H264],
+            fullscreen_receiver: true,
+            virtual_display: true,
+            accessibility_granted: true,
+            screen_recording_granted: false,
+            monitors: Vec::new(),
+        }),
+        ControlMsg::PrepareMode(PrepareMode {
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            receiver_fullscreen: true,
+        }),
+        ControlMsg::Ready { generation: 3 },
+        ControlMsg::CommitMode(CommitMode { generation: 3 }),
+        ControlMsg::Abort {
+            generation: 3,
+            reason: "user-abort".into(),
+        },
+        ControlMsg::Heartbeat { t_ms: 1000 },
+        ControlMsg::Input(InputEvent {
+            kind: InputKind::MouseMove { x: -300, y: 0 },
+            generation: 3,
+            monitor: Some("demo-latitude".into()),
+        }),
+        ControlMsg::ReleaseAll {
+            generation: 3,
+            returning_to_mac: false,
+        },
+        ControlMsg::Error {
+            code: "bad".into(),
+            message: "msg".into(),
+        },
+    ];
+    for m in msg {
+        let env = Envelope {
+            protocol: PROTOCOL_CURRENT,
+            session_id: 1,
+            generation: 3,
+            seq: 1,
+            payload: m.clone(),
+        };
+        let bytes = encode(&env).unwrap();
+        let back = decode_wire(&bytes).unwrap();
+        assert_eq!(back.payload, m);
+    }
+}
+
+#[test]
+fn legacy_fields_default_and_inventory_is_bounded() {
+    let raw=br#"{"protocol":[0,1],"session_id":1,"generation":1,"seq":1,"type":"hello","body":{"public_id":"peer","app_version":"old"}}"#;
+    assert!(matches!(
+        sharescreen_protocol::decode(raw).unwrap().payload,
+        ControlMsg::Hello {
+            network_diagnostics: false,
+            ..
+        }
+    ));
+    let mut report = sharescreen_protocol::NetworkInventory::default();
+    report.listeners.push("192.168.1.2:53001".into());
+    assert!(report.valid());
+    report.listeners.push("0.0.0.0:53001".into());
+    assert!(!report.valid());
+    report.listeners.pop();
+    report.listeners.push("example.com:53001".into());
+    assert!(!report.valid());
+    report.listeners.pop();
+    report.adapters = vec![
+        sharescreen_protocol::NetworkAdapter {
+            id: "x".into(),
+            name: "n".into(),
+            kind: "wifi".into(),
+            up: true,
+            addresses: vec!["192.168.1.2".into()],
+            link_speed_bps: None
+        };
+        17
+    ];
+    assert!(!report.valid());
+}
+
+#[test]
+fn return_cursor_flag_is_optional_and_diagnostics_are_bounded() {
+    let legacy: ControlMsg =
+        serde_json::from_str(r#"{"type":"release-all","body":{"generation":3}}"#).unwrap();
+    assert!(matches!(
+        legacy,
+        ControlMsg::ReleaseAll {
+            generation: 3,
+            returning_to_mac: false
+        }
+    ));
+    let value = serde_json::to_value(legacy).unwrap();
+    assert!(value["body"].get("returning_to_mac").is_none());
+    let new: ControlMsg = serde_json::from_str(
+        r#"{"type":"release-all","body":{"generation":3,"returning_to_mac":true}}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        new,
+        ControlMsg::ReleaseAll {
+            returning_to_mac: true,
+            ..
+        }
+    ));
+    let sample = sharescreen_protocol::InputStats {
+        samples: 120,
+        mean_us: 300,
+        max_us: 4000,
+    };
+    assert!(sample.valid());
+    assert!(!sharescreen_protocol::InputStats {
+        samples: 0,
+        ..sample.clone()
+    }
+    .valid());
+    assert!(!sharescreen_protocol::InputStats {
+        mean_us: 5000,
+        ..sample.clone()
+    }
+    .valid());
+    assert!(!sharescreen_protocol::InputStats {
+        max_us: 2_000_001,
+        ..sample
+    }
+    .valid());
+}

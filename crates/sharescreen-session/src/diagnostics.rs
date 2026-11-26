@@ -1,0 +1,277 @@
+//! Monotonic round-trip samples and actual socket endpoints. No reachability guesses.
+use sharescreen_protocol::NetworkInventory;
+use std::{
+    collections::VecDeque,
+    net::SocketAddr,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    time::{Duration, Instant},
+};
+
+#[derive(Default)]
+pub struct Diagnostics {
+    pub enabled: AtomicBool,
+    data: Mutex<Data>,
+}
+#[derive(Default)]
+struct Data {
+    local: Option<SocketAddr>,
+    peer: Option<SocketAddr>,
+    next: u64,
+    pending: Option<(u64, Instant)>,
+    rtt: Option<(f64, Instant)>,
+    inventory: Option<(NetworkInventory, Instant)>,
+    last_report: Option<Instant>,
+    // Coalesce into 100ms buckets, retain two seconds (bounded even at high frame rates).
+    video: VecDeque<(Instant, u64)>,
+    receiver: Option<(sharescreen_protocol::VideoStats, Instant)>,
+    input: Option<(sharescreen_protocol::InputStats, Instant)>,
+    input_samples: VecDeque<(Instant, u32)>,
+}
+impl Diagnostics {
+    pub fn configure(&self, enabled: bool, inventory: Option<NetworkInventory>) {
+        self.enabled.store(enabled, Ordering::SeqCst);
+        if let Some(inventory) = inventory {
+            self.data.lock().unwrap().inventory = Some((inventory, Instant::now()));
+        }
+    }
+    pub fn set_endpoints(&self, local: SocketAddr, peer: SocketAddr) {
+        let mut data = self.data.lock().unwrap();
+        data.local = Some(local);
+        data.peer = Some(peer);
+    }
+    pub fn ping(&self) -> Option<u64> {
+        let mut data = self.data.lock().unwrap();
+        if data
+            .pending
+            .as_ref()
+            .is_some_and(|(_, t)| t.elapsed() < Duration::from_secs(2))
+        {
+            return None;
+        }
+        data.next = data.next.checked_add(1)?;
+        data.pending = Some((data.next, Instant::now()));
+        Some(data.next)
+    }
+    pub fn pong(&self, token: u64, network: Option<NetworkInventory>) -> Result<(), String> {
+        self.pong_with_video(token, network, None)
+    }
+    pub fn pong_with_video(
+        &self,
+        token: u64,
+        network: Option<NetworkInventory>,
+        video: Option<sharescreen_protocol::VideoStats>,
+    ) -> Result<(), String> {
+        self.pong_full(token, network, video, None)
+    }
+    pub fn pong_full(
+        &self,
+        token: u64,
+        network: Option<NetworkInventory>,
+        video: Option<sharescreen_protocol::VideoStats>,
+        input: Option<sharescreen_protocol::InputStats>,
+    ) -> Result<(), String> {
+        let mut data = self.data.lock().unwrap();
+        if let Some((sent, t)) = data.pending {
+            if sent == token {
+                data.pending = None;
+                if t.elapsed() < Duration::from_secs(3) {
+                    data.rtt = Some((t.elapsed().as_secs_f64() * 1000.0, Instant::now()));
+                    data.receiver = video.filter(|v| v.valid()).map(|v| (v, Instant::now()));
+                    data.input = input.filter(|v| v.valid()).map(|v| (v, Instant::now()));
+                    if let Some(network) = network {
+                        data.inventory = Some((network, Instant::now()));
+                    }
+                }
+            }
+        }
+        Ok(()) // Late/duplicate replies cannot change a newer measurement or inventory.
+    }
+    pub fn record_input(&self, elapsed: Duration) {
+        let mut data = self.data.lock().unwrap();
+        let now = Instant::now();
+        while data
+            .input_samples
+            .front()
+            .is_some_and(|(t, _)| t.elapsed() > Duration::from_secs(2))
+        {
+            data.input_samples.pop_front();
+        }
+        if data.input_samples.len() >= 512 {
+            data.input_samples.pop_front();
+        }
+        data.input_samples
+            .push_back((now, elapsed.as_micros().min(2_000_000) as u32));
+    }
+    pub fn input_stats(&self) -> Option<sharescreen_protocol::InputStats> {
+        let data = self.data.lock().unwrap();
+        let samples = data
+            .input_samples
+            .iter()
+            .filter(|(t, _)| t.elapsed() < Duration::from_secs(2))
+            .map(|(_, us)| u64::from(*us))
+            .collect::<Vec<_>>();
+        if samples.is_empty() {
+            return None;
+        }
+        Some(sharescreen_protocol::InputStats {
+            samples: samples.len() as u32,
+            mean_us: (samples.iter().sum::<u64>() / samples.len() as u64) as u32,
+            max_us: *samples.iter().max()? as u32,
+        })
+    }
+    pub fn report_due(&self) -> bool {
+        let mut data = self.data.lock().unwrap();
+        if data
+            .last_report
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(5))
+        {
+            data.last_report = Some(Instant::now());
+            true
+        } else {
+            false
+        }
+    }
+    pub fn record_video(&self, bytes: usize) {
+        let mut data = self.data.lock().unwrap();
+        while data
+            .video
+            .front()
+            .is_some_and(|(t, _)| t.elapsed() > Duration::from_secs(2))
+        {
+            data.video.pop_front();
+        }
+        if let Some((t, n)) = data
+            .video
+            .back_mut()
+            .filter(|(t, _)| t.elapsed() < Duration::from_millis(100))
+        {
+            let _ = t;
+            *n = n.saturating_add(bytes as u64);
+        } else {
+            data.video.push_back((Instant::now(), bytes as u64));
+        }
+    }
+    pub fn snapshot(&self) -> serde_json::Value {
+        let data = self.data.lock().unwrap();
+        let rtt = data
+            .rtt
+            .filter(|(_, t)| t.elapsed() < Duration::from_secs(3));
+        let video = data
+            .video
+            .iter()
+            .filter(|(t, _)| t.elapsed() < Duration::from_secs(2))
+            .collect::<Vec<_>>();
+        let mbps = video.first().map(|(t, _)| {
+            video.iter().map(|(_, n)| *n as f64).sum::<f64>() * 8.0
+                / 1_000_000.0
+                / t.elapsed().as_secs_f64().clamp(1.0, 2.0)
+        });
+        serde_json::json!({"supported":self.enabled.load(Ordering::SeqCst),"local_endpoint":data.local.map(|a|a.to_string()),"peer_endpoint":data.peer.map(|a|a.to_string()),"rtt_ms":rtt.map(|(ms,_)|ms),"rtt_age_ms":data.rtt.map(|(_,t)|t.elapsed().as_millis() as u64),"remote":data.inventory.as_ref().map(|(i,_)|i),"report_age_ms":data.inventory.as_ref().map(|(_,t)|t.elapsed().as_millis() as u64),"video_mbps":mbps,"receiver":data.receiver.as_ref().filter(|(_,t)|t.elapsed()<Duration::from_secs(3)).map(|(v,_)|v),"input":data.input.as_ref().filter(|(_,t)|t.elapsed()<Duration::from_secs(3)).map(|(v,_)|v)})
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn input_measurements_are_bounded_probe_bound_and_expire() {
+        let server = Diagnostics::default();
+        for _ in 0..600 {
+            server.record_input(Duration::from_micros(400));
+        }
+        let sample = server.input_stats().unwrap();
+        assert_eq!(sample.samples, 512);
+        assert_eq!(sample.mean_us, 400);
+        assert_eq!(sample.max_us, 400);
+        let client = Diagnostics::default();
+        let token = client.ping().unwrap();
+        client
+            .pong_full(token + 1, None, None, Some(sample.clone()))
+            .unwrap();
+        assert!(client.snapshot()["input"].is_null());
+        client.pong_full(token, None, None, Some(sample)).unwrap();
+        assert_eq!(client.snapshot()["input"]["mean_us"], 400);
+        client.data.lock().unwrap().input.as_mut().unwrap().1 =
+            Instant::now() - Duration::from_secs(4);
+        assert!(client.snapshot()["input"].is_null());
+        for (time, _) in &mut server.data.lock().unwrap().input_samples {
+            *time = Instant::now() - Duration::from_secs(3);
+        }
+        assert!(server.input_stats().is_none());
+        let token = client.ping().unwrap();
+        client
+            .pong_full(
+                token,
+                None,
+                None,
+                Some(sharescreen_protocol::InputStats {
+                    samples: 1,
+                    mean_us: 5000,
+                    max_us: 10,
+                }),
+            )
+            .unwrap();
+        assert!(client.snapshot()["input"].is_null());
+    }
+    #[test]
+    fn stale_pongs_do_not_replace_live_report() {
+        let d = Diagnostics::default();
+        let id = d.ping().unwrap();
+        assert!(d.ping().is_none());
+        d.pong(id + 1, Some(NetworkInventory::default())).unwrap();
+        assert!(d.snapshot()["remote"].is_null());
+        d.pong(id, Some(NetworkInventory::default())).unwrap();
+        assert!(d.snapshot()["rtt_ms"].is_number());
+        let newer = d.ping().unwrap();
+        assert_ne!(newer, id);
+        d.pong(
+            id,
+            Some(NetworkInventory {
+                error: Some("old".into()),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        assert!(d.snapshot()["remote"]["error"].is_null());
+    }
+    #[test]
+    fn receiver_measurements_require_live_matching_probe_and_expire() {
+        let d = Diagnostics::default();
+        let sample = sharescreen_protocol::VideoStats {
+            stream_id: 4,
+            received_fps_milli: 30000,
+            painted_fps_milli: 20000,
+            decode_us: 1000,
+            convert_us: 12000,
+            paint_us: 4000,
+            width: 1920,
+            height: 1080,
+            overwritten_fps_milli: 10000,
+        };
+        let token = d.ping().unwrap();
+        d.pong_with_video(token + 1, None, Some(sample.clone()))
+            .unwrap();
+        assert!(d.snapshot()["receiver"].is_null());
+        d.pong_with_video(token, None, Some(sample.clone()))
+            .unwrap();
+        assert_eq!(d.snapshot()["receiver"]["width"], 1920);
+        d.data.lock().unwrap().receiver.as_mut().unwrap().1 =
+            Instant::now() - Duration::from_secs(4);
+        assert!(d.snapshot()["receiver"].is_null());
+        let token = d.ping().unwrap();
+        let mut invalid = sample;
+        invalid.width = 0;
+        d.pong_with_video(token, None, Some(invalid)).unwrap();
+        assert!(d.snapshot()["receiver"].is_null());
+    }
+    #[test]
+    fn rate_counts_delivered_payload_and_expires() {
+        let d = Diagnostics::default();
+        d.record_video(1_000_000);
+        assert!(d.snapshot()["video_mbps"].as_f64().unwrap() > 0.0);
+        d.data.lock().unwrap().video[0].0 = Instant::now() - Duration::from_secs(3);
+        assert!(d.snapshot()["video_mbps"].is_null());
+    }
+}

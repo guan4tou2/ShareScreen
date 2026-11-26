@@ -1,0 +1,13 @@
+[package]
+name = "sharescreen-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ShareScreen 版本化、有界與防呆的控制/輸入協定編碼層"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+sharescreen-core = { path = "../sharescreen-core" }

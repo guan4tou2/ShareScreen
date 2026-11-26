@@ -1,0 +1,507 @@
+//! 控制與輸入訊息型別。
+//!
+//! 所有訊息帶 `session_id` + `generation` + `seq`：
+//! - `generation` 對應一次模式切換；過期回复由核心 reducer 忽略。
+//! - `seq` 單調遞增；違序回 `ProtocolError::Sequence`（防重放）。
+//!
+//! 向後相容策略：`protocol` (major,minor) 不同時拒絕；未知 variant 觸發
+//! `ProtocolError::UnknownType`。
+
+use crate::NetworkInventory;
+use serde::{Deserialize, Serialize};
+
+/// 協定點（major,minor）。
+pub type ProtoVersion = (u16, u16);
+
+/// 目前實作的協定版本。
+pub const PROTOCOL_CURRENT: ProtoVersion = (0, 1);
+
+/// Recent successful pointer handling, no positions or input contents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputStats {
+    pub samples: u32,
+    pub mean_us: u32,
+    pub max_us: u32,
+}
+impl InputStats {
+    pub fn valid(&self) -> bool {
+        (1..=512).contains(&self.samples) && self.mean_us <= self.max_us && self.max_us <= 2_000_000
+    }
+}
+
+/// 信封。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Envelope {
+    /// 協定版本（檢查用）。
+    pub protocol: ProtoVersion,
+    /// session（配對協商）。
+    pub session_id: u64,
+    /// 模式 generation。
+    pub generation: u64,
+    /// 單調序號。
+    pub seq: u64,
+    /// 負載。
+    #[serde(flatten)]
+    pub payload: ControlMsg,
+}
+
+/// 控制訊息本體。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "body", rename_all = "kebab-case")]
+pub enum ControlMsg {
+    /// 開場：雙端交換公開指紋 ID 與能力。
+    Hello {
+        #[serde(default)]
+        network_diagnostics: bool,
+        /// 對端公開 ID（可顯示給使用者確認固定憑證指紋）。
+        public_id: String,
+        /// 應用層版本（顯示用）。
+        app_version: String,
+    },
+    /// Hello 回覆：提供能力集。
+    Capabilities(Capabilities),
+    /// 請求切換對端到 Dell-Mac-Receiver 角色（Mac → Windows）。
+    PrepareMode(PrepareMode),
+    /// 對端就緒（Windows Agent 收到 prepare 後）。
+    Ready {
+        /// 進行中的 generation。
+        generation: u64,
+    },
+    /// 提交拓撲切換（首幀確認後）。
+    CommitMode(CommitMode),
+    /// 回滾（任何階段的補償）。
+    Abort {
+        /// 進行中的 generation。
+        generation: u64,
+        /// 英文 token 原因。
+        reason: String,
+    },
+    /// 心跳。
+    Heartbeat {
+        /// 送出的 monotonically increasing 毫秒時間（發送端本機時間）。
+        t_ms: u64,
+    },
+    LinkProbe,
+    LinkProbeAck {
+        public_id: String,
+        #[serde(default)]
+        network: Option<NetworkInventory>,
+    },
+    LinkPing {
+        token: u64,
+    },
+    LinkPong {
+        token: u64,
+        network: Option<NetworkInventory>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        video_stats: Option<VideoStats>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_stats: Option<InputStats>,
+    },
+    /// Mac → Windows 的輸入（僅在活的連線與授權 surface 上）。
+    Input(InputEvent),
+    /// 立即釋放所有遠端按鍵／滑鼠。
+    ReleaseAll {
+        /// 進行中的 generation。
+        generation: u64,
+        /// Normal ownership return, not an emergency release. Older receivers ignore it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        returning_to_mac: bool,
+    },
+    StreamPrepare {
+        stream_id: u64,
+        monitor: String,
+    },
+    StreamReady {
+        stream_id: u64,
+        grant: String,
+    },
+    StreamPresented {
+        stream_id: u64,
+        frame_id: u64,
+    },
+    StreamCommit {
+        stream_id: u64,
+    },
+    StreamCommitted {
+        stream_id: u64,
+    },
+    StreamStop {
+        stream_id: u64,
+    },
+    StreamStopped {
+        stream_id: u64,
+    },
+    StreamFailed {
+        stream_id: u64,
+        reason: String,
+    },
+    VideoOpen {
+        stream_id: u64,
+        grant: String,
+    },
+    /// 錯誤報告。
+    Error {
+        /// 英文 token（限制含機密）。
+        code: String,
+        /// 人類可讀（不含機密訊息）。
+        message: String,
+    },
+}
+
+/// Numeric-only rolling native receiver measurements; no screen or input content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoStats {
+    pub stream_id: u64,
+    pub received_fps_milli: u32,
+    pub painted_fps_milli: u32,
+    pub decode_us: u32,
+    pub convert_us: u32,
+    pub paint_us: u32,
+    pub width: u32,
+    pub height: u32,
+    pub overwritten_fps_milli: u32,
+}
+impl VideoStats {
+    pub fn valid(&self) -> bool {
+        self.stream_id != 0
+            && (1..=32768).contains(&self.width)
+            && (1..=32768).contains(&self.height)
+            && self.received_fps_milli <= 1_000_000
+            && self.painted_fps_milli <= 1_000_000
+            && self.overwritten_fps_milli <= 1_000_000
+            && self.decode_us <= 5_000_000
+            && self.convert_us <= 5_000_000
+            && self.paint_us <= 5_000_000
+    }
+}
+
+/// 能力協商。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Capabilities {
+    #[serde(default)]
+    pub network_diagnostics: bool,
+    #[serde(default)]
+    pub network: Option<NetworkInventory>,
+    /// 支援 protocol 主.minor 最大值。
+    pub max_protocol: ProtoVersion,
+    /// 支援視訊 codec 列表（空 = 純控制）。
+    pub codecs: Vec<CodecConfig>,
+    /// 是否可全螢幕 receiver。
+    pub fullscreen_receiver: bool,
+    /// 是否支援虛擬顯示器（Mac 端僅有 CGVirtualDisplay feature gate 下為 true）。
+    pub virtual_display: bool,
+    ///Mac 端是否已具備「輔助使用」權限。
+    pub accessibility_granted: bool,
+    /// Mac 端是否已具備「螢幕錄製」權限。
+    pub screen_recording_granted: bool,
+    /// 對端顯示器清單（Windows Agent 提供；缺省為空，向後相容）。
+    #[serde(default)]
+    pub monitors: Vec<MonitorInfo>,
+}
+
+/// 單一顯示器描述（status JSON 與 Capabilities 共用形狀）。
+///
+/// `x`/`y` 為全域虛擬桌面原點；`width`/`height` 為原生像素；
+/// `scale` 為縮放百分比（100 = 1.0x）。輸入事件的座標是相對
+/// 該顯示器原點的本地像素，必須落在 `[0,width) × [0,height)`。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MonitorInfo {
+    #[serde(default)]
+    pub stable_id: Option<String>,
+    /// OS-reported signal connector; not a physical socket position or cable specification.
+    #[serde(default)]
+    pub connector: Option<String>,
+    /// Native Windows output technology; unknown peers/metadata return None.
+    #[serde(default)]
+    pub is_internal: Option<bool>,
+    /// 穩定顯示器 ID（如 `\\.\DISPLAY1`）。
+    pub id: String,
+    /// 使用者可讀名稱。
+    pub name: String,
+    /// 全域原點 x。
+    pub x: i64,
+    /// 全域原點 y。
+    pub y: i64,
+    /// 原生像素寬。
+    pub width: i64,
+    /// 原生像素高。
+    pub height: i64,
+    /// 縮放百分比。
+    pub scale: u32,
+}
+
+/// 視訊 codec 協商。
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CodecConfig {
+    /// H.264（唯一第一版 support）。
+    H264,
+}
+
+/// Prepare 參數。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrepareMode {
+    /// 目標清晰度（ receiver 顯示解析度）。
+    pub width: i64,
+    /// 目標高度。
+    pub height: i64,
+    /// 常規 fps（目標 60, flatten 到 30 也可以）。
+    pub fps: u16,
+    /// 是否 keyframe-opportunistic（接收端可要求）。
+    pub receiver_fullscreen: bool,
+}
+
+/// 提交。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitMode {
+    /// 進行中的 generation。
+    pub generation: u64,
+}
+
+/// 輸入事件（serde 序列化）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "v", rename_all = "kebab-case")]
+pub enum InputKind {
+    /// 滑鼠移動（像素座標相對 surface）。
+    MouseMove {
+        /// x。
+        x: i64,
+        /// y。
+        y: i64,
+    },
+    /// 滑鼠鍵。
+    MouseButton {
+        /// 按鈕。
+        button: MouseButton,
+        /// true = down。
+        down: bool,
+    },
+    /// 捲動。
+    Scroll {
+        /// 水平位移（0 = 垂直捲動；向後相容，缺省 0）。
+        #[serde(default)]
+        dx: i64,
+        /// delta y。
+        dy: i64,
+    },
+    /// 鍵盤。
+    Key {
+        /// 平台 keycode。
+        code: u32,
+        /// true = down。
+        down: bool,
+    },
+    /// 滑鼠絕對座標移動（SendInput normalized 前一級）。
+    MouseAbsoluteMove {
+        /// x。
+        x: i64,
+        /// y。
+        y: i64,
+    },
+}
+
+/// Input envelope。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputEvent {
+    /// 事件種類。
+    #[serde(flatten)]
+    pub kind: InputKind,
+    /// 事件的 generation（stale 保護：接受方拒收不符者）。
+    pub generation: u64,
+    /// 目標顯示器 ID。move 事件必填；key/button/scroll 缺省時沿用
+    /// 接收端目前選取的 monitor（明示填寫時必須一致）。
+    #[serde(default)]
+    pub monitor: Option<String>,
+}
+
+/// 滑鼠鍵。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MouseButton {
+    /// 左鍵。
+    Left,
+    /// 右鍵。
+    Right,
+}
+
+/// 視訊訊息。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoFrame {
+    /// 遞增 frame ID。
+    pub frame_id: u64,
+    /// 掠到時間（ms，mac 端 CMTime 轉換）。
+    pub timestamp_ms: u64,
+    /// codec。
+    pub codec: CodecConfig,
+    /// 是否為 keyframe（IDR）。
+    pub keyframe: bool,
+    /// SPS／PPS（首幀內嵌，一律帶 keyframe）。
+    pub codec_configuration: Option<Vec<u8>>,
+    /// 畫面資料。
+    #[serde(with = "serde_bytes_base64")]
+    pub data: Vec<u8>,
+}
+
+/// 視訊信封（獨立 channel 使用；不做 length 交代，由 codec 邊界處理）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoMsg {
+    /// 協定版本。
+    pub protocol: ProtoVersion,
+    /// session。
+    pub session_id: u64,
+    /// generation。
+    pub generation: u64,
+    /// frame 資訊。
+    #[serde(flatten)]
+    pub frame: VideoFrame,
+}
+
+/// Base64 包裝 serde_bytes helper。
+pub mod serde_bytes_base64 {
+    use serde::{Deserialize as _, Deserializer, Serializer};
+    const ERR: &str = "expected base64 bytes";
+    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    fn encode(data: &[u8]) -> String {
+        let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+        let mut chunks = data.chunks_exact(3);
+        for c in chunks.by_ref() {
+            let n = ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | c[2] as u32;
+            for shift in (0..4).rev() {
+                out.push(TABLE[(n >> (6 * shift)) as usize & 63] as char);
+            }
+        }
+        match chunks.remainder() {
+            [a] => {
+                let n = (*a as u32) << 16;
+                out.push(TABLE[(n >> 18) as usize & 63] as char);
+                out.push(TABLE[(n >> 12) as usize & 63] as char);
+                out.push('=');
+                out.push('=');
+            }
+            [a, b] => {
+                let n = ((*a as u32) << 16) | ((*b as u32) << 8);
+                out.push(TABLE[(n >> 18) as usize & 63] as char);
+                out.push(TABLE[(n >> 12) as usize & 63] as char);
+                out.push(TABLE[(n >> 6) as usize & 63] as char);
+                out.push('=');
+            }
+            _ => {}
+        }
+        out
+    }
+
+    fn decode(s: &str) -> Option<Vec<u8>> {
+        fn val(c: u8) -> Option<u32> {
+            match c {
+                b'A'..=b'Z' => Some((c - b'A') as u32),
+                b'a'..=b'z' => Some((c - b'a' + 26) as u32),
+                b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+                b'+' => Some(62),
+                b'/' => Some(63),
+                _ => None,
+            }
+        }
+        let bytes = s.as_bytes();
+        if !bytes.len().is_multiple_of(4) {
+            return None;
+        }
+        let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+        for chunk in bytes.chunks(4) {
+            let v = |i: usize| -> Option<u32> {
+                if i >= chunk.len() || chunk[i] == b'=' {
+                    None
+                } else {
+                    val(chunk[i])
+                }
+            };
+            let v0 = v(0)?;
+            let v1 = v(1)?;
+            out.push(((v0 << 2) | (v1 >> 4)) as u8);
+            if let Some(v2) = v(2) {
+                out.push((((v1 & 0xF) << 4) | (v2 >> 2)) as u8);
+                if let Some(v3) = v(3) {
+                    out.push((((v2 & 0x3) << 6) | v3) as u8);
+                }
+            }
+        }
+        Some(out)
+    }
+
+    pub fn serialize<S: Serializer>(data: &[u8], ser: S) -> Result<S::Ok, S::Error> {
+        ser.serialize_str(&encode(data))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        let s = String::deserialize(d)?;
+        decode(&s).ok_or_else(|| serde::de::Error::custom(ERR))
+    }
+}
+
+/// spec 容許的訊息集合；未知型別 decoder 對應。回傳 kind 字串供 debug。
+pub fn expected_types() -> &'static [&'static str] {
+    &[
+        "hello",
+        "capabilities",
+        "prepare-mode",
+        "ready",
+        "commit-mode",
+        "abort",
+        "heartbeat",
+        "link-ping",
+        "link-pong",
+        "link-probe",
+        "link-probe-ack",
+        "stream-prepare",
+        "stream-ready",
+        "stream-presented",
+        "stream-commit",
+        "stream-committed",
+        "stream-stop",
+        "stream-stopped",
+        "stream-failed",
+        "video-open",
+        "input",
+        "release-all",
+        "error",
+    ]
+}
+
+#[cfg(test)]
+mod video_stats_tests {
+    use super::*;
+    #[test]
+    fn legacy_link_pong_without_stats_remains_decodable() {
+        let message: ControlMsg =
+            serde_json::from_str(r#"{"type":"link-pong","body":{"token":7,"network":null}}"#)
+                .unwrap();
+        assert!(matches!(
+            message,
+            ControlMsg::LinkPong {
+                token: 7,
+                video_stats: None,
+                ..
+            }
+        ));
+        let encoded = serde_json::to_value(message).unwrap();
+        assert!(encoded["body"].get("video_stats").is_none());
+    }
+    #[test]
+    fn invalid_receiver_numbers_are_not_publishable() {
+        let mut sample = VideoStats {
+            stream_id: 1,
+            received_fps_milli: 30000,
+            painted_fps_milli: 30000,
+            decode_us: 500,
+            convert_us: 1000,
+            paint_us: 1000,
+            width: 1920,
+            height: 1080,
+            overwritten_fps_milli: 0,
+        };
+        assert!(sample.valid());
+        sample.painted_fps_milli = u32::MAX;
+        assert!(!sample.valid());
+    }
+}

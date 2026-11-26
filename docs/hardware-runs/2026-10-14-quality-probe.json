@@ -1,0 +1,27 @@
+{
+  "scope": "synthetic text through ffmpeg VideoToolbox; not end-to-end App or Windows decoder",
+  "dimensions": [
+    1920,
+    1080
+  ],
+  "frames": 30,
+  "independent_frames": 30,
+  "old": {
+    "profile": "baseline",
+    "target_bps": 12000000,
+    "static_psnr_db": 23.842924,
+    "scroll_frame_aligned_psnr_db": 23.872809
+  },
+  "candidate": {
+    "profile": "high",
+    "target_bps": 48000000,
+    "static_psnr_db": 32.559482,
+    "scroll_frame_aligned_psnr_db": 32.54351
+  },
+  "limits": [
+    "VBR target is not traffic ceiling",
+    "High profile retains 4:2:0 chroma",
+    "fixed 1080p30",
+    "physical moving clarity pending"
+  ]
+}

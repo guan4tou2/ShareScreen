@@ -1,0 +1,335 @@
+#include <string>
+#include <algorithm>
+#include <cwctype>
+#include <climits>
+#include <cstdio>
+#include "aspect_fit.hpp"
+// Native H.264 receiver. All compressed packets are independent IDRs, so one pending slot is safe.
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mftransform.h>
+#include <mferror.h>
+#include <wmcodecdsp.h>
+#include <codecapi.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static uint64_t perf_us() {
+    static const uint64_t frequency=[](){LARGE_INTEGER f;QueryPerformanceFrequency(&f);return (uint64_t)f.QuadPart;}();
+    LARGE_INTEGER now;QueryPerformanceCounter(&now);
+    return (uint64_t)now.QuadPart/frequency*1000000 + (uint64_t)now.QuadPart%frequency*1000000/frequency;
+}
+struct Receiver {
+    volatile LONG refs,closed,stopping;
+    HANDLE ready,done;
+    HWND window;
+    RECT target;
+    CRITICAL_SECTION lock;
+    uint8_t *pending,*pixels;
+    size_t pending_len;
+    uint64_t pending_id,decoded_id,painted_id;
+    HRESULT error;
+    IMFTransform *decoder;
+    uint32_t output_w,output_h,pitch;
+    uint64_t perf_start,received,painted,converted,overwritten,decode_time,convert_time,paint_time;
+    uint32_t metrics[8];int client_width,client_height;bool metrics_ready;
+    // UI-thread-owned canvas. No visible clear until a complete frame is composed.
+    HDC canvas;
+    HBITMAP canvas_bitmap;
+    HGDIOBJ canvas_original;
+    int canvas_width,canvas_height;
+};
+static void discard_canvas(Receiver *r) {
+    if(r->canvas){SelectObject(r->canvas,r->canvas_original);DeleteDC(r->canvas);}
+    if(r->canvas_bitmap)DeleteObject(r->canvas_bitmap);
+    r->canvas=nullptr;r->canvas_bitmap=nullptr;r->canvas_original=nullptr;
+    r->canvas_width=0;r->canvas_height=0;
+}
+static bool ensure_canvas(Receiver *r,HDC target,int width,int height) {
+    if(!sharescreen::backing_store_fits(width,height))return false;
+    if(r->canvas&&r->canvas_width==width&&r->canvas_height==height)return true;
+    HDC canvas=CreateCompatibleDC(target);if(!canvas)return false;
+    BITMAPINFO info={};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth=width;info.bmiHeader.biHeight=-height;
+    info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+    void *pixels=nullptr;
+    HBITMAP bitmap=CreateDIBSection(target,&info,DIB_RGB_COLORS,&pixels,nullptr,0);
+    if(!bitmap){DeleteDC(canvas);return false;}
+    HGDIOBJ original=SelectObject(canvas,bitmap);
+    if(!original||original==HGDI_ERROR){DeleteDC(canvas);DeleteObject(bitmap);return false;}
+    discard_canvas(r);r->canvas=canvas;r->canvas_bitmap=bitmap;r->canvas_original=original;
+    r->canvas_width=width;r->canvas_height=height;return true;
+}
+static void release(Receiver *r) {
+    if(InterlockedDecrement(&r->refs)==0) {CloseHandle(r->ready);CloseHandle(r->done);DeleteCriticalSection(&r->lock);free(r->pending);free(r->pixels);free(r);}
+}
+static HRESULT configure_output(Receiver *r) {
+    for(DWORD i=0;i<64;i++) {
+        IMFMediaType *type=nullptr;HRESULT hr=r->decoder->GetOutputAvailableType(0,i,&type);if(FAILED(hr))return hr;
+        GUID sub={};type->GetGUID(MF_MT_SUBTYPE,&sub);
+        if(sub==MFVideoFormat_NV12) {
+            UINT64 size=0;hr=type->GetUINT64(MF_MT_FRAME_SIZE,&size);
+            UINT32 w=(UINT32)(size>>32),h=(UINT32)size;
+            if(FAILED(hr)||w!=1920||(h!=1080&&h!=1088)){type->Release();return E_INVALIDARG;}
+            hr=r->decoder->SetOutputType(0,type,0);
+            UINT32 pitch=w;type->GetUINT32(MF_MT_DEFAULT_STRIDE,&pitch);
+            type->Release();if(FAILED(hr))return hr;
+            if(pitch<w||pitch>4096)return E_INVALIDARG;
+            r->output_w=w;r->output_h=h;r->pitch=pitch;return S_OK;
+        }type->Release();
+    }return E_FAIL;
+}
+static HRESULT initialize(Receiver *r) {
+    HRESULT hr=CoCreateInstance(CLSID_CMSH264DecoderMFT,nullptr,CLSCTX_INPROC_SERVER,IID_IMFTransform,(void**)&r->decoder);
+    if(FAILED(hr))return hr;
+    ICodecAPI *codec=nullptr;
+    hr=r->decoder->QueryInterface(IID_ICodecAPI,(void**)&codec);if(FAILED(hr))return hr;
+    // Microsoft's H.264 decoder requires VT_UI4 here (unlike the encoder's VT_BOOL).
+    VARIANT value={};value.vt=VT_UI4;value.ulVal=1;
+    hr=codec->SetValue(&CODECAPI_AVLowLatencyMode,&value);codec->Release();if(FAILED(hr))return hr;
+    IMFMediaType *type=nullptr;hr=MFCreateMediaType(&type);if(FAILED(hr))return hr;
+    type->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video);type->SetGUID(MF_MT_SUBTYPE,MFVideoFormat_H264);
+    type->SetUINT64(MF_MT_FRAME_SIZE,((UINT64)1920<<32)|1080);
+    type->SetUINT64(MF_MT_FRAME_RATE,((UINT64)30<<32)|1);
+    type->SetUINT64(MF_MT_PIXEL_ASPECT_RATIO,((UINT64)1<<32)|1);
+    type->SetUINT32(MF_MT_INTERLACE_MODE,MFVideoInterlace_Progressive);
+    hr=r->decoder->SetInputType(0,type,0);type->Release();if(FAILED(hr))return hr;
+    hr=configure_output(r);if(FAILED(hr))return hr;
+    r->decoder->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,0);
+    return r->decoder->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM,0);
+}
+static uint8_t clamp(int v){return(uint8_t)(v<0?0:v>255?255:v);}
+static HRESULT convert(Receiver *r,IMFSample *sample) {
+    const uint64_t started=perf_us();
+    IMFMediaBuffer *buffer=nullptr;HRESULT hr=sample->ConvertToContiguousBuffer(&buffer);if(FAILED(hr))return hr;
+    BYTE *data=nullptr;DWORD length=0,max=0;hr=buffer->Lock(&data,&max,&length);
+    if(FAILED(hr)){buffer->Release();return hr;}
+    const size_t need=(size_t)r->pitch*r->output_h*3/2;
+    if(length<need){buffer->Unlock();buffer->Release();return E_INVALIDARG;}
+    uint8_t *rgb=(uint8_t*)malloc(1920*1080*4);if(!rgb){buffer->Unlock();buffer->Release();return E_OUTOFMEMORY;}
+    for(uint32_t y=0;y<1080;y++) for(uint32_t x=0;x<1920;x++) {
+        int l=data[(size_t)y*r->pitch+x]-16;
+        const BYTE *uv=data+(size_t)r->pitch*r->output_h+(size_t)(y/2)*r->pitch+(x&~1u);
+        int u=uv[0]-128,v=uv[1]-128;size_t i=((size_t)y*1920+x)*4;
+        rgb[i]=clamp((298*l+541*u+128)>>8);rgb[i+1]=clamp((298*l-55*u-136*v+128)>>8);rgb[i+2]=clamp((298*l+459*v+128)>>8);rgb[i+3]=255;
+    }
+    buffer->Unlock();buffer->Release();
+    EnterCriticalSection(&r->lock);free(r->pixels);r->pixels=rgb;r->converted++;r->convert_time+=perf_us()-started;LeaveCriticalSection(&r->lock);return S_OK;
+}
+static HRESULT decode(Receiver *r,const uint8_t *data,size_t length,uint64_t id) {
+    const uint64_t started=perf_us();
+    IMFSample *input=nullptr;IMFMediaBuffer *buffer=nullptr;HRESULT hr=MFCreateSample(&input);if(FAILED(hr))return hr;
+    hr=MFCreateMemoryBuffer((DWORD)length,&buffer);if(FAILED(hr)){input->Release();return hr;}
+    BYTE *ptr=nullptr;hr=buffer->Lock(&ptr,nullptr,nullptr);
+    if(SUCCEEDED(hr)){memcpy(ptr,data,length);buffer->Unlock();hr=buffer->SetCurrentLength((DWORD)length);}
+    if(SUCCEEDED(hr))hr=input->AddBuffer(buffer);buffer->Release();
+    input->SetSampleTime((LONGLONG)(id*333333));input->SetSampleDuration(333333);
+    if(SUCCEEDED(hr))hr=r->decoder->ProcessInput(0,input,0);input->Release();if(FAILED(hr))return hr;
+    for(int attempt=0;attempt<8;attempt++) {
+        MFT_OUTPUT_STREAM_INFO info={};hr=r->decoder->GetOutputStreamInfo(0,&info);if(FAILED(hr))return hr;
+        IMFSample *output=nullptr;
+        if(!(info.dwFlags&MFT_OUTPUT_STREAM_PROVIDES_SAMPLES)) {
+            hr=MFCreateSample(&output);if(FAILED(hr))return hr;
+            IMFMediaBuffer *outBuffer=nullptr;
+            DWORD size=info.cbSize;if(size<r->pitch*r->output_h*3/2)size=r->pitch*r->output_h*3/2;
+            if(size>16*1024*1024){output->Release();return E_INVALIDARG;}
+            hr=MFCreateAlignedMemoryBuffer(size,info.cbAlignment,&outBuffer);
+            if(SUCCEEDED(hr)){hr=output->AddBuffer(outBuffer);outBuffer->Release();}
+            if(FAILED(hr)){output->Release();return hr;}
+        }
+        MFT_OUTPUT_DATA_BUFFER result={};result.dwStreamID=0;result.pSample=output;DWORD status=0;
+        hr=r->decoder->ProcessOutput(0,1,&result,&status);
+        if(result.pEvents)result.pEvents->Release();
+        if(hr==MF_E_TRANSFORM_STREAM_CHANGE) {
+            if(result.pSample)result.pSample->Release();
+            hr=configure_output(r);if(FAILED(hr))return hr;continue;
+        }
+        if(hr==MF_E_TRANSFORM_NEED_MORE_INPUT){if(result.pSample)result.pSample->Release();return S_OK;}
+        if(FAILED(hr)){if(result.pSample)result.pSample->Release();return hr;}
+        if(!result.pSample)return E_FAIL;
+        LONGLONG timestamp=0;hr=result.pSample->GetSampleTime(&timestamp);
+        if(FAILED(hr)||timestamp<=0||timestamp%333333!=0){result.pSample->Release();return E_INVALIDARG;}
+        EnterCriticalSection(&r->lock);r->decode_time+=perf_us()-started;LeaveCriticalSection(&r->lock);
+        hr=convert(r,result.pSample);result.pSample->Release();if(FAILED(hr))return hr;
+        EnterCriticalSection(&r->lock);r->decoded_id=(uint64_t)(timestamp/333333);LeaveCriticalSection(&r->lock);
+        // First-frame readiness is recorded in WM_PAINT only after successful rendering.
+        if(!IsWindowVisible(r->window))ShowWindow(r->window,SW_SHOWNOACTIVATE);
+        InvalidateRect(r->window,nullptr,FALSE);UpdateWindow(r->window);
+    }return E_FAIL;
+}
+static LRESULT CALLBACK wndproc(HWND window,UINT msg,WPARAM w,LPARAM l) {
+    Receiver *r=(Receiver*)GetWindowLongPtrW(window,GWLP_USERDATA);
+    if(msg==WM_NCCREATE){r=(Receiver*)((CREATESTRUCTW*)l)->lpCreateParams;SetWindowLongPtrW(window,GWLP_USERDATA,(LONG_PTR)r);}
+    if(!r)return DefWindowProcW(window,msg,w,l);
+    switch(msg) {
+        case WM_ERASEBKGND:return 1; // WM_PAINT replaces the complete composited surface.
+        case WM_MOUSEACTIVATE:return MA_NOACTIVATE;
+        case WM_SETCURSOR:SetCursor(nullptr);return TRUE;
+        case WM_RBUTTONUP:case WM_HOTKEY:PostMessageW(window,WM_CLOSE,0,0);return 0;
+        case WM_TIMER: {
+            if(InterlockedCompareExchange(&r->stopping,0,0)){DestroyWindow(window);return 0;}
+            EnterCriticalSection(&r->lock);auto data=r->pending;auto length=r->pending_len;auto id=r->pending_id;r->pending=nullptr;r->pending_len=0;LeaveCriticalSection(&r->lock);
+            if(data){HRESULT hr=decode(r,data,length,id);free(data);if(FAILED(hr)){EnterCriticalSection(&r->lock);r->error=hr;LeaveCriticalSection(&r->lock);DestroyWindow(window);}}
+            return 0;
+        }
+        case WM_PAINT: {
+            const uint64_t started=perf_us();
+            PAINTSTRUCT paint;HDC dc=BeginPaint(window,&paint);RECT client;GetClientRect(window,&client);
+            const int width=client.right-client.left,height=client.bottom-client.top;
+            if(width<=0||height<=0){EndPaint(window,&paint);return 0;}
+            bool composed=ensure_canvas(r,dc,width,height);
+            RECT canvas_rect={0,0,width,height};
+            if(composed)composed=FillRect(r->canvas,&canvas_rect,(HBRUSH)GetStockObject(BLACK_BRUSH))!=0;
+            // Pixel storage belongs exclusively to this UI thread. Never hold the
+            // packet/status lock across GDI, so an unresponsive renderer cannot block input watchdogs.
+            if(composed&&r->pixels) {
+                BITMAPINFO info={};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=1920;info.bmiHeader.biHeight=-1080;
+                info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+                const auto content=sharescreen::aspect_fit(client.right-client.left,client.bottom-client.top);
+                int result=content.width>0 ? StretchDIBits(r->canvas,content.x,content.y,content.width,content.height,0,0,1920,1080,r->pixels,&info,DIB_RGB_COLORS,SRCCOPY) : 0;
+                composed=result!=(int)GDI_ERROR&&result!=0;
+            }
+            // Publish once. Never acknowledge a frame only drawn into the back buffer.
+            bool presented=composed&&BitBlt(dc,client.left,client.top,width,height,r->canvas,0,0,SRCCOPY);
+            if(presented&&r->pixels){EnterCriticalSection(&r->lock);
+                if(r->painted_id!=r->decoded_id){r->painted++;r->paint_time+=perf_us()-started;}
+                r->painted_id=r->decoded_id;r->client_width=width;r->client_height=height;LeaveCriticalSection(&r->lock);}
+            if(!presented){EnterCriticalSection(&r->lock);r->error=E_FAIL;LeaveCriticalSection(&r->lock);PostMessageW(window,WM_CLOSE,0,0);}
+            EndPaint(window,&paint);return 0;
+        }
+        case WM_CLOSE:DestroyWindow(window);return 0;
+        case WM_DESTROY:InterlockedExchange(&r->closed,1);UnregisterHotKey(window,1);PostQuitMessage(0);return 0;
+    }return DefWindowProcW(window,msg,w,l);
+}
+static DWORD WINAPI worker(void *data) {
+    Receiver *r=(Receiver*)data;HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    HRESULT start=SUCCEEDED(com)?MFStartup(MF_VERSION,MFSTARTUP_FULL):com;
+    HRESULT hr=SUCCEEDED(start)?initialize(r):start;
+    if(SUCCEEDED(hr)) {
+        WNDCLASSW cls={};cls.lpfnWndProc=wndproc;cls.hInstance=GetModuleHandleW(nullptr);cls.lpszClassName=L"ShareScreenReceiver";
+        if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)hr=HRESULT_FROM_WIN32(GetLastError());
+        if(SUCCEEDED(hr)) {
+            r->window=CreateWindowExW(WS_EX_TOPMOST|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,cls.lpszClassName,L"ShareScreen Mac desktop",WS_POPUP,
+                r->target.left,r->target.top,r->target.right-r->target.left,r->target.bottom-r->target.top,nullptr,nullptr,cls.hInstance,r);
+            if(!r->window)hr=HRESULT_FROM_WIN32(GetLastError());
+            else if(!RegisterHotKey(r->window,1,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_ESCAPE))hr=HRESULT_FROM_WIN32(GetLastError());
+            else if(!SetTimer(r->window,1,10,nullptr))hr=HRESULT_FROM_WIN32(GetLastError());
+        }
+    }
+    EnterCriticalSection(&r->lock);r->error=hr;LeaveCriticalSection(&r->lock);SetEvent(r->ready);
+    if(SUCCEEDED(hr)) {MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}}
+    if(r->window&&IsWindow(r->window))DestroyWindow(r->window);
+    discard_canvas(r);
+    InterlockedExchange(&r->closed,1);if(r->decoder)r->decoder->Release();
+    if(SUCCEEDED(start))MFShutdown();if(SUCCEEDED(com))CoUninitialize();SetEvent(r->done);release(r);return 0;
+}
+extern "C" void *ss_receiver_open(int x,int y,int width,int height,char *error,size_t capacity) {
+    if(!sharescreen::backing_store_fits(width,height)||x>INT_MAX-width||y>INT_MAX-height){snprintf(error,capacity,"Invalid receiver target geometry or backing-store size");return nullptr;}
+    Receiver *r=(Receiver*)calloc(1,sizeof(Receiver));if(!r)return nullptr;
+    r->perf_start=GetTickCount64();r->client_width=width;r->client_height=height;
+    r->refs=2;r->ready=CreateEventW(nullptr,TRUE,FALSE,nullptr);r->done=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+    InitializeCriticalSection(&r->lock);r->target={x,y,x+width,y+height};
+    if(!r->ready||!r->done){r->refs=1;release(r);return nullptr;}
+    HANDLE thread=CreateThread(nullptr,0,worker,r,0,nullptr);
+    if(!thread){r->refs=1;release(r);return nullptr;}CloseHandle(thread);
+    if(WaitForSingleObject(r->ready,3000)!=WAIT_OBJECT_0||FAILED(r->error)) {
+        snprintf(error,capacity,"Windows H.264 receiver initialization failed: 0x%08lx",(unsigned long)r->error);
+        InterlockedExchange(&r->stopping,1);if(r->window)PostMessageW(r->window,WM_CLOSE,0,0);release(r);return nullptr;
+    }return r;
+}
+extern "C" int ss_receiver_submit(void *handle,const uint8_t *data,size_t length,uint64_t id) {
+    Receiver *r=(Receiver*)handle;if(!r||length==0||length>6*1024*1024||!id)return 0;
+    if(InterlockedCompareExchange(&r->closed,0,0)||InterlockedCompareExchange(&r->stopping,0,0))return 0;
+    uint8_t *copy=(uint8_t*)malloc(length);if(!copy)return 0;memcpy(copy,data,length);
+    EnterCriticalSection(&r->lock);r->received++;if(r->pending)r->overwritten++;free(r->pending);r->pending=copy;r->pending_len=length;r->pending_id=id;LeaveCriticalSection(&r->lock);return 1;
+}
+extern "C" int ss_receiver_presented(void *handle,uint64_t *id) {
+    Receiver *r=(Receiver*)handle;if(!r||!id)return 0;
+    if(InterlockedCompareExchange(&r->closed,0,0)||InterlockedCompareExchange(&r->stopping,0,0))return 0;
+    EnterCriticalSection(&r->lock);*id=r->painted_id;bool valid=SUCCEEDED(r->error);LeaveCriticalSection(&r->lock);return valid?1:0;
+}
+// Lock only numeric counters. Never wait on decode, GDI or the UI thread.
+extern "C" int ss_receiver_stats(void *handle,uint32_t *out) {
+    Receiver *r=(Receiver*)handle;if(!r||!out||InterlockedCompareExchange(&r->closed,0,0))return 0;
+    EnterCriticalSection(&r->lock);
+    const uint64_t now=GetTickCount64(),elapsed=now-r->perf_start;
+    if(elapsed>=1000) {
+        auto bounded=[](uint64_t value){return (uint32_t)std::min<uint64_t>(value,UINT32_MAX);};
+        r->metrics[0]=bounded(r->received*1000000/elapsed);r->metrics[1]=bounded(r->painted*1000000/elapsed);
+        r->metrics[2]=bounded(r->converted?r->decode_time/r->converted:0);
+        r->metrics[3]=bounded(r->converted?r->convert_time/r->converted:0);
+        r->metrics[4]=bounded(r->painted?r->paint_time/r->painted:0);
+        r->metrics[5]=(uint32_t)r->client_width;r->metrics[6]=(uint32_t)r->client_height;
+        r->metrics[7]=bounded(r->overwritten*1000000/elapsed);
+        r->perf_start=now;r->received=r->painted=r->converted=r->overwritten=0;
+        r->decode_time=r->convert_time=r->paint_time=0;r->metrics_ready=true;
+    }
+    const bool ready=r->metrics_ready;if(ready)memcpy(out,r->metrics,sizeof(r->metrics));
+    LeaveCriticalSection(&r->lock);return ready?1:0;
+}
+extern "C" int ss_receiver_close(void *handle) {
+    Receiver *r=(Receiver*)handle;if(!r)return 1;
+    InterlockedExchange(&r->stopping,1);if(r->window)PostMessageW(r->window,WM_CLOSE,0,0);
+    bool done=WaitForSingleObject(r->done,1000)==WAIT_OBJECT_0;release(r);return done?1:0;
+}
+
+// Read-only topology metadata. Never infer external/internal from monitor enumeration order.
+extern "C" int ss_monitor_metadata(const wchar_t *gdi,wchar_t *label,size_t capacity,int *internal,int *connector,char *stable,size_t stable_capacity) {
+    if(!gdi||!label||capacity<2||!internal||!connector||!stable||stable_capacity<40)return 0;
+    label[0]=0;*internal=-1;*connector=-1;stable[0]=0;
+    for(int retry=0;retry<3;retry++) {
+        UINT32 paths=0,modes=0;LONG result=GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS,&paths,&modes);
+        if(result!=ERROR_SUCCESS||!paths||paths>64||modes>128)return 0;
+        auto path=(DISPLAYCONFIG_PATH_INFO*)calloc(paths,sizeof(DISPLAYCONFIG_PATH_INFO));
+        auto mode=(DISPLAYCONFIG_MODE_INFO*)calloc(modes?modes:1,sizeof(DISPLAYCONFIG_MODE_INFO));
+        if(!path||!mode){free(path);free(mode);return 0;}
+        result=QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS,&paths,path,&modes,mode,nullptr);
+        if(result==ERROR_INSUFFICIENT_BUFFER){free(path);free(mode);continue;}
+        if(result!=ERROR_SUCCESS){free(path);free(mode);return 0;}
+        bool found=false;
+        for(UINT32 i=0;i<paths;i++) {
+            DISPLAYCONFIG_SOURCE_DEVICE_NAME source={};source.header.type=DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            source.header.size=sizeof(source);source.header.adapterId=path[i].sourceInfo.adapterId;source.header.id=path[i].sourceInfo.id;
+            if(DisplayConfigGetDeviceInfo(&source.header)!=ERROR_SUCCESS||wcscmp(source.viewGdiDeviceName,gdi)!=0)continue;
+            DISPLAYCONFIG_TARGET_DEVICE_NAME target={};target.header.type=DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+            target.header.size=sizeof(target);target.header.adapterId=path[i].targetInfo.adapterId;target.header.id=path[i].targetInfo.id;
+            if(DisplayConfigGetDeviceInfo(&target.header)==ERROR_SUCCESS&&target.monitorFriendlyDeviceName[0]) {
+                size_t length=0;while(length<64&&target.monitorFriendlyDeviceName[length])length++;
+                if(length>=capacity)length=capacity-1;
+                memcpy(label,target.monitorFriendlyDeviceName,length*sizeof(wchar_t));label[length]=0;
+            }
+            if(target.monitorDevicePath[0]) {
+                std::wstring device(target.monitorDevicePath);
+                std::wstring instance;
+                if(device.rfind(L"\\\\?\\",0)==0) {
+                    auto a=device.find(L'#',4),b=a==std::wstring::npos?a:device.find(L'#',a+1),c=b==std::wstring::npos?b:device.find(L'#',b+1);
+                    if(a!=std::wstring::npos&&b!=std::wstring::npos&&c!=std::wstring::npos) {
+                        instance=device.substr(4,c-4);std::replace(instance.begin(),instance.end(),L'#',L'\\');
+                    }
+                }
+                HKEY key=nullptr;BYTE edid[512]={};DWORD size=sizeof(edid),type=0;bool serial_found=false;
+                if(!instance.empty()&&RegOpenKeyExW(HKEY_LOCAL_MACHINE,(L"SYSTEM\\CurrentControlSet\\Enum\\"+instance+L"\\Device Parameters").c_str(),0,KEY_READ,&key)==ERROR_SUCCESS) {
+                    if(RegQueryValueExW(key,L"EDID",nullptr,&type,edid,&size)==ERROR_SUCCESS&&type==REG_BINARY&&size>=128) {
+                        unsigned checksum=0;for(int n=0;n<128;n++)checksum+=edid[n];
+                        const BYTE header[]={0,255,255,255,255,255,255,0};
+                        DWORD serial=(DWORD)edid[12]|((DWORD)edid[13]<<8)|((DWORD)edid[14]<<16)|((DWORD)edid[15]<<24);
+                        if(memcmp(edid,header,8)==0&&(checksum&255)==0&&serial&&serial!=0xffffffff) {
+                            snprintf(stable,stable_capacity,"edid-%04x-%04x-%08lx",(edid[8]<<8)|edid[9],edid[10]|(edid[11]<<8),(unsigned long)serial);serial_found=true;
+                        }
+                    }RegCloseKey(key);
+                }
+                if(!serial_found) {unsigned long long hash=14695981039346656037ull;for(wchar_t ch:device){hash^=(unsigned short)towlower(ch);hash*=1099511628211ull;}snprintf(stable,stable_capacity,"path-%016llx",hash);}
+            }
+            auto technology=path[i].targetInfo.outputTechnology;*connector=(int)technology;
+            if(technology!=DISPLAYCONFIG_OUTPUT_TECHNOLOGY_OTHER) {
+                *internal=(technology==DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL||technology==DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS||technology==DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED||technology==DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED)?1:0;
+            }
+            found=true;break;
+        }
+        free(path);free(mode);return found?1:0;
+    }return 0;
+}

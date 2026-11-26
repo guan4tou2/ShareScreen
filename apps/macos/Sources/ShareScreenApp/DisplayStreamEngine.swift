@@ -1,0 +1,202 @@
+import AppKit
+import ScreenCaptureKit
+import VideoToolbox
+import CoreMedia
+import VirtualDisplayBridge
+
+/// One native virtual display, one capture/encoder lifetime. Never captures the Mac main screen.
+final class DisplayStreamEngine:NSObject,SCStreamOutput,SCStreamDelegate {
+    private var displayHandle:UnsafeMutableRawPointer?
+    private(set) var displayID:CGDirectDisplayID=0
+    private var originalDisplays:Set<CGDirectDisplayID>=[]
+    private var originalMain:CGDirectDisplayID=0
+    private var capture:SCStream?
+    private var encoder:VTCompressionSession?
+    private let queue=DispatchQueue(label:"dev.sharescreen.encode")
+    private let lock=NSLock()
+    private let frameGate=EncodedFrameGate()
+    var performance:EncodedFrameGate.Snapshot {frameGate.snapshot()}
+    private var running=false
+    private var nextFrame:UInt64=0
+    private var epoch:UInt=1
+    private var frameCallback:((Data,UInt64)->Bool)?
+    private var errorCallback:((String)->Void)?
+    var onFrame:((Data,UInt64)->Bool)? {get{lock.lock();defer{lock.unlock()};return frameCallback} set{lock.lock();frameCallback=newValue;lock.unlock()}}
+    var onError:((String)->Void)? {get{lock.lock();defer{lock.unlock()};return errorCallback} set{lock.lock();errorCallback=newValue;lock.unlock()}}
+    var bounds:CGRect {CGDisplayBounds(displayID)}
+
+    func create() throws {
+        guard displayHandle==nil else {throw StreamError.message("虛擬螢幕已存在")}
+        var displays=[CGDirectDisplayID](repeating:0,count:32);var count:UInt32=0
+        guard CGGetOnlineDisplayList(32,&displays,&count) == .success,count>0 else {throw StreamError.message("無法取得 Mac 螢幕配置")}
+        originalDisplays=Set(displays.prefix(Int(count)));originalMain=CGMainDisplayID()
+        guard originalDisplays.contains(originalMain) else {throw StreamError.message("無法確認 Mac 主要螢幕")}
+        guard CGPreflightScreenCaptureAccess() else {throw StreamError.message("請先在系統設定授予 ShareScreen 螢幕錄製權限，再重新開啟程式")}
+        var id:UInt32=0;var error=[CChar](repeating:0,count:256)
+        guard let handle=ss_virtual_create(1920,1080,&id,&error,error.count) else {
+            throw StreamError.message("無法建立虛擬螢幕："+String(cString:error))
+        }
+        displayHandle=handle;displayID=id
+        guard VirtualDisplayRegistration.isNew(id,original:originalDisplays) else {
+            throw StreamError.message("新虛擬螢幕識別碼與原有螢幕重複，已拒絕擷取（ID \(id)）")
+        }
+    }
+    private func placeVirtualDisplay() throws {
+        let id=displayID
+        // Keep native Mac displays apart. ShareScreen's saved topology handles all crossings.
+        var config:CGDisplayConfigRef?
+        guard CGMainDisplayID()==originalMain else {throw StreamError.message("Mac 主要螢幕已變更，已取消延伸")}
+        let main=CGDisplayBounds(originalMain)
+        var displays=[CGDirectDisplayID](repeating:0,count:32);var count:UInt32=0
+        guard CGGetActiveDisplayList(32,&displays,&count) == .success else {throw StreamError.message("無法讀取 Mac 螢幕位置")}
+        let right=displays.prefix(Int(count)).filter{$0 != id}.map{CGDisplayBounds($0).maxX}.max() ?? main.maxX
+        guard right+4096 < Double(Int32.max) else {throw StreamError.message("Mac 螢幕座標超出範圍")}
+        guard CGBeginDisplayConfiguration(&config) == .success,let config else {throw StreamError.message("無法設定新虛擬螢幕位置")}
+        guard CGConfigureDisplayMirrorOfDisplay(config,id,kCGNullDirectDisplay) == .success,
+              CGConfigureDisplayOrigin(config,id,Int32(right)+4096,Int32(main.minY)) == .success else {
+            CGCancelDisplayConfiguration(config)
+            throw StreamError.message("無法安置新虛擬螢幕，已取消切換")
+        }
+        guard CGCompleteDisplayConfiguration(config,.forSession) == .success else {throw StreamError.message("虛擬螢幕位置未能套用") }
+        guard CGDisplayIsInMirrorSet(id)==0 else {throw StreamError.message("無法啟用獨立延伸桌面，已取消鏡像擷取")}
+        CGWarpMouseCursorPosition(CGPoint(x:main.midX,y:main.midY))
+    }
+    func start() async throws {
+        guard displayID != 0 else {throw StreamError.message("虛擬螢幕尚未建立")}
+        let generation=currentEpoch()
+        let identifier=displayID
+        var last=VirtualDisplayRegistration.Status(present:false,active:false,builtIn:true,main:0)
+        let ready=try await VirtualDisplayRegistration.wait(for:identifier,original:originalDisplays,
+            current:{generation==self.currentEpoch() && identifier==self.displayID},
+            observe:{
+                var ids=[CGDirectDisplayID](repeating:0,count:32);var count:UInt32=0
+                let present=CGGetActiveDisplayList(32,&ids,&count) == .success && ids.prefix(Int(count)).contains(identifier)
+                last=VirtualDisplayRegistration.Status(present:present,active:CGDisplayIsActive(identifier) != 0,
+                    builtIn:CGDisplayIsBuiltin(identifier) != 0,main:CGMainDisplayID())
+                return last
+            },delay:{try await Task.sleep(nanoseconds:50_000_000)})
+        guard ready else {
+            throw StreamError.message("系統未完成獨立延伸螢幕註冊（ID \(identifier)、主要 \(last.main)、已列出 \(last.present)、活動 \(last.active)、內建 \(last.builtIn)）")
+        }
+        try placeVirtualDisplay()
+        let content=try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:false)
+        guard generation==currentEpoch(),identifier==displayID else {throw StreamError.message("已取消舊串流請求")}
+        guard let display=content.displays.first(where:{$0.displayID==identifier}) else {throw StreamError.message("系統未回報新虛擬螢幕，已取消切換")}
+        guard generation==currentEpoch(),identifier==displayID,
+              !originalDisplays.contains(identifier),CGDisplayIsActive(identifier) != 0,
+              CGDisplayIsBuiltin(identifier)==0,CGMainDisplayID()==originalMain,
+              CGDisplayIsInMirrorSet(identifier)==0 else {throw StreamError.message("延伸螢幕狀態已改變，已拒絕擷取")}
+        let filter=SCContentFilter(display:display,excludingWindows:[])
+        let config=SCStreamConfiguration()
+        config.width=1920;config.height=1080;config.minimumFrameInterval=CMTime(value:1,timescale:30)
+        config.pixelFormat=kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        config.colorMatrix=kCVImageBufferYCbCrMatrix_ITU_R_709_2
+        config.queueDepth=3;config.showsCursor=true
+        let stream=SCStream(filter:filter,configuration:config,delegate:self)
+        try stream.addStreamOutput(self,type:.screen,sampleHandlerQueue:queue)
+        var session:VTCompressionSession?
+        let result=VTCompressionSessionCreate(allocator:kCFAllocatorDefault,width:1920,height:1080,codecType:kCMVideoCodecType_H264,
+            encoderSpecification:[kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder:true,
+                                  kVTVideoEncoderSpecification_EnableLowLatencyRateControl:true] as CFDictionary,
+            imageBufferAttributes:nil,compressedDataAllocator:nil,outputCallback:{ref,frameRef,status,flags,sample in
+                guard let ref else {return}
+                let engine=Unmanaged<DisplayStreamEngine>.fromOpaque(ref).takeUnretainedValue()
+                guard let finished=engine.frameGate.complete(UInt(bitPattern:frameRef)),
+                      finished.ticket.generation==engine.currentEpoch() else {return}
+                let generation=finished.ticket.generation
+                if status==noErr && (flags.contains(.frameDropped) || !EncodedFrameGate.isFresh(finished.ageMS)) {
+                    engine.frameGate.recordResult(sent:false,ageMS:finished.ageMS);return
+                }
+                guard status==noErr,let sample else {engine.fail("H.264 編碼失敗");return}
+                engine.encoded(sample,generation:generation,ageMS:finished.ageMS)
+            },refcon:Unmanaged.passUnretained(self).toOpaque(),compressionSessionOut:&session)
+        guard result==noErr,let session else {throw StreamError.message("無法建立 H.264 編碼器")}
+        encoder=session
+        for (key,value) in [(kVTCompressionPropertyKey_RealTime,kCFBooleanTrue as CFTypeRef),
+                            (kVTCompressionPropertyKey_AllowFrameReordering,kCFBooleanFalse as CFTypeRef),
+                            (kVTCompressionPropertyKey_MaxKeyFrameInterval,NSNumber(value:1)),
+                            // Every packet is an independent IDR. Preserve desktop text during
+                            // motion rather than applying a video-oriented 12 Mbps budget.
+                            (kVTCompressionPropertyKey_AverageBitRate,NSNumber(value:48_000_000)),
+                            (kVTCompressionPropertyKey_ExpectedFrameRate,NSNumber(value:30)),
+                            (kVTCompressionPropertyKey_ColorPrimaries,kCMFormatDescriptionColorPrimaries_ITU_R_709_2 as CFTypeRef),
+                            (kVTCompressionPropertyKey_TransferFunction,kCMFormatDescriptionTransferFunction_ITU_R_709_2 as CFTypeRef),
+                            (kVTCompressionPropertyKey_YCbCrMatrix,kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2 as CFTypeRef),
+                            (kVTCompressionPropertyKey_ProfileLevel,kVTProfileLevel_H264_High_AutoLevel as CFTypeRef)] {
+            guard VTSessionSetProperty(session,key:key,value:value)==noErr else {throw StreamError.message("無法設定 H.264 編碼參數")}
+        }
+        guard VTCompressionSessionPrepareToEncodeFrames(session)==noErr else {throw StreamError.message("無法準備 H.264 編碼器")}
+        enable()
+        setCapture(stream)
+        try await stream.startCapture()
+        if generation != currentEpoch() {try? await stream.stopCapture();throw StreamError.message("已取消舊串流請求")}
+    }
+    private func currentEpoch()->UInt {lock.lock();defer{lock.unlock()};return epoch}
+    private func setCapture(_ stream:SCStream){lock.lock();capture=stream;lock.unlock()}
+    private func matches(_ stream:SCStream)->Bool {lock.lock();defer{lock.unlock()};return capture === stream}
+    private func enable() {frameGate.reset();lock.lock();running=true;nextFrame=0;lock.unlock()}
+    func stop() {
+        lock.lock();running=false;epoch+=1;let previous=capture;capture=nil;lock.unlock()
+        if let previous {Task {try? await previous.stopCapture()}}
+        queue.sync {
+            if let encoder {VTCompressionSessionInvalidate(encoder)}
+            encoder=nil
+        }
+        frameGate.reset()
+        if let displayHandle {ss_virtual_destroy(displayHandle)}
+        displayHandle=nil;displayID=0;originalDisplays=[];originalMain=0
+    }
+    deinit {stop()}
+    func stream(_ stream:SCStream,didStopWithError error:Error) {guard matches(stream) else{return};fail("畫面擷取已停止："+error.localizedDescription)}
+    func stream(_ stream:SCStream,didOutputSampleBuffer sampleBuffer:CMSampleBuffer,of type:SCStreamOutputType) {
+        guard matches(stream),type == .screen,CMSampleBufferIsValid(sampleBuffer),
+              let attachment=CMSampleBufferGetSampleAttachmentsArray(sampleBuffer,createIfNecessary:false) as? [[SCStreamFrameInfo:Any]],
+              let raw=attachment.first?[.status] as? Int,SCFrameStatus(rawValue:raw) == .complete,
+              let buffer=CMSampleBufferGetImageBuffer(sampleBuffer),let encoder else {return}
+        guard CVPixelBufferGetWidth(buffer)==1920,CVPixelBufferGetHeight(buffer)==1080 else {
+            fail("擷取影像尺寸與延伸桌面不符，已停止以避免縮放模糊");return
+        }
+        lock.lock();let enabled=running;let generation=epoch;lock.unlock();guard enabled else {return}
+        guard let token=frameGate.acquire(generation:generation) else {return}
+        let result=VTCompressionSessionEncodeFrame(encoder,imageBuffer:buffer,presentationTimeStamp:CMSampleBufferGetPresentationTimeStamp(sampleBuffer),
+            duration:CMTime(value:1,timescale:30),frameProperties:[kVTEncodeFrameOptionKey_ForceKeyFrame:true] as CFDictionary,sourceFrameRefcon:UnsafeMutableRawPointer(bitPattern:token),infoFlagsOut:nil)
+        if result != noErr {_=frameGate.complete(token);fail("H.264 影格編碼失敗")}
+    }
+    private func encoded(_ sample:CMSampleBuffer,generation:UInt,ageMS:Double) {
+        guard let format=CMSampleBufferGetFormatDescription(sample),let buffer=CMSampleBufferGetDataBuffer(sample) else {fail("編碼影格缺少資料");return}
+        var annex=Data()
+        for index in 0..<2 {
+            var ptr:UnsafePointer<UInt8>?;var size=0;var count=0;var header:Int32=0
+            guard CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format,parameterSetIndex:index,parameterSetPointerOut:&ptr,parameterSetSizeOut:&size,
+                parameterSetCountOut:&count,nalUnitHeaderLengthOut:&header)==noErr,header==4,let ptr,size>0 else {fail("缺少 H.264 SPS/PPS");return}
+            annex.append(contentsOf:[0,0,0,1]);annex.append(ptr,count:size)
+        }
+        let length=CMBlockBufferGetDataLength(buffer);guard length>0,length<=6*1024*1024 else {fail("H.264 影格過大");return}
+        var avcc=Data(count:length)
+        let result=avcc.withUnsafeMutableBytes {CMBlockBufferCopyDataBytes(buffer,atOffset:0,dataLength:length,destination:$0.baseAddress!)}
+        guard result==noErr,let converted=Self.annexB(avcc) else {fail("H.264 影格格式無效");return}
+        annex.append(converted)
+        lock.lock();let enabled=running && epoch==generation;nextFrame+=1;let frame=nextFrame;let callback=frameCallback;lock.unlock()
+        if enabled {
+            let sent=callback?(annex,frame)==true
+            frameGate.recordResult(sent:sent,ageMS:ageMS)
+            if !sent {fail("影像傳輸已中斷")}
+        }
+    }
+    static func annexB(_ avcc:Data)->Data? {
+        let bytes=[UInt8](avcc);var offset=0;var result=Data()
+        while offset<bytes.count {
+            guard bytes.count-offset>=4 else {return nil}
+            let size=Int(bytes[offset])<<24|Int(bytes[offset+1])<<16|Int(bytes[offset+2])<<8|Int(bytes[offset+3]);offset+=4
+            guard size>0,size<=bytes.count-offset else {return nil}
+            result.append(contentsOf:[0,0,0,1]);result.append(contentsOf:bytes[offset..<offset+size]);offset+=size
+        }
+        return result.isEmpty ? nil:result
+    }
+    private func fail(_ message:String) {
+        lock.lock();let enabled=running;running=false;lock.unlock()
+        let generation=currentEpoch()
+        if enabled {DispatchQueue.main.async {[weak self] in guard let self,self.currentEpoch()==generation else{return};self.onError?(message)}}
+    }
+    enum StreamError:LocalizedError {case message(String);var errorDescription:String? {if case .message(let m)=self {return m};return nil}}
+}

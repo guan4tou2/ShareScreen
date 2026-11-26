@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Sequential development release: validates and packages, never installs or launches apps.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ "$(uname)" == Darwin ]] || { echo "This combined build requires macOS and the configured Windows cross-toolchain." >&2; exit 1; }
+mkdir -p dist
+task_lock="dist/.build-all-lock"
+if ! mkdir "$task_lock" 2>/dev/null; then
+  echo "Another build holds $task_lock. If it was interrupted, confirm it has stopped before removing the lock." >&2
+  exit 1
+fi
+printf '%s\n' "$$" > "$task_lock/pid"
+task_stage="準備"
+write_status() {
+  python3 - "$1" "$task_stage" <<'PY'
+import json, os, pathlib, sys
+root = pathlib.Path('dist')
+temporary = root / 'build-status.json.tmp'
+temporary.write_text(json.dumps({'state': sys.argv[1], 'stage': sys.argv[2]}, ensure_ascii=False, indent=2) + '\n')
+os.replace(temporary, root / 'build-status.json')
+PY
+}
+finish_build() {
+  local task_exit_code="$1"
+  if [[ "$task_exit_code" != 0 ]]; then
+    write_status failed || true
+    echo "建置未完成：${task_stage}。修正後重新執行；舊安裝包不代表本次驗證成功。" >&2
+  fi
+  rm -f "$task_lock/pid"
+  rmdir "$task_lock"
+  exit "$task_exit_code"
+}
+trap 'finish_build "$?"' EXIT
+rm -f dist/verification.json
+run_stage() {
+  task_stage="$1"; shift
+  write_status building
+  echo "ShareScreen：$task_stage"
+  "$@"
+}
+preflight() {
+  if [[ "${SHARESCREEN_REQUIRE_STABLE_SIGNATURE:-0}" == 1 && -z "${SHARESCREEN_MAC_SIGN_IDENTITY:-}" ]]; then
+    echo "正式更新需要固定簽章；請提供 SHARESCREEN_MAC_SIGN_IDENTITY。未提供時不產生假冒正式版的 ad-hoc 成品。" >&2
+    return 1
+  fi
+  local task_toolchain="${SHARESCREEN_LLVM_MINGW:-/private/tmp/llvm-mingw-20261006-ucrt-macos-universal}"
+  [[ -x "$task_toolchain/bin/x86_64-w64-mingw32-clang" ]] || { echo "Windows cross-toolchain is unavailable; set SHARESCREEN_LLVM_MINGW." >&2; return 1; }
+  command -v "${SHARESCREEN_HOST_CXX:-c++}" >/dev/null || { echo "Host C++ compiler is unavailable." >&2; return 1; }
+  python3 - <<'PY'
+import pathlib, re
+if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', pathlib.Path('VERSION').read_text().strip()):
+    raise SystemExit('Invalid VERSION')
+PY
+}
+run_stage "建置環境檢查" preflight
+run_stage "封裝流程測試" python3 scripts/test_build_all.py
+run_stage "程式測試" bash scripts/verify.sh
+run_stage "畫面比例檢查" bash scripts/check_receiver_geometry.sh
+run_stage "Windows 安裝包" bash scripts/make_windows.sh
+run_stage "Mac App" bash scripts/make_app.sh
+run_stage "Mac 安裝包" bash scripts/make_mac_dmg.sh
+run_stage "成品一致性核對" python3 scripts/check_distribution.py
+task_stage="完成"; write_status complete
+echo "已完成兩端開發安裝包；版本與雜湊見 dist/verification.json。"
