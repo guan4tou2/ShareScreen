@@ -439,6 +439,39 @@ final class PointerTraceTests: XCTestCase {
         XCTAssertEqual(PointerTraceAnalysis.nativeLeaks(replay.replayed), [])
     }
 
+    /// Hardware recording from 0.7.9 in Mac extension mode with the virtual
+    /// display placed according to the arrangement: 17 Mac <-> extension round
+    /// trips (4 of them window drags), 10 Windows <-> Mac and 6 Windows <->
+    /// extension. macOS carries the cursor across the shared edge; the router
+    /// warps only when leaving Windows.
+    func testHardwareTraceFrom079CrossesTheSharedEdgeWithoutAnyWarp() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/pointer-traces/2026-11-26-mac-extension-0.7.9.json")
+        let trace = try JSONDecoder().decode(PointerTrace.self, from: Data(contentsOf: file))
+        XCTAssertEqual(try PointerTraceAnalysis.replay(trace).mismatches, [])
+        XCTAssertEqual(PointerTraceAnalysis.freezes(trace), [])
+        XCTAssertEqual(PointerTraceAnalysis.snapBacks(trace), [])
+        XCTAssertEqual(PointerTraceAnalysis.nativeLeaks(trace), [])
+        XCTAssertEqual(PointerTraceAnalysis.bounces(trace), [])
+        XCTAssertEqual(trace.entries.filter { $0.event == .stale }.count, 0)
+        var macToMacWarps = 0
+        var returnsFromWindows = 0
+        var surfaceChanges = 0
+        var surface: String?
+        for entry in trace.entries {
+            guard case .mac(let id, let warp, let returning, _)? = entry.decision else {
+                if case .windows? = entry.decision { surface = nil }
+                continue
+            }
+            if warp != nil { if returning { returnsFromWindows += 1 } else { macToMacWarps += 1 } }
+            if let previous = surface, previous != id { surfaceChanges += 1 }
+            surface = id
+        }
+        XCTAssertEqual(macToMacWarps, 0)
+        XCTAssertEqual(returnsFromWindows, 16)
+        XCTAssertEqual(surfaceChanges, 34)
+    }
+
     /// Hardware traces dropped into Fixtures/pointer-traces become regressions:
     /// replayed through today's router they must not jump back across an edge.
     func testRecordedTracesReplayWithoutBounces() throws {
