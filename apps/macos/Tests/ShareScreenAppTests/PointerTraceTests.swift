@@ -280,6 +280,47 @@ final class PointerTraceTests: XCTestCase {
         XCTAssertTrue(freezes.allSatisfy { $0.nanoseconds >= 250_000_000 })
     }
 
+    /// Hardware recording from 0.7.6 in Mac extension mode (names and hardware
+    /// identifiers removed): two Windows round trips, one Mac <-> extension round
+    /// trip. It shows the warp freeze fixed, and a second defect: on both
+    /// Windows -> Mac returns the cursor ran ahead and was then pulled back.
+    func testHardwareTraceFrom076HasNoFreezeButShowsTheReturnSnapBack() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/evidence/2026-11-26-mac-extension-0.7.6.json")
+        let trace = try JSONDecoder().decode(PointerTrace.self, from: Data(contentsOf: file))
+        XCTAssertEqual(try PointerTraceAnalysis.replay(trace).mismatches, [])
+        XCTAssertEqual(PointerTraceAnalysis.freezes(trace), [])
+        let snapBacks = PointerTraceAnalysis.snapBacks(trace)
+        XCTAssertEqual(snapBacks.map(\.index), [274, 336])
+        XCTAssertEqual(snapBacks.map { Int($0.points.rounded()) }, [195, 422])
+    }
+
+    func testSnapBackNeedsDiscardedSamplesFarFromTheLandingPoint() {
+        func entry(_ event: PointerTraceEntry.Event, x: Double, returning: Bool = false) -> PointerTraceEntry {
+            PointerTraceEntry(
+                event: event, sample: sample(x, 10),
+                decision: event == .motion
+                    ? .mac(
+                        surface: "main", warp: returning ? CGPoint(x: 30, y: 10) : nil, returning: returning,
+                        consume: returning)
+                    : nil)
+        }
+        let pulledBack = PointerTrace(
+            appVersion: "test",
+            entries: [
+                entry(.motion, x: 0, returning: true), entry(.stale, x: 90), entry(.stale, x: 200),
+                entry(.motion, x: 40),
+            ])
+        XCTAssertEqual(PointerTraceAnalysis.snapBacks(pulledBack), [.init(index: 0, points: 170)])
+        let clean = PointerTrace(
+            appVersion: "test",
+            entries: [entry(.motion, x: 0, returning: true), entry(.stale, x: 32), entry(.motion, x: 40)])
+        XCTAssertEqual(PointerTraceAnalysis.snapBacks(clean), [])
+        let noStale = PointerTrace(
+            appVersion: "test", entries: [entry(.motion, x: 0, returning: true), entry(.motion, x: 300)])
+        XCTAssertEqual(PointerTraceAnalysis.snapBacks(noStale), [])
+    }
+
     /// Hardware traces dropped into Fixtures/pointer-traces become regressions:
     /// replayed through today's router they must not jump back across an edge.
     func testRecordedTracesReplayWithoutBounces() throws {

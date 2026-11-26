@@ -114,6 +114,13 @@ enum PointerTraceAnalysis {
         let samples: Int
     }
 
+    struct SnapBack: Equatable {
+        /// Entry index of the Windows -> Mac decision that warped the cursor.
+        let index: Int
+        /// How far the native cursor had already travelled from the landing point.
+        let points: Double
+    }
+
     enum ReplayError: Error, Equatable {
         case unsupportedFormat(Int)
         case motionBeforeStart(Int)
@@ -226,6 +233,26 @@ enum PointerTraceAnalysis {
             // The first sample after a warp repeats the warp displacement; it is not user motion.
             guard let released, released > positioned, moving > 1, released - positioned >= minimum else { continue }
             result.append(Freeze(index: index, nanoseconds: released - positioned, samples: moving - 1))
+        }
+        return result
+    }
+
+    /// Finds Windows -> Mac handoffs where the native cursor moved away before the
+    /// warp pulled it back to the landing point. The samples discarded as older
+    /// than the warp show where the cursor had been. This is the recorded shape
+    /// of "the cursor jumps back after returning to the Mac".
+    /// Like `freezes`, it describes the recording itself.
+    static func snapBacks(_ trace: PointerTrace, minimum: Double = 20) -> [SnapBack] {
+        var result: [SnapBack] = []
+        let entries = trace.entries
+        for (index, entry) in entries.enumerated() {
+            guard entry.event == .motion, case .mac(_, let warp?, true, _)? = entry.decision else { continue }
+            var farthest = 0.0
+            for later in entries[(index + 1)...] {
+                guard later.event == .stale, let sample = later.sample else { break }
+                farthest = max(farthest, hypot(sample.x - warp.x, sample.y - warp.y))
+            }
+            if farthest >= minimum { result.append(SnapBack(index: index, points: farthest)) }
         }
         return result
     }

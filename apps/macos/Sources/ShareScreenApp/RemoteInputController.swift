@@ -483,13 +483,16 @@ final class RemoteInputController {
             _ = transmit(["kind": "move", "monitor": monitor, "x": x, "y": y])
             return nil
         case .mac(_, let warp, let returning, let consume):
-            if returning && !returnToMac() { return nil }
+            if returning && !releaseWindows() { return nil }
             guard let warp else { return pass }
+            // Position first, while the cursor is still detached and hidden. If the
+            // cursor were re-associated before the warp, macOS would move it from
+            // its old frozen location during the handoff and the warp would then
+            // snap it back (measured: 194 and 419 points on 2026-11-26).
             guard CGWarpMouseCursorPosition(warp) == .success else {
                 stop(reason: "Mac 游標定位失敗，已恢復本機操作")
                 return nil
             }
-            Self.endWarpSuppression()
             event.location = warp
             // Both Mac -> Mac and Windows -> Mac positioning must reject
             // queued positions from before this handoff. Fresh native
@@ -497,6 +500,8 @@ final class RemoteInputController {
             let positioned = DispatchTime.now().uptimeNanoseconds
             handoffBarrier.positioned(at: positioned)
             if let traceIndex { trace?.setPositioned(positioned, at: traceIndex) }
+            if returning && !restoreMacCursor() { return nil }
+            Self.endWarpSuppression()
             return consume ? nil : pass
         }
     }
@@ -516,9 +521,9 @@ final class RemoteInputController {
         return true
     }
 
-    /// Windows -> Mac handoff. Returns false when the release could not be sent
-    /// or the cursor could not be restored; control is already stopped then.
-    private func returnToMac() -> Bool {
+    /// Windows -> Mac handoff, first half: Windows releases everything it holds.
+    /// Returns false when the release could not be sent; control is already stopped then.
+    private func releaseWindows() -> Bool {
         guard transmit(["kind": "release_all", "returning_to_mac": true]) else { return false }
         remote = false
         remoteModifiers.removeAll()
@@ -526,6 +531,13 @@ final class RemoteInputController {
         inputMethodGesture.reset()
         motionScale.reset()
         scrollDelivery.reset()
+        return true
+    }
+
+    /// Windows -> Mac handoff, second half, after the cursor is positioned:
+    /// re-associate, show the cursor and give the foreground back. Returns false
+    /// when the cursor could not be restored; control is already stopped then.
+    private func restoreMacCursor() -> Bool {
         if let error = cursorCapture.restore() {
             stop(reason: error)
             return false
