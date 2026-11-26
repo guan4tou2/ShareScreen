@@ -237,6 +237,7 @@ final class RemoteInputController {
                 !physicalDisplays.keys.contains(where: { macSurfaces[$0]?.contains(position) == true })
             {
                 CGWarpMouseCursorPosition(CGPoint(x: main.midX, y: main.midY))
+                Self.endWarpSuppression()
             }
         }
         if let cursorError {
@@ -413,6 +414,15 @@ final class RemoteInputController {
         onNotice?(message)
     }
 
+    /// After CGWarpMouseCursorPosition, macOS ignores mouse movement for its local
+    /// event suppression interval (0.25 s by default): the cursor stays frozen and
+    /// the motion is lost. Re-associating mouse and cursor ends that interval at
+    /// once. The 2026-11-26 hardware trace measured 256-389 ms frozen after every
+    /// handoff before this call was added. Only call while the Mac owns the pointer.
+    static func endWarpSuppression() {
+        CGAssociateMouseAndMouseCursorPosition(1)
+    }
+
     // MARK: - Tap lifecycle
 
     private func handleTapDisabled(_ type: CGEventType) {
@@ -479,6 +489,7 @@ final class RemoteInputController {
                 stop(reason: "Mac 游標定位失敗，已恢復本機操作")
                 return nil
             }
+            Self.endWarpSuppression()
             event.location = warp
             // Both Mac -> Mac and Windows -> Mac positioning must reject
             // queued positions from before this handoff. Fresh native
@@ -643,6 +654,7 @@ final class RemoteInputController {
             guard cursorCapture.restore() == nil else { return false }
             let bounds = CGDisplayBounds(CGMainDisplayID())
             guard CGWarpMouseCursorPosition(CGPoint(x: bounds.midX, y: bounds.midY)) == .success else { return false }
+            Self.endWarpSuppression()
             recoveryPositioned = DispatchTime.now().uptimeNanoseconds
             handoffBarrier.positioned(at: recoveryPositioned!)
             onOwnership?(false)

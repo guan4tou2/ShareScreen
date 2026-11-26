@@ -105,6 +105,15 @@ enum PointerTraceAnalysis {
         let nanoseconds: UInt64
     }
 
+    struct Freeze: Equatable {
+        /// Entry index of the decision that warped the cursor.
+        let index: Int
+        /// Time from the completed warp until the native location moved again.
+        let nanoseconds: UInt64
+        /// Motion samples that reported movement while the location stayed put.
+        let samples: Int
+    }
+
     enum ReplayError: Error, Equatable {
         case unsupportedFormat(Int)
         case motionBeforeStart(Int)
@@ -188,6 +197,37 @@ enum PointerTraceAnalysis {
             }
         }
         return Replay(mismatches: mismatches, replayed: replayed)
+    }
+
+    /// Finds warps after which the native cursor location stayed on the warp
+    /// target for at least `minimum` although the mouse kept reporting movement.
+    /// This is the recorded shape of "the cursor is stuck after crossing": macOS
+    /// suppresses local mouse movement for a while after a warp.
+    /// It reads recorded native locations, so it describes the recording itself;
+    /// replaying through a newer router cannot change the result.
+    static func freezes(_ trace: PointerTrace, minimum: UInt64 = 100_000_000) -> [Freeze] {
+        var result: [Freeze] = []
+        let entries = trace.entries
+        for (index, entry) in entries.enumerated() {
+            guard entry.event == .motion, case .mac(_, let warp?, _, _)? = entry.decision,
+                let positioned = entry.positionedAt
+            else { continue }
+            var moving = 0
+            var released: UInt64?
+            for later in entries[(index + 1)...] {
+                if later.event == .start || later.event == .reset { break }
+                guard let sample = later.sample, later.event == .motion else { continue }
+                if abs(sample.x - warp.x) > 0.5 || abs(sample.y - warp.y) > 0.5 {
+                    released = sample.timestamp
+                    break
+                }
+                if sample.dx != 0 || sample.dy != 0 { moving += 1 }
+            }
+            // The first sample after a warp repeats the warp displacement; it is not user motion.
+            guard let released, released > positioned, moving > 1, released - positioned >= minimum else { continue }
+            result.append(Freeze(index: index, nanoseconds: released - positioned, samples: moving - 1))
+        }
+        return result
     }
 
     /// Finds crossings that are undone within `window`: the pointer moves from

@@ -240,6 +240,46 @@ final class PointerTraceTests: XCTestCase {
         XCTAssertEqual(PointerTraceAnalysis.bounces(trace), [])
     }
 
+    func testFreezeIsAWarpFollowedByMovementThatDoesNotMoveTheCursor() {
+        func motion(_ x: Double, dx: Int64, at milliseconds: UInt64, warp: CGPoint? = nil) -> PointerTraceEntry {
+            var entry = PointerTraceEntry(
+                event: .motion, sample: sample(x, 10, dx: dx, at: milliseconds * 1_000_000),
+                decision: .mac(surface: "main", warp: warp, returning: warp != nil, consume: warp != nil))
+            if warp != nil { entry.positionedAt = milliseconds * 1_000_000 }
+            return entry
+        }
+        let target = CGPoint(x: 100, y: 10)
+        let frozen = PointerTrace(
+            appVersion: "test",
+            entries: [
+                motion(0, dx: 5, at: 0, warp: target), motion(100, dx: 100, at: 8), motion(100, dx: 6, at: 16),
+                motion(100, dx: 7, at: 200), motion(107, dx: 7, at: 260),
+            ])
+        XCTAssertEqual(PointerTraceAnalysis.freezes(frozen), [.init(index: 0, nanoseconds: 260_000_000, samples: 2)])
+        let responsive = PointerTrace(
+            appVersion: "test",
+            entries: [motion(0, dx: 5, at: 0, warp: target), motion(100, dx: 100, at: 8), motion(106, dx: 6, at: 16)])
+        XCTAssertEqual(PointerTraceAnalysis.freezes(responsive), [])
+        let resting = PointerTrace(
+            appVersion: "test",
+            entries: [motion(0, dx: 5, at: 0, warp: target), motion(100, dx: 100, at: 8), motion(104, dx: 4, at: 900)])
+        XCTAssertEqual(PointerTraceAnalysis.freezes(resting), [])
+    }
+
+    /// Hardware recording from 0.7.4 (names and hardware identifiers removed).
+    /// It is evidence, not a regression: it shows the cursor frozen for the macOS
+    /// warp suppression interval after every Windows -> Mac handoff, and that the
+    /// live controller made exactly the decisions the pure router makes.
+    func testHardwareTraceFrom074ShowsTheWarpFreezeAndMatchesThePureRouter() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/evidence/2026-11-26-warp-freeze-0.7.4.json")
+        let trace = try JSONDecoder().decode(PointerTrace.self, from: Data(contentsOf: file))
+        XCTAssertEqual(try PointerTraceAnalysis.replay(trace).mismatches, [])
+        let freezes = PointerTraceAnalysis.freezes(trace)
+        XCTAssertEqual(freezes.count, 6)
+        XCTAssertTrue(freezes.allSatisfy { $0.nanoseconds >= 250_000_000 })
+    }
+
     /// Hardware traces dropped into Fixtures/pointer-traces become regressions:
     /// replayed through today's router they must not jump back across an edge.
     func testRecordedTracesReplayWithoutBounces() throws {
