@@ -9,7 +9,16 @@ final class RemoteInputController {
     private var router:NativeInputRouter?
     private var local: AppState.Block?
     private var blocks: [AppState.Block] = []
-    private var macSurfaces:[String:CGRect]=[:]
+    private var macSurfaces:[String:CGRect]=[:] {
+        didSet {
+            guard macSurfaces != oldValue else {return}
+            geometry?.surfaces=macSurfaces
+            if geometry != nil {trace?.append(PointerTraceEntry(event:.surfaces,surfaces:macSurfaces))}
+        }
+    }
+    private var geometry:PointerRouter.Geometry?
+    private var layoutJSON=""
+    private var trace:PointerTraceRecorder?
     private var physicalDisplays:[String:CGDirectDisplayID]=[:]
     private var virtualDisplayID:CGDirectDisplayID=0
     private let displayGate=DisplayInventoryGate()
@@ -32,7 +41,30 @@ final class RemoteInputController {
     var inputMethodShortcut:InputMethodShortcut = .shift
     private var tuning=InputTuning.recommended
     private var motionScale=InputMotionScale()
-    func setTuning(_ tuning:InputTuning) {self.tuning=tuning;motionScale.reset();scrollDelivery.reset()}
+    func setTuning(_ tuning:InputTuning) {
+        self.tuning=tuning;motionScale.reset();scrollDelivery.reset()
+        traceReset("tuning",scaleReset:true,gain:tuning.pointer)
+    }
+    /// Opt-in pointer trace. Records positions and routing decisions only.
+    func beginTrace(_ recorder:PointerTraceRecorder) {
+        trace=recorder
+        if tap != nil {traceStart()}
+    }
+    func endTrace()->PointerTraceRecorder? {
+        defer {trace=nil}
+        return trace
+    }
+    private var routerState:PointerRouter.State {PointerRouter.State(point:point,remote:remote,surfaceID:nativeSurfaceID)}
+    private func traceStart() {
+        guard let trace,let geometry else {return}
+        trace.append(PointerTraceEntry(event:.start,state:routerState,layout:layoutJSON,localID:geometry.local.id,
+            blocks:geometry.blocks,surfaces:geometry.surfaces,monitors:Array(geometry.monitors.values),gain:tuning.pointer))
+    }
+    private func traceReset(_ note:String,scaleReset:Bool=false,positionedAt:UInt64?=nil,gain:Double?=nil) {
+        guard let trace,geometry != nil else {return}
+        trace.append(PointerTraceEntry(event:.reset,state:routerState,positionedAt:positionedAt,gain:gain,
+            scaleReset:scaleReset ? true:nil,note:note))
+    }
     private var localButtons = Set<String>()
     private let injectionTag: Int64 = 0x53534352
     var send: (([String:Any]) -> Bool)?
@@ -61,6 +93,7 @@ final class RemoteInputController {
             throw ControlError.message("排列需包含本機 Mac 與已連線的 Windows 螢幕，請重新載入遠端配置並套用")
         }
         self.router=try NativeInputRouter(layout:layout,ids:blocks.map(\.id))
+        layoutJSON=layout
         let bounds = CGDisplayBounds(CGMainDisplayID())
         guard local.width == Int64(bounds.width), local.height == Int64(bounds.height) else {
             throw ControlError.message("Mac 解析度已變更，請重新載入螢幕資訊並套用排列")
@@ -79,6 +112,8 @@ final class RemoteInputController {
         nativeSurfaceID=nil;routingStats=PointerRoutingStats()
         handoffBarrier.reset()
         motionScale.reset()
+        geometry=PointerRouter.Geometry(local:local,blocks:blocks,surfaces:nativeSurfaces,monitors:self.monitors)
+        traceStart()
         let mask: CGEventMask = [CGEventType.mouseMoved,.leftMouseDragged,.rightMouseDragged,
             .leftMouseDown,.leftMouseUp,.rightMouseDown,.rightMouseUp,.scrollWheel,
             .otherMouseDown,.otherMouseUp,.otherMouseDragged,
@@ -102,6 +137,7 @@ final class RemoteInputController {
             guard let self else{return}
             if IsSecureEventInputEnabled() || !AXIsProcessTrusted() {self.stop(reason:"安全輸入已啟用或控制權限已撤銷，已恢復本機操作");return}
             self.nativeSurfaceID=nil;self.displayGate.invalidate()
+            self.traceReset("space")
             if self.tap.map({!CGEvent.tapIsEnabled(tap:$0)}) == true {
                 if !self.recoverTap() {self.stop(reason:"切換桌面後輸入擷取尚未就緒；連線保留，請重新啟用鍵鼠控制",disposition:.pause)}
             }
@@ -132,7 +168,8 @@ final class RemoteInputController {
         if let tap { CGEvent.tapEnable(tap:tap,enable:false); CFMachPortInvalidate(tap) }
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(),source,.commonModes) }
         tap=nil; source=nil
-        router=nil
+        traceReset("stop",scaleReset:true)
+        router=nil;geometry=nil
         onOwnership?(false)
         if restoreNativeCursor {
             let main=CGDisplayBounds(CGMainDisplayID())
@@ -183,8 +220,11 @@ final class RemoteInputController {
         stop(reason:"遠端傳送失敗，已恢復本機輸入")
         return false
     }
-    private func route(dx:Int64,dy:Int64) -> NativeInputRouter.Step? {
-        router?.step(x:Int64(point.x),y:Int64(point.y),dx:dx,dy:dy)
+    private func sample(_ type:CGEventType,_ event:CGEvent)->PointerSample {
+        PointerSample(kind:type == .leftMouseDragged ? .leftDrag:type == .rightMouseDragged ? .rightDrag:.move,
+            timestamp:event.timestamp,x:event.location.x,y:event.location.y,
+            dx:event.getIntegerValueField(.mouseEventDeltaX),dy:event.getIntegerValueField(.mouseEventDeltaY),
+            leftHeld:localButtons.contains("left"))
     }
     private func releaseLocalHeldInputs() {
         for code in localKeys {
@@ -223,13 +263,15 @@ final class RemoteInputController {
             stop(reason:"已緊急停止遠端控制"); return nil
         }
         if measuresMotion && handoffBarrier.discards(event.timestamp) {
-            routingStats.staleMoves &+= 1;return nil
+            routingStats.staleMoves &+= 1
+            if let trace {trace.append(PointerTraceEntry(event:.stale,sample:sample(type,event),state:routerState))}
+            return nil
         }
         if remote && type != .scrollWheel {
             flushScroll(completing:true)
             if tap == nil {return pass}
         }
-        guard let local else { return pass }
+        guard local != nil else { return pass }
         if !displayInventoryValid() {
             let wasRemote=remote
             stop(reason:"Mac 解析度已變更，請重新載入排列後再開始")
@@ -238,40 +280,39 @@ final class RemoteInputController {
         if remote && [.otherMouseDown,.otherMouseUp,.otherMouseDragged].contains(type) {
             stop(reason:"此滑鼠按鈕未支援，已恢復本機操作");return pass
         }
-        if [.mouseMoved,.leftMouseDragged,.rightMouseDragged].contains(type) {
+        if measuresMotion {
             routingStats.moves &+= 1
-            guard var native=macSurfaces[local.id] else {stop(reason:"Mac 螢幕來源已失效，已恢復本機操作");return pass}
-            var activeBlock=local
-            let dx=event.getIntegerValueField(.mouseEventDeltaX)
-            let dy=event.getIntegerValueField(.mouseEventDeltaY)
-            var nativeCrossing=false
-            var edgeX=remote,edgeY=remote
-            if !remote {
-                // The display notification/availability check updates virtual
-                // origins. Ordinary motion uses the validated snapshot only.
-                guard let motion=NativeSurfaceMapping.motion(at:event.location,dx:dx,dy:dy,surfaces:macSurfaces,blocks:blocks,preferred:nativeSurfaceID) else {routingStats.missingSource &+= 1;return pass}
-                native=motion.bounds;activeBlock=motion.block;point=motion.point
-                edgeX=motion.edgeX;edgeY=motion.edgeY;nativeCrossing=motion.nativeCrossing
+            guard let geometry else {stop(reason:"Mac 螢幕來源已失效，已恢復本機操作");return pass}
+            let sample=sample(type,event)
+            let before=routerState
+            var state=before
+            let outcome=PointerRouter.step(sample,state:&state,geometry:geometry,scale:&motionScale,gain:tuning.pointer) { [router] x,y,dx,dy in
+                router?.step(x:x,y:y,dx:dx,dy:dy)
             }
-            // Native locations already include macOS tracking/acceleration.
-            // Route relative deltas only at a clamped edge, never in the interior.
-            if !remote && (edgeX||edgeY) {routingStats.edges &+= 1}
-            let remoteMotion=remote ? motionScale.movement(dx:dx,dy:dy,gain:tuning.pointer):(x:dx,y:dy)
-            let routedX = !remote ? NativeSurfaceMapping.logicalDelta(dx,logical:activeBlock.width,native:native.width):remoteMotion.x
-            let routedY = !remote ? NativeSurfaceMapping.logicalDelta(dy,logical:activeBlock.height,native:native.height):remoteMotion.y
-            let previousPoint=point
-            guard let step=route(dx:edgeX ? routedX:0,dy:edgeY ? routedY:0) else {
-                stop(reason:"游標路由失敗，已恢復本機操作"); return pass
+            point=state.point
+            nativeSurfaceID=state.surfaceID
+            if outcome.edge {routingStats.edges &+= 1}
+            if outcome.macDrag {routingStats.macDrags &+= 1}
+            // Appended before the effects so a failing effect is still on record.
+            let traceIndex=trace.flatMap {recorder->Int? in
+                guard !recorder.isFull else {return nil}
+                recorder.append(PointerTraceEntry(event:.motion,sample:sample,state:before,decision:outcome.decision))
+                return recorder.entries.count-1
             }
-            var id=step.id
-            point=CGPoint(x:Double(step.x),y:Double(step.y))
-            if !remote && NativeSurfaceMapping.preservesMacDrag(type:type,leftHeld:localButtons.contains("left")) && (monitors[id] != nil || (id==activeBlock.id && (edgeX||edgeY))) {
-                if let jump=NativeSurfaceMapping.dragDestination(source:activeBlock,point:point,dx:dx,dy:dy,blocks:blocks,nativeIDs:Set(macSurfaces.keys)) {
-                    id=jump.id;point=jump.point;routingStats.macDrags &+= 1
-                } else {return pass}
-            }
-            if let monitor=monitors[id],let block=blocks.first(where:{$0.id == id}) {
-                if !remote {
+            switch outcome.decision {
+            case .pass:
+                return pass
+            case .missingSource:
+                routingStats.missingSource &+= 1
+                return pass
+            case .sourceLost:
+                stop(reason:"Mac 螢幕來源已失效，已恢復本機操作")
+                return pass
+            case .routeFailed:
+                stop(reason:"游標路由失敗，已恢復本機操作")
+                return pass
+            case .windows(let monitor,let x,let y,let entering):
+                if entering {
                     if let error=cursorCapture.enter() {
                         stop(reason:error + "；已停止遠端控制");return pass
                     }
@@ -282,15 +323,10 @@ final class RemoteInputController {
                     inputMethodGesture.reset(flags:event.flags)
                     onOwnership?(true)
                 }
-                let px=Int64(Double(step.localX) / Double(max(1,block.width-1)) * Double(max(0,monitor.width-1)))
-                let py=Int64(Double(step.localY) / Double(max(1,block.height-1)) * Double(max(0,monitor.height-1)))
-                _=transmit(["kind":"move","monitor":id,"x":px,"y":py]); return nil
-            }
-            if let destination=macSurfaces[id],let block=blocks.first(where:{$0.id==id}) {
-                nativeSurfaceID=id
-                let wasRemote=remote
-                if remote {
-                    point=NativeSurfaceMapping.arrivalPoint(from:previousPoint,to:point,block:block)
+                _=transmit(["kind":"move","monitor":monitor,"x":x,"y":y])
+                return nil
+            case .mac(_,let warp,let returning,let consume):
+                if returning {
                     guard transmit(["kind":"release_all","returning_to_mac":true]) else {return nil}
                     remote=false;remoteModifiers.removeAll();remoteKeys.removeAll();inputMethodGesture.reset()
                     motionScale.reset();scrollDelivery.reset()
@@ -298,22 +334,19 @@ final class RemoteInputController {
                     routingStats.macReturns &+= 1
                     onOwnership?(false)
                 }
-                if wasRemote || nativeCrossing || id != activeBlock.id {
-                    let location=NativeSurfaceMapping.nativePoint(point,block:block,bounds:destination)
-                    guard CGWarpMouseCursorPosition(location) == .success else {
-                        stop(reason:"Mac 游標定位失敗，已恢復本機操作");return nil
-                    }
-                    event.location=location
-                    // Both Mac -> Mac and Windows -> Mac positioning must
-                    // reject queued positions from before this handoff. Fresh
-                    // native positions pass immediately; no timed lockout.
-                    handoffBarrier.positionedNow()
-                    // The warp completes ordinary motion. Native window drags
-                    // must still receive this event with its corrected location.
-                    if wasRemote || type == .mouseMoved {return nil}
+                guard let warp else {return pass}
+                guard CGWarpMouseCursorPosition(warp) == .success else {
+                    stop(reason:"Mac 游標定位失敗，已恢復本機操作");return nil
                 }
+                event.location=warp
+                // Both Mac -> Mac and Windows -> Mac positioning must reject
+                // queued positions from before this handoff. Fresh native
+                // positions pass immediately; no timed lockout.
+                let positioned=DispatchTime.now().uptimeNanoseconds
+                handoffBarrier.positioned(at:positioned)
+                if let traceIndex {trace?.setPositioned(positioned,at:traceIndex)}
+                return consume ? nil:pass
             }
-            return pass
         }
         if !remote {
             if type == .keyDown { localKeys.insert(code) }
@@ -382,6 +415,7 @@ final class RemoteInputController {
     }
     private func recoverTap()->Bool {
         guard let tap,recoveryBudget.allow(at:ProcessInfo.processInfo.systemUptime,trusted:AXIsProcessTrusted(),secure:IsSecureEventInputEnabled()) else{return false}
+        var recoveryPositioned:UInt64?
         // A paused tap may have missed key-up. Release Windows before re-arming,
         // restore the cursor, and resume from a safe point inside the main Mac.
         if remote {
@@ -390,10 +424,12 @@ final class RemoteInputController {
             guard cursorCapture.restore()==nil else{return false}
             let bounds=CGDisplayBounds(CGMainDisplayID())
             guard CGWarpMouseCursorPosition(CGPoint(x:bounds.midX,y:bounds.midY)) == .success else{return false}
-            handoffBarrier.positionedNow()
+            recoveryPositioned=DispatchTime.now().uptimeNanoseconds
+            handoffBarrier.positioned(at:recoveryPositioned!)
             onOwnership?(false)
         }
         releaseLocalHeldInputs();inputMethodGesture.reset();motionScale.reset();scrollDelivery.reset();nativeSurfaceID=nil
+        traceReset("tap-recovery",scaleReset:true,positionedAt:recoveryPositioned)
         CGEvent.tapEnable(tap:tap,enable:true)
         guard CGEvent.tapIsEnabled(tap:tap) else{return false}
         routingStats.tapRecoveries &+= 1

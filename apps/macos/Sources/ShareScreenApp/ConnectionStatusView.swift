@@ -49,8 +49,22 @@ struct ConnectionStatusView:View {
                     Text("來源未辨認：\(app.pointerRoutingStats.missingSource) · Windows 接管：\(app.pointerRoutingStats.windowsEntries) · 返回 Mac：\(app.pointerRoutingStats.macReturns) · Mac 拖曳：\(app.pointerRoutingStats.macDrags)")
                     Text("桌面切換／輸入擷取復原：\(app.pointerRoutingStats.tapRecoveries) 次")
                     Text("螢幕交接後略過舊移動事件：\(app.pointerRoutingStats.staleMoves) 次")
-                    Text("僅計算事件次數，不記錄游標座標或按鍵內容；每次啟動控制重新計算。").font(.caption).foregroundStyle(.secondary)
+                    Text("以上僅計算事件次數；每次啟動控制重新計算。").font(.caption).foregroundStyle(.secondary)
                 }
+            }
+            Section("游標軌跡錄製（除錯用）") {
+                HStack {
+                    if app.pointerTraceActive {
+                        Button("停止並儲存") {app.stopPointerTrace()}
+                    } else {
+                        Button("錄製 60 秒") {app.startPointerTrace()}.disabled(!app.controlling)
+                    }
+                    if let file=app.pointerTraceFile,!app.pointerTraceActive {
+                        Button("在 Finder 顯示") {NSWorkspace.shared.activateFileViewerSelecting([file])}
+                    }
+                }
+                if !app.pointerTraceMessage.isEmpty {Text(app.pointerTraceMessage).font(.callout)}
+                Text("預設關閉，每次需手動開始，60 秒或 10,000 筆後自動停止。只記錄游標位置、螢幕排列與路由決策；不記錄按鍵、文字或畫面。檔案只存在這台 Mac，不會傳送。").font(.caption).foregroundStyle(.secondary)
             }
             if app.videoPhase=="active" {
                 Section("影像處理") {

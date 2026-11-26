@@ -210,3 +210,11 @@ CursorWarpCompensation 在定位前讀取原生實際位置，成功定位後記
 Mac所有surface回到NativeSurfaceMapping的原生位置映射，relative只在實際邊界使用；保留Windows獨立速度。PointerHandoffBarrier.positionedNow在每次Mac定位後觸發，涵蓋Mac↔Mac及Windows→Mac；普通mouseMoved完成定位後consume，drag仍pass修正location，不修改相對事件欄位。legacy extension_pointer_gain僅保存在StoredConfigV1，AppState與UI不再宣稱其可生效。
 
 新增實際上方Dell／左側Windows幾何與原生origin1800／5896的回歸，同時使用小delta與warp-like大delta，確認內部移動依native point、不放大重算；舊位置會移錯的反例交由時間界線擋住。原生速度的實際手感仍待雙機，不把原DPI需求標完成。
+
+## 0.7.1 純指標路由與游標軌跡錄製
+
+`PointerRouter.step` 把一筆移動樣本與目前狀態轉成一個決策，不接觸 CGEvent、系統呼叫或時鐘。`RemoteInputController` 只負責執行決策的效果：接管游標、傳送、定位與失敗時停止。路由行為與 0.6.6 相同；本次只搬移，不修改判斷。
+
+游標軌跡錄製是先前「診斷不記錄座標」規則的唯一例外，使用者於 2026-11-26 同意。錄製預設關閉，每次由使用者手動開始，60 秒或 10,000 筆後停止。內容為游標位置、位移、螢幕排列、路由決策與定位完成時間；不含鍵碼、文字、視窗標題或畫面。事件 tap 內只追加記憶體陣列，停止時才寫檔。檔案權限 0600，位於設定資料夾的 traces 子資料夾，不經網路傳送，也不進入診斷摘要。
+
+`PointerTraceAnalysis.replay` 用目前的路由重跑軌跡並回報與錄製不同的決策；`bounces` 找出跨越後 200 ms 內回到來源螢幕的片段。放進 `Tests/ShareScreenAppTests/Fixtures/pointer-traces` 的軌跡會成為回歸測試。事件 tap 與錄製的實機行為尚未驗證。

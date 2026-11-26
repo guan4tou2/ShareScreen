@@ -1,0 +1,215 @@
+import XCTest
+@testable import ShareScreenApp
+
+/// Pure routing, trace recording and replay. No CGEvent, tap or cursor calls.
+final class PointerTraceTests: XCTestCase {
+    // Saved arrangement from the 2026-10-30 run: Windows left of the Mac, extension above both.
+    private let blocks: [AppState.Block] = [
+        .init(id: "main", name: "Mac", x: 4463, y: 0, width: 1800, height: 1125, ppi: 100, dell: false),
+        .init(id: "win", name: "Windows", x: 2927, y: 0, width: 1536, height: 864, ppi: 125, dell: false),
+        .init(id: "extension", name: "Extension", x: 3507, y: -1080, width: 1920, height: 1080, ppi: 100, dell: true)]
+    private let surfaces: [String: CGRect] = [
+        "main": CGRect(x: 0, y: 0, width: 1800, height: 1125),
+        "extension": CGRect(x: 5896, y: 0, width: 1920, height: 1080)]
+    private let monitor = RemoteMonitor(id: "win", name: "Windows", x: 0, y: 0, width: 1920, height: 1080, scale: 125)
+
+    private func layout() throws -> String {
+        let data = try JSONSerialization.data(withJSONObject: ["blocks": blocks.map {
+            ["id": $0.id, "name": $0.name, "x": $0.x, "y": $0.y, "width": $0.width, "height": $0.height,
+             "ppi": $0.ppi, "dell": $0.dell] as [String: Any]
+        }])
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private var geometry: PointerRouter.Geometry {
+        PointerRouter.Geometry(local: blocks[0], blocks: blocks, surfaces: surfaces, monitors: ["win": monitor])
+    }
+
+    private func sample(_ x: Double, _ y: Double, dx: Int64 = 0, dy: Int64 = 0, at time: UInt64 = 1,
+                        kind: PointerSample.Kind = .move, leftHeld: Bool = false) -> PointerSample {
+        PointerSample(kind: kind, timestamp: time, x: x, y: y, dx: dx, dy: dy, leftHeld: leftHeld)
+    }
+
+    /// Runs samples through the router the way the controller does and records them.
+    private func record(_ samples: [PointerSample]) throws -> PointerTrace {
+        let router = try NativeInputRouter(layout: try layout(), ids: blocks.map(\.id))
+        let recorder = PointerTraceRecorder()
+        var state = PointerRouter.State(point: .zero, remote: false, surfaceID: nil)
+        var scale = InputMotionScale()
+        recorder.append(PointerTraceEntry(event: .start, state: state, layout: try layout(), localID: "main",
+                                          blocks: blocks, surfaces: surfaces, monitors: [monitor], gain: 1.5))
+        for sample in samples {
+            let before = state
+            let outcome = PointerRouter.step(sample, state: &state, geometry: geometry, scale: &scale, gain: 1.5) {
+                router.step(x: $0, y: $1, dx: $2, dy: $3)
+            }
+            var entry = PointerTraceEntry(event: .motion, sample: sample, state: before, decision: outcome.decision)
+            switch outcome.decision {
+            case .windows(_, _, _, let entering):
+                if entering { scale.reset() }
+            case .mac(_, let warp, let returning, _):
+                if returning { scale.reset() }
+                if warp != nil { entry.positionedAt = sample.timestamp }
+            default:
+                break
+            }
+            recorder.append(entry)
+        }
+        return PointerTrace(appVersion: "test", entries: recorder.entries)
+    }
+
+    private func decisions(_ trace: PointerTrace) -> [PointerDecision] {
+        trace.entries.compactMap { $0.event == .motion ? $0.decision : nil }
+    }
+
+    func testInteriorMotionStaysNativeWithoutWarp() throws {
+        let trace = try record([sample(900, 500, dx: 3, dy: -2)])
+        XCTAssertEqual(decisions(trace), [.mac(surface: "main", warp: nil, returning: false, consume: false)])
+    }
+
+    func testSharedUpperEdgeWarpsIntoExtensionAndConsumesTheMove() throws {
+        let trace = try record([sample(700, 0, dy: -5)])
+        XCTAssertEqual(decisions(trace), [
+            .mac(surface: "extension", warp: CGPoint(x: 7552, y: 1075), returning: false, consume: true)])
+    }
+
+    func testWindowDragIntoExtensionKeepsTheEventForMacOS() throws {
+        let trace = try record([sample(700, 0, dy: -5, kind: .leftDrag, leftHeld: true)])
+        guard case .mac("extension", .some, false, false) = try XCTUnwrap(decisions(trace).first) else {
+            return XCTFail("drag must warp into the extension without consuming the event")
+        }
+    }
+
+    func testLeftEdgeEntersWindowsThenReturnsToMac() throws {
+        let trace = try record([
+            sample(0, 400, dx: -6, at: 10),
+            sample(0, 400, dx: -20, at: 20),
+            sample(0, 400, dx: 400, at: 30)])
+        let result = decisions(trace)
+        XCTAssertEqual(result.count, 3)
+        guard case .windows("win", _, _, true) = result[0] else { return XCTFail("first move must enter Windows") }
+        guard case .windows("win", _, _, false) = result[1] else { return XCTFail("second move stays on Windows") }
+        guard case .mac("main", .some, true, true) = result[2] else { return XCTFail("third move must return to the Mac") }
+        XCTAssertEqual(trace.entries[3].state?.remote, true)
+    }
+
+    func testUnknownNativeLocationIsReportedNotRouted() throws {
+        let trace = try record([sample(3000, 500, dx: 1)])
+        XCTAssertEqual(decisions(trace), [.missingSource])
+    }
+
+    func testMissingPrimarySurfaceStopsRouting() throws {
+        var state = PointerRouter.State(point: .zero, remote: false, surfaceID: nil)
+        var scale = InputMotionScale()
+        let lost = PointerRouter.Geometry(local: blocks[0], blocks: blocks, surfaces: [:], monitors: [:])
+        let outcome = PointerRouter.step(sample(1, 1), state: &state, geometry: lost, scale: &scale, gain: 1) { _, _, _, _ in nil }
+        XCTAssertEqual(outcome.decision, .sourceLost)
+    }
+
+    func testRecorderIsBoundedAndKeepsTheEarliestEntries() {
+        let recorder = PointerTraceRecorder(capacity: 3)
+        for index in 0..<10 {
+            recorder.append(PointerTraceEntry(event: .reset, note: "\(index)"))
+        }
+        XCTAssertTrue(recorder.isFull)
+        XCTAssertEqual(recorder.entries.map(\.note), ["0", "1", "2"])
+        XCTAssertEqual(PointerTraceRecorder.capacity, 10_000)
+        XCTAssertEqual(PointerTraceRecorder.duration, 60)
+    }
+
+    func testWrittenTraceIsPrivateRoundTripsAndReplaysIdentically() throws {
+        let trace = try record([
+            sample(900, 500, dx: 3, at: 10),
+            sample(700, 0, dy: -5, at: 20),
+            sample(0, 400, dx: -6, at: 30),
+            sample(0, 400, dx: 400, at: 40)])
+        let recorder = PointerTraceRecorder()
+        trace.entries.forEach(recorder.append)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ShareScreen-trace-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = try recorder.write(directory: directory.path, appVersion: "test")
+        let permissions = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(permissions?.intValue, 0o600)
+        let text = try String(contentsOf: file, encoding: .utf8)
+        for forbidden in ["keycode", "virtualKey", "\"vk\""] {
+            XCTAssertFalse(text.contains(forbidden))
+        }
+        let loaded = try JSONDecoder().decode(PointerTrace.self, from: Data(text.utf8))
+        XCTAssertEqual(loaded, trace)
+        let replay = try PointerTraceAnalysis.replay(loaded)
+        XCTAssertEqual(replay.mismatches, [])
+        XCTAssertEqual(replay.replayed, loaded)
+    }
+
+    func testReplayReportsADecisionThatNoLongerMatches() throws {
+        var trace = try record([sample(900, 500, dx: 3, at: 10), sample(700, 0, dy: -5, at: 20)])
+        trace.entries[2].decision = .pass
+        let replay = try PointerTraceAnalysis.replay(trace)
+        XCTAssertEqual(replay.mismatches.map(\.index), [2])
+        XCTAssertEqual(replay.mismatches.first?.recorded, .pass)
+    }
+
+    func testReplayRejectsMotionWithoutGeometryAndUnknownFormats() {
+        let orphan = PointerTrace(appVersion: "test", entries: [
+            PointerTraceEntry(event: .motion, sample: sample(1, 1), decision: .pass)])
+        XCTAssertThrowsError(try PointerTraceAnalysis.replay(orphan)) {
+            XCTAssertEqual($0 as? PointerTraceAnalysis.ReplayError, .motionBeforeStart(0))
+        }
+        var future = orphan
+        future.format = 99
+        XCTAssertThrowsError(try PointerTraceAnalysis.replay(future)) {
+            XCTAssertEqual($0 as? PointerTraceAnalysis.ReplayError, .unsupportedFormat(99))
+        }
+    }
+
+    func testStaleEntriesMustStillBeOlderThanTheRecordedWarp() throws {
+        var trace = try record([sample(700, 0, dy: -5, at: 100)])
+        trace.entries.append(PointerTraceEntry(event: .stale, sample: sample(700, 0, dy: -5, at: 90)))
+        XCTAssertEqual(try PointerTraceAnalysis.replay(trace).mismatches, [])
+        trace.entries.append(PointerTraceEntry(event: .stale, sample: sample(700, 0, dy: -5, at: 150)))
+        XCTAssertEqual(try PointerTraceAnalysis.replay(trace).mismatches.map(\.index), [3])
+    }
+
+    private func crossing(_ surface: String, at milliseconds: UInt64) -> PointerTraceEntry {
+        PointerTraceEntry(event: .motion, sample: sample(0, 0, at: milliseconds * 1_000_000),
+                          decision: .mac(surface: surface, warp: nil, returning: false, consume: false))
+    }
+
+    func testBounceIsACrossingUndoneWithinTheWindow() {
+        let jumpBack = PointerTrace(appVersion: "test", entries: [
+            crossing("main", at: 0), crossing("extension", at: 100), crossing("main", at: 180)])
+        XCTAssertEqual(PointerTraceAnalysis.bounces(jumpBack), [
+            .init(index: 1, from: "main", to: "extension", nanoseconds: 80_000_000)])
+        let deliberate = PointerTrace(appVersion: "test", entries: [
+            crossing("main", at: 0), crossing("extension", at: 100), crossing("main", at: 400)])
+        XCTAssertEqual(PointerTraceAnalysis.bounces(deliberate), [])
+        let onward = PointerTrace(appVersion: "test", entries: [
+            crossing("main", at: 0), crossing("extension", at: 100),
+            PointerTraceEntry(event: .motion, sample: sample(0, 0, at: 150_000_000),
+                              decision: .windows(monitor: "win", x: 0, y: 0, entering: true))])
+        XCTAssertEqual(PointerTraceAnalysis.bounces(onward), [])
+    }
+
+    func testResetBetweenCrossingsIsNotABounce() {
+        let trace = PointerTrace(appVersion: "test", entries: [
+            crossing("main", at: 0), crossing("extension", at: 100),
+            PointerTraceEntry(event: .reset, state: .init(point: .zero, remote: false, surfaceID: nil), note: "stop"),
+            crossing("main", at: 150)])
+        XCTAssertEqual(PointerTraceAnalysis.bounces(trace), [])
+    }
+
+    /// Hardware traces dropped into Fixtures/pointer-traces become regressions:
+    /// replayed through today's router they must not jump back across an edge.
+    func testRecordedTracesReplayWithoutBounces() throws {
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/pointer-traces")
+        let files = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "json" }
+        for file in files {
+            let trace = try JSONDecoder().decode(PointerTrace.self, from: Data(contentsOf: file))
+            let replay = try PointerTraceAnalysis.replay(trace)
+            XCTAssertEqual(PointerTraceAnalysis.bounces(replay.replayed), [], file.lastPathComponent)
+        }
+    }
+}

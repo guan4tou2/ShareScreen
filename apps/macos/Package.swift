@@ -28,7 +28,8 @@ let package = Package(
         .testTarget(
             name: "ShareScreenAppTests",
             dependencies: ["ShareScreenApp"],
-            path: "Tests/ShareScreenAppTests"
+            path: "Tests/ShareScreenAppTests",
+            exclude: ["Fixtures"]
         ),
     ]
 )

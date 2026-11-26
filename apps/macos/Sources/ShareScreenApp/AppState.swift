@@ -62,6 +62,10 @@ final class AppState: ObservableObject {
     @Published var receiverMonitor=""
     @Published var localNetwork=NetworkInventory.empty
     @Published var pointerRoutingStats=PointerRoutingStats()
+    @Published var pointerTraceActive=false
+    @Published var pointerTraceMessage=""
+    @Published var pointerTraceFile:URL?
+    private var pointerTraceTimer:Timer?
     @Published var streamPerformance=EncodedFrameGate.Snapshot(capturedFPS:0,sentFPS:0,droppedFPS:0,averageEncodeMS:0)
     private var lastNetworkPublication=Date.distantPast
     @Published var networkSnapshot:NetworkSnapshot?
@@ -233,6 +237,7 @@ final class AppState: ObservableObject {
     }
     deinit {
         statusTimer?.invalidate();discoveryTimer?.invalidate();pairingTimer?.invalidate();discovery.stop()
+        pointerTraceTimer?.invalidate()
         for observer in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         input.stop()
         displayStream.stop()
@@ -855,6 +860,33 @@ final class AppState: ObservableObject {
             guard let self,self.controlGeneration==generation else{return}
             self.disconnect();self.connectionMessage=reason
             self.linkMessage="緊急／環境停止已取消自動重連；請手動重新連線"
+        }
+    }
+    /// Starts an opt-in pointer trace. It ends by itself after 60 seconds and is
+    /// never started automatically. Only positions and routing decisions are kept.
+    func startPointerTrace() {
+        guard !pointerTraceActive else {return}
+        input.beginTrace(PointerTraceRecorder())
+        pointerTraceActive=true
+        pointerTraceMessage="錄製中，最長 \(Int(PointerTraceRecorder.duration)) 秒；請重現游標問題"
+        let timer=Timer(timeInterval:PointerTraceRecorder.duration,repeats:false) { [weak self] _ in self?.stopPointerTrace() }
+        RunLoop.main.add(timer,forMode:.common);pointerTraceTimer=timer
+    }
+    func stopPointerTrace() {
+        pointerTraceTimer?.invalidate();pointerTraceTimer=nil
+        guard pointerTraceActive else {return}
+        pointerTraceActive=false
+        guard let recorder=input.endTrace(),!recorder.entries.isEmpty else {
+            pointerTraceMessage="沒有錄到游標事件；請先啟用鍵鼠控制再錄製"
+            return
+        }
+        let version=Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "development"
+        do {
+            let file=try recorder.write(directory:ConfigStore.defaultDirectory(),appVersion:version)
+            pointerTraceFile=file
+            pointerTraceMessage="已儲存 \(recorder.entries.count) 筆" + (recorder.isFull ? "（已達上限）":"") + "：\(file.lastPathComponent)"
+        } catch {
+            pointerTraceMessage="游標軌跡儲存失敗：\(error.localizedDescription)"
         }
     }
     func stopControl() {

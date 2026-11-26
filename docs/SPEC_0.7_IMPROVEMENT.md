@@ -200,6 +200,27 @@ R3 之前不再新增功能。依下列順序執行並記錄到 `hardware-runs/`
 | R7.2 工具鏈位置 | 腳本完成；工具鏈本體尚未下載到新位置 |
 | R7.3 雜湊檔 | 完成；`check_distribution.py` 產生 `dist/SHA256SUMS` 並拒絕其他 `SHA256SUMS*` |
 
+### 0.7.1 進度（2026-11-26）
+
+| 項目 | 狀態 |
+|---|---|
+| R2.1 手動開關、60 秒自動停止 | 完成；入口在「連線詳情 → 游標軌跡錄製」，需先啟用鍵鼠控制 |
+| R2.2 錄製內容 | 完成；不含鍵碼，有測試檢查檔案內容 |
+| R2.3 本機檔案、10,000 筆上限 | 完成；`~/Library/Application Support/ShareScreen/traces/`，權限 0600 |
+| R2.4 `PointerRouter.step` 純函式 | 完成；行為未修改 |
+| R2.5 重播與 bounce 檢查 | 完成；152 項 Swift 測試通過（原 138 項加 14 項） |
+| 實機重現並放入 fixture | 待使用者執行 |
+
+實機步驟：
+
+1. 封裝並安裝含 0.7.1 的 Mac App，啟用鍵鼠控制與 Mac 延伸。
+2. 開啟「連線詳情」，按「錄製 60 秒」。
+3. 重現 Mac↔Dell 跳回或卡住至少 3 次，按「停止並儲存」。
+4. 把 `pointer-trace-*.json` 複製到 `apps/macos/Tests/ShareScreenAppTests/Fixtures/pointer-traces/`。
+5. 執行 `swift test --filter PointerTraceTests`；有 bounce 時 `testRecordedTracesReplayWithoutBounces` 會失敗並列出位置。
+
+已知限制：bounce 檢查只涵蓋「跳回」。「卡在邊界」需要看到實際軌跡後再定義判斷條件。
+
 ## 5. 非目標
 
 - 0.7 不實作跨 OS 剪貼簿。建議排在 R5 之後，先做純文字，另寫規格。
