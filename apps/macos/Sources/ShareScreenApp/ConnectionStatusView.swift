@@ -97,6 +97,7 @@ struct ConnectionStatusView: View {
             if app.videoPhase == "active" {
                 Section("影像處理") {
                     Text(app.virtualDisplayPlacementMessage)
+                    Text(app.cursorOverlayMessage)
                     Text(
                         "Mac 擷取：\(app.streamPerformance.capturedFPS,specifier:"%.1f") fps · 送出：\(app.streamPerformance.sentFPS,specifier:"%.1f") fps"
                     )

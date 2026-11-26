@@ -128,5 +128,6 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=native/receiver.cpp");
     println!("cargo:rerun-if-changed=native/aspect_fit.hpp");
+    println!("cargo:rerun-if-changed=native/cursor_overlay.hpp");
     println!("cargo:rerun-if-changed=native/manager.cpp");
 }

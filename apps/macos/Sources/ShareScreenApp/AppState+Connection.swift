@@ -128,6 +128,7 @@ extension AppState {
             connectionMessage = snapshot.error ?? (snapshot.state == "connecting" ? "正在連線…" : "連線已中斷")
             if snapshot.state == "error" || snapshot.state == "disconnected" {
                 stopMacMode(resumeControl: false)
+                stopCursorOverlay()
                 displayStream.stop()
                 displayStream.onFrame = nil
                 streamRequest = nil

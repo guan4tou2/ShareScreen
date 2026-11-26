@@ -4,6 +4,7 @@
 #include <climits>
 #include <cstdio>
 #include "aspect_fit.hpp"
+#include "cursor_overlay.hpp"
 // Native H.264 receiver. All compressed packets are independent IDRs, so one pending slot is safe.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -42,7 +43,47 @@ struct Receiver {
     HBITMAP canvas_bitmap;
     HGDIOBJ canvas_original;
     int canvas_width,canvas_height;
+    // The canvas holds the clean composited video. It is recomposed only for a
+    // new frame or a new size, so cursor-only repaints stay cheap.
+    bool frame_dirty;
+    // Sender cursor, guarded by `lock`. Written by the network thread.
+    int cursor_x,cursor_y,cursor_width,cursor_height,cursor_hot_x,cursor_hot_y;
+    bool cursor_visible;
+    uint8_t cursor_pixels[sharescreen::kCursorMaxEdge*sharescreen::kCursorMaxEdge*4];
+    volatile LONG cursor_posted;
+    // UI-thread-owned: where the cursor was last painted, and the scratch
+    // surface used to blend it without touching the clean canvas.
+    RECT cursor_drawn;
+    HDC patch;
+    HBITMAP patch_bitmap;
+    HGDIOBJ patch_original;
+    uint8_t *patch_pixels;
+    int patch_width,patch_height;
 };
+#define WM_SS_CURSOR (WM_APP+1)
+static void discard_patch(Receiver *r) {
+    if(r->patch){SelectObject(r->patch,r->patch_original);DeleteDC(r->patch);}
+    if(r->patch_bitmap)DeleteObject(r->patch_bitmap);
+    r->patch=nullptr;r->patch_bitmap=nullptr;r->patch_original=nullptr;r->patch_pixels=nullptr;
+    r->patch_width=0;r->patch_height=0;
+}
+// Grows only; a cursor picture is at most 48 source pixels on each edge.
+static bool ensure_patch(Receiver *r,HDC target,int width,int height) {
+    if(width<1||height<1||width>4096||height>4096)return false;
+    if(r->patch&&r->patch_width>=width&&r->patch_height>=height)return true;
+    width=std::max(width,r->patch_width);height=std::max(height,r->patch_height);
+    HDC dc=CreateCompatibleDC(target);if(!dc)return false;
+    BITMAPINFO info={};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth=width;info.bmiHeader.biHeight=-height;
+    info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+    void *pixels=nullptr;
+    HBITMAP bitmap=CreateDIBSection(target,&info,DIB_RGB_COLORS,&pixels,nullptr,0);
+    if(!bitmap||!pixels){if(bitmap)DeleteObject(bitmap);DeleteDC(dc);return false;}
+    HGDIOBJ original=SelectObject(dc,bitmap);
+    if(!original||original==HGDI_ERROR){DeleteDC(dc);DeleteObject(bitmap);return false;}
+    discard_patch(r);r->patch=dc;r->patch_bitmap=bitmap;r->patch_original=original;
+    r->patch_pixels=(uint8_t*)pixels;r->patch_width=width;r->patch_height=height;return true;
+}
 static void discard_canvas(Receiver *r) {
     if(r->canvas){SelectObject(r->canvas,r->canvas_original);DeleteDC(r->canvas);}
     if(r->canvas_bitmap)DeleteObject(r->canvas_bitmap);
@@ -62,7 +103,7 @@ static bool ensure_canvas(Receiver *r,HDC target,int width,int height) {
     HGDIOBJ original=SelectObject(canvas,bitmap);
     if(!original||original==HGDI_ERROR){DeleteDC(canvas);DeleteObject(bitmap);return false;}
     discard_canvas(r);r->canvas=canvas;r->canvas_bitmap=bitmap;r->canvas_original=original;
-    r->canvas_width=width;r->canvas_height=height;return true;
+    r->canvas_width=width;r->canvas_height=height;r->frame_dirty=true;return true;
 }
 static void release(Receiver *r) {
     if(InterlockedDecrement(&r->refs)==0) {CloseHandle(r->ready);CloseHandle(r->done);DeleteCriticalSection(&r->lock);free(r->pending);free(r->pixels);free(r);}
@@ -157,6 +198,7 @@ static HRESULT decode(Receiver *r,const uint8_t *data,size_t length,uint64_t id)
         hr=convert(r,result.pSample);result.pSample->Release();if(FAILED(hr))return hr;
         EnterCriticalSection(&r->lock);r->decoded_id=(uint64_t)(timestamp/333333);LeaveCriticalSection(&r->lock);
         // First-frame readiness is recorded in WM_PAINT only after successful rendering.
+        r->frame_dirty=true;
         if(!IsWindowVisible(r->window))ShowWindow(r->window,SW_SHOWNOACTIVATE);
         InvalidateRect(r->window,nullptr,FALSE);UpdateWindow(r->window);
     }return E_FAIL;
@@ -176,25 +218,67 @@ static LRESULT CALLBACK wndproc(HWND window,UINT msg,WPARAM w,LPARAM l) {
             if(data){HRESULT hr=decode(r,data,length,id);free(data);if(FAILED(hr)){EnterCriticalSection(&r->lock);r->error=hr;LeaveCriticalSection(&r->lock);DestroyWindow(window);}}
             return 0;
         }
+        case WM_SS_CURSOR: {
+            // Repaint only where the cursor was and where it is now.
+            InterlockedExchange(&r->cursor_posted,0);
+            RECT client;GetClientRect(window,&client);
+            const auto content=sharescreen::aspect_fit(client.right-client.left,client.bottom-client.top);
+            EnterCriticalSection(&r->lock);
+            const bool visible=r->cursor_visible;
+            const auto full=sharescreen::cursor_rect(content,r->cursor_x,r->cursor_y,r->cursor_width,r->cursor_height,r->cursor_hot_x,r->cursor_hot_y);
+            LeaveCriticalSection(&r->lock);
+            if(!IsRectEmpty(&r->cursor_drawn))InvalidateRect(window,&r->cursor_drawn,FALSE);
+            const auto next=sharescreen::clip_rect(full,client.right-client.left,client.bottom-client.top);
+            if(visible&&!next.empty()){RECT area={next.x,next.y,next.x+next.width,next.y+next.height};InvalidateRect(window,&area,FALSE);}
+            return 0;
+        }
         case WM_PAINT: {
             const uint64_t started=perf_us();
             PAINTSTRUCT paint;HDC dc=BeginPaint(window,&paint);RECT client;GetClientRect(window,&client);
             const int width=client.right-client.left,height=client.bottom-client.top;
             if(width<=0||height<=0){EndPaint(window,&paint);return 0;}
             bool composed=ensure_canvas(r,dc,width,height);
-            RECT canvas_rect={0,0,width,height};
-            if(composed)composed=FillRect(r->canvas,&canvas_rect,(HBRUSH)GetStockObject(BLACK_BRUSH))!=0;
+            const auto content=sharescreen::aspect_fit(width,height);
             // Pixel storage belongs exclusively to this UI thread. Never hold the
             // packet/status lock across GDI, so an unresponsive renderer cannot block input watchdogs.
-            if(composed&&r->pixels) {
-                BITMAPINFO info={};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=1920;info.bmiHeader.biHeight=-1080;
-                info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
-                const auto content=sharescreen::aspect_fit(client.right-client.left,client.bottom-client.top);
-                int result=content.width>0 ? StretchDIBits(r->canvas,content.x,content.y,content.width,content.height,0,0,1920,1080,r->pixels,&info,DIB_RGB_COLORS,SRCCOPY) : 0;
-                composed=result!=(int)GDI_ERROR&&result!=0;
+            if(composed&&r->frame_dirty) {
+                RECT canvas_rect={0,0,width,height};
+                composed=FillRect(r->canvas,&canvas_rect,(HBRUSH)GetStockObject(BLACK_BRUSH))!=0;
+                if(composed&&r->pixels) {
+                    BITMAPINFO info={};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);info.bmiHeader.biWidth=1920;info.bmiHeader.biHeight=-1080;
+                    info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+                    int result=content.width>0 ? StretchDIBits(r->canvas,content.x,content.y,content.width,content.height,0,0,1920,1080,r->pixels,&info,DIB_RGB_COLORS,SRCCOPY) : 0;
+                    composed=result!=(int)GDI_ERROR&&result!=0;
+                }
+                if(composed)r->frame_dirty=false;
+            }
+            // Sender cursor: copy the small state out of the lock, then draw without it.
+            static uint8_t picture[sizeof(r->cursor_pixels)];
+            EnterCriticalSection(&r->lock);
+            const bool cursor_visible=r->cursor_visible&&r->pixels;
+            const int picture_width=r->cursor_width,picture_height=r->cursor_height;
+            const auto full=sharescreen::cursor_rect(content,r->cursor_x,r->cursor_y,picture_width,picture_height,r->cursor_hot_x,r->cursor_hot_y);
+            if(cursor_visible)memcpy(picture,r->cursor_pixels,(size_t)picture_width*picture_height*4);
+            LeaveCriticalSection(&r->lock);
+            const auto visible=cursor_visible?sharescreen::clip_rect(full,width,height):sharescreen::CursorRect{0,0,0,0};
+            // Blend onto a scratch copy of the canvas, so the canvas stays clean.
+            bool cursor_ready=false;
+            if(composed&&!visible.empty()&&ensure_patch(r,dc,visible.width,visible.height)
+                &&BitBlt(r->patch,0,0,visible.width,visible.height,r->canvas,visible.x,visible.y,SRCCOPY)) {
+                GdiFlush();
+                sharescreen::blend_cursor(r->patch_pixels,r->patch_width*4,visible,full,picture,picture_width,picture_height);
+                cursor_ready=true;
             }
             // Publish once. Never acknowledge a frame only drawn into the back buffer.
+            // The cursor area is excluded from the video blit and then drawn in one
+            // piece, so the cursor never flickers off between the two.
+            const int saved=SaveDC(dc);
+            if(cursor_ready)ExcludeClipRect(dc,visible.x,visible.y,visible.x+visible.width,visible.y+visible.height);
             bool presented=composed&&BitBlt(dc,client.left,client.top,width,height,r->canvas,0,0,SRCCOPY);
+            if(saved)RestoreDC(dc,saved);
+            if(presented&&cursor_ready)BitBlt(dc,visible.x,visible.y,visible.width,visible.height,r->patch,0,0,SRCCOPY);
+            if(cursor_ready)r->cursor_drawn={visible.x,visible.y,visible.x+visible.width,visible.y+visible.height};
+            else SetRectEmpty(&r->cursor_drawn);
             if(presented&&r->pixels){EnterCriticalSection(&r->lock);
                 if(r->painted_id!=r->decoded_id){r->painted++;r->paint_time+=perf_us()-started;}
                 r->painted_id=r->decoded_id;r->client_width=width;r->client_height=height;LeaveCriticalSection(&r->lock);}
@@ -223,7 +307,7 @@ static DWORD WINAPI worker(void *data) {
     EnterCriticalSection(&r->lock);r->error=hr;LeaveCriticalSection(&r->lock);SetEvent(r->ready);
     if(SUCCEEDED(hr)) {MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}}
     if(r->window&&IsWindow(r->window))DestroyWindow(r->window);
-    discard_canvas(r);
+    discard_canvas(r);discard_patch(r);
     InterlockedExchange(&r->closed,1);if(r->decoder)r->decoder->Release();
     if(SUCCEEDED(start))MFShutdown();if(SUCCEEDED(com))CoUninitialize();SetEvent(r->done);release(r);return 0;
 }
@@ -233,6 +317,8 @@ extern "C" void *ss_receiver_open(int x,int y,int width,int height,char *error,s
     r->perf_start=GetTickCount64();r->client_width=width;r->client_height=height;
     r->refs=2;r->ready=CreateEventW(nullptr,TRUE,FALSE,nullptr);r->done=CreateEventW(nullptr,TRUE,FALSE,nullptr);
     InitializeCriticalSection(&r->lock);r->target={x,y,x+width,y+height};
+    // Until the sender delivers its own picture, show a plain arrow. Hidden until a position arrives.
+    sharescreen::default_arrow(r->cursor_pixels);r->cursor_width=sharescreen::kArrowWidth;r->cursor_height=sharescreen::kArrowHeight;
     if(!r->ready||!r->done){r->refs=1;release(r);return nullptr;}
     HANDLE thread=CreateThread(nullptr,0,worker,r,0,nullptr);
     if(!thread){r->refs=1;release(r);return nullptr;}CloseHandle(thread);
@@ -251,6 +337,27 @@ extern "C" int ss_receiver_presented(void *handle,uint64_t *id) {
     Receiver *r=(Receiver*)handle;if(!r||!id)return 0;
     if(InterlockedCompareExchange(&r->closed,0,0)||InterlockedCompareExchange(&r->stopping,0,0))return 0;
     EnterCriticalSection(&r->lock);*id=r->painted_id;bool valid=SUCCEEDED(r->error);LeaveCriticalSection(&r->lock);return valid?1:0;
+}
+// Cursor updates only store state and post one coalesced message. They never
+// wait for the UI thread, so a busy renderer cannot delay the control channel.
+static void notify_cursor(Receiver *r) {
+    if(InterlockedCompareExchange(&r->cursor_posted,1,0)==0) {
+        if(!r->window||!PostMessageW(r->window,WM_SS_CURSOR,0,0))InterlockedExchange(&r->cursor_posted,0);
+    }
+}
+extern "C" int ss_receiver_cursor(void *handle,int x,int y,int visible) {
+    Receiver *r=(Receiver*)handle;if(!r)return 0;
+    if(InterlockedCompareExchange(&r->closed,0,0)||InterlockedCompareExchange(&r->stopping,0,0))return 0;
+    EnterCriticalSection(&r->lock);r->cursor_x=x;r->cursor_y=y;r->cursor_visible=visible!=0;LeaveCriticalSection(&r->lock);
+    notify_cursor(r);return 1;
+}
+extern "C" int ss_receiver_cursor_image(void *handle,const uint8_t *bgra,size_t length,int width,int height,int hot_x,int hot_y) {
+    Receiver *r=(Receiver*)handle;if(!r||!bgra||!sharescreen::valid_cursor_image(width,height,hot_x,hot_y,length))return 0;
+    if(InterlockedCompareExchange(&r->closed,0,0)||InterlockedCompareExchange(&r->stopping,0,0))return 0;
+    EnterCriticalSection(&r->lock);
+    memcpy(r->cursor_pixels,bgra,length);r->cursor_width=width;r->cursor_height=height;r->cursor_hot_x=hot_x;r->cursor_hot_y=hot_y;
+    LeaveCriticalSection(&r->lock);
+    notify_cursor(r);return 1;
 }
 // Lock only numeric counters. Never wait on decode, GDI or the UI thread.
 extern "C" int ss_receiver_stats(void *handle,uint32_t *out) {

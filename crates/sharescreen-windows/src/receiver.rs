@@ -20,6 +20,16 @@ unsafe extern "C" {
     fn ss_receiver_presented(handle: *mut std::ffi::c_void, id: *mut u64) -> i32;
     fn ss_receiver_stats(handle: *mut std::ffi::c_void, output: *mut u32) -> i32;
     fn ss_receiver_close(handle: *mut std::ffi::c_void) -> i32;
+    fn ss_receiver_cursor(handle: *mut std::ffi::c_void, x: i32, y: i32, visible: i32) -> i32;
+    fn ss_receiver_cursor_image(
+        handle: *mut std::ffi::c_void,
+        bgra: *const u8,
+        length: usize,
+        width: i32,
+        height: i32,
+        hot_x: i32,
+        hot_y: i32,
+    ) -> i32;
 }
 #[derive(Default)]
 pub struct NativeReceiver(Mutex<Option<usize>>);
@@ -97,6 +107,33 @@ impl VideoBackend for NativeReceiver {
             height: values[6],
             overwritten_fps_milli: values[7],
         })
+    }
+    fn supports_cursor(&self) -> bool {
+        true
+    }
+    fn cursor(&self, x: i32, y: i32, visible: bool) {
+        if let Ok(guard) = self.0.lock() {
+            if let Some(handle) = *guard {
+                unsafe { ss_receiver_cursor(handle as *mut _, x, y, visible.into()) };
+            }
+        }
+    }
+    fn cursor_image(&self, width: u32, height: u32, hot_x: u32, hot_y: u32, bgra: &[u8]) {
+        if let Ok(guard) = self.0.lock() {
+            if let Some(handle) = *guard {
+                unsafe {
+                    ss_receiver_cursor_image(
+                        handle as *mut _,
+                        bgra.as_ptr(),
+                        bgra.len(),
+                        width as i32,
+                        height as i32,
+                        hot_x as i32,
+                        hot_y as i32,
+                    )
+                };
+            }
+        }
     }
     fn stop(&self) -> Result<(), String> {
         let mut guard = self.0.lock().map_err(|_| "receiver lock poisoned")?;

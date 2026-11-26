@@ -218,6 +218,20 @@ impl SessionInner {
         }
     }
 
+    /// For messages that may be lost without harm (cursor overlay updates): a full
+    /// queue drops the message instead of tearing the session down.
+    pub fn enqueue_droppable(&self, frame: Outbound) -> bool {
+        if self.is_breaking_down()
+            || matches!(
+                *self.state.lock().unwrap(),
+                Phase::Disconnected { .. } | Phase::Error { .. }
+            )
+        {
+            return false;
+        }
+        self.tx.try_send(frame).is_ok()
+    }
+
     pub fn next_seq(&self) -> u64 {
         self.seq.fetch_add(1, Ordering::SeqCst) + 1
     }
@@ -538,6 +552,8 @@ fn apply_payload(
         }
         msg @ (ControlMsg::StreamPrepare { .. }
         | ControlMsg::StreamReady { .. }
+        | ControlMsg::StreamCursor { .. }
+        | ControlMsg::StreamCursorImage { .. }
         | ControlMsg::StreamPresented { .. }
         | ControlMsg::StreamCommit { .. }
         | ControlMsg::StreamCommitted { .. }

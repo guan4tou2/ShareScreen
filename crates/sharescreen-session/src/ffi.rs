@@ -282,6 +282,51 @@ pub unsafe extern "C" fn ss_stream_stop(handle: *mut SessionInner) -> *mut c_cha
         Err(e) => fail(&e),
     }
 }
+/// Cursor position on the stream in encoded pixels. Returns 1 when queued.
+#[no_mangle]
+pub unsafe extern "C" fn ss_stream_cursor(
+    handle: *mut SessionInner,
+    x: i32,
+    y: i32,
+    visible: i32,
+) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    crate::video::send_cursor(&inner_of(handle), x, y, visible != 0).into()
+}
+/// Cursor picture: premultiplied BGRA, rows from the top. Returns 1 when queued.
+#[no_mangle]
+pub unsafe extern "C" fn ss_stream_cursor_image(
+    handle: *mut SessionInner,
+    width: u32,
+    height: u32,
+    hot_x: u32,
+    hot_y: u32,
+    bgra: *const u8,
+    length: usize,
+) -> i32 {
+    let edge = crate::video::MAX_CURSOR_EDGE;
+    if handle.is_null()
+        || bgra.is_null()
+        || width == 0
+        || height == 0
+        || width > edge
+        || height > edge
+        || length != (width * height * 4) as usize
+    {
+        return 0;
+    }
+    crate::video::send_cursor_image(
+        &inner_of(handle),
+        width,
+        height,
+        hot_x,
+        hot_y,
+        std::slice::from_raw_parts(bgra, length),
+    )
+    .into()
+}
 pub struct VideoSender {
     inner: Arc<SessionInner>,
     stream: u64,

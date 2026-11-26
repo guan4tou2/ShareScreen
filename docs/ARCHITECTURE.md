@@ -218,3 +218,15 @@ Windows 的程序邊界與安裝交易見 [M4_IMPLEMENTATION.md](M4_IMPLEMENTATI
 - [Microsoft SendInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput)
 - [Microsoft H.264 decoder](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-decoder)；低延遲屬性使用 [VT_UI4](https://learn.microsoft.com/en-us/windows/win32/medfound/codecapi-avlowlatencymode)
 - [Microsoft SetCursor](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setcursor)
+
+## 13. 延伸畫面的游標（0.8.0）
+
+Mac 延伸模式的游標原本由 ScreenCaptureKit 錄進影像，所以游標的移動受 30 fps 與編解碼延遲限制。0.8.0 改為由接收端繪製：
+
+- 接收端在 stream-ready 宣告 `cursor_overlay`。Mac 收到後把擷取設定的 `showsCursor` 關掉；沒有宣告時維持原行為。兩端版本不同時自動退回舊做法。
+- Mac 的 `CursorOverlaySender` 在主執行迴圈以 120 Hz 讀取游標位置。游標在虛擬螢幕內時換算成影像像素並送出；離開時送出一次隱藏。每 6 次輪詢比對一次 `NSCursor.currentSystem` 的圖案，有變化才送出。位置與圖案走既有的控制通道，不經過影像通道。
+- Windows 接收器把乾淨的影像合成在畫布上，只有新影格或尺寸改變時才重新合成。游標更新只讓舊位置與新位置兩小塊重畫：先把畫布的該區域複製到暫存表面，混入游標，再貼到視窗；影像區域的貼圖排除游標矩形，游標不會在兩次貼圖之間閃爍。
+- 游標訊息只更新狀態並投遞一則合併的視窗訊息，不等待繪圖執行緒。
+- 位置換算、縮放、裁切、混色與預設箭頭在 `native/cursor_overlay.hpp`，不含 Windows 標頭，在建置主機上編譯並測試。
+
+限制：應用程式主動隱藏游標（例如打字時）目前不會反映到延伸畫面；游標圖案最大 48×48，更大的會等比例縮小。Windows 端的實際繪製尚未實機驗收。

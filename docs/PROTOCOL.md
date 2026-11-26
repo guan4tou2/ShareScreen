@@ -73,7 +73,18 @@ FFI client 額外要求本機控制迴圈存活租約：主 run loop 定期 ss_s
 
 Capabilities.fullscreen_receiver + codecs.h264 表示支援 M3；monitors 可帶 is_internal（true/false/null）。0.5 起接收目標可以是內建、外接或角色未知的螢幕，由使用者明確選擇，兩端共用目標幾何驗證。
 
-控制訊息：stream-prepare(stream_id,monitor)、stream-ready(stream_id,grant)、stream-presented(stream_id,frame_id)、stream-commit、stream-committed、stream-stop、stream-stopped、stream-failed(stream_id,reason)。所有 Envelope session_id／generation 仍為控制 nonce；stream_id 為每次交易獨立非零 random ID。Late/cancelled ACK 忽略，不能復活交易；有效交易在首幀繪製前不得 commit。
+控制訊息：stream-prepare(stream_id,monitor)、stream-ready(stream_id,grant[,cursor_overlay])、stream-presented(stream_id,frame_id)、stream-commit、stream-committed、stream-stop、stream-stopped、stream-failed(stream_id,reason)。所有 Envelope session_id／generation 仍為控制 nonce；stream_id 為每次交易獨立非零 random ID。Late/cancelled ACK 忽略，不能復活交易；有效交易在首幀繪製前不得 commit。
+
+### 游標疊加（0.8.0）
+
+接收端能自行繪製傳送端游標時，在 stream-ready 加上 `cursor_overlay: true`。這個欄位為 false 時不序列化，所以不支援的接收端送出的訊息與舊版完全相同；傳送端讀不到欄位就視為不支援，並繼續把游標錄進影像。協定版本不變，仍是 0.1。
+
+只有在接收端宣告支援之後，傳送端才送出下列兩種訊息（Mac → Windows）：
+
+- `stream-cursor(stream_id, x, y, visible)`：游標熱點在影像中的像素位置。影像固定 1920×1080；位置可超出畫面邊緣最多 48 像素。
+- `stream-cursor-image(stream_id, width, height, hot_x, hot_y, bgra)`：游標圖案，預乘 alpha 的 BGRA，由上而下逐列，base64。寬高各 1–48，熱點必須在圖內，位元組數必須等於 width×height×4。最大的 48×48 圖案編碼後約 12.3 KiB，在 16 KiB 的控制訊框內。
+
+接收端只在 stream_id 等於目前的串流、且串流處於 ready／presented／active 時採用；過期串流的訊息直接忽略。位置或圖案不合法視為協定錯誤。游標訊息可以遺失：傳送端的控制佇列滿載時直接丟棄該筆，不會像輸入事件那樣撤銷 session。接收端在收到圖案之前顯示內建箭頭。
 
 第二條 TLS 的第一個控制 frame 為 video-open，seq=1、相同控制 nonce／generation，帶 stream_id 和 64-hex 一次性 grant。TLS peer fingerprint 必須與控制端完全相同，即使另一裝置也在信任清單仍拒絕。拒絕影像握手不影響正常控制連線。
 

@@ -127,6 +127,8 @@ final class AppState: ObservableObject {
     var streamRequest: UInt64?
     var activeStreamID: UInt64? { videoPhase == "active" ? streamRequest : nil }
     var streamStarting = false
+    /// Sends the Mac cursor to a receiver that draws it itself; nil while it is captured into the video.
+    var cursorOverlay: CursorOverlaySender?
     var resumeWindowsControl = false
     lazy var session = SessionBridge(directory: store.directory + "/identity")
     let input = RemoteInputController()

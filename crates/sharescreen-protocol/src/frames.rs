@@ -115,6 +115,28 @@ pub enum ControlMsg {
     StreamReady {
         stream_id: u64,
         grant: String,
+        /// The receiver draws the Mac cursor itself from `StreamCursor` messages.
+        /// Absent from older receivers; the sender then keeps the cursor in the video.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cursor_overlay: bool,
+    },
+    /// Mac cursor position on the stream, in encoded pixels (Mac → Windows).
+    /// Only sent after `StreamReady` announced `cursor_overlay`.
+    StreamCursor {
+        stream_id: u64,
+        x: i32,
+        y: i32,
+        visible: bool,
+    },
+    /// Mac cursor picture, premultiplied BGRA rows from the top (Mac → Windows).
+    StreamCursorImage {
+        stream_id: u64,
+        width: u32,
+        height: u32,
+        hot_x: u32,
+        hot_y: u32,
+        #[serde(with = "serde_bytes_base64")]
+        bgra: Vec<u8>,
     },
     StreamPresented {
         stream_id: u64,

@@ -11,6 +11,8 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Native origin that matches the logical arrangement; set before `start()`.
     /// Nil means the receiver touches no Mac display in the arrangement.
     var alignedOrigin: CGPoint?
+    /// False when the receiver draws the cursor itself; set before `start()`.
+    var capturesCursor = true
     /// How the last placement ended: "aligned", "detached" or "system".
     private(set) var placement = "system"
     private var originalDisplays: Set<CGDirectDisplayID> = []
@@ -155,7 +157,7 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.colorMatrix = kCVImageBufferYCbCrMatrix_ITU_R_709_2
         config.queueDepth = 3
-        config.showsCursor = true
+        config.showsCursor = capturesCursor
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         var session: VTCompressionSession?

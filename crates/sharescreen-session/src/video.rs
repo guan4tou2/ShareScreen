@@ -41,13 +41,29 @@ pub trait VideoBackend: Send + Sync + 'static {
     fn stats(&self) -> Option<sharescreen_protocol::VideoStats> {
         None
     }
+    /// The receiver can draw the sender's cursor on top of the video.
+    fn supports_cursor(&self) -> bool {
+        false
+    }
+    /// Cursor hot spot in encoded pixels. Must never block on painting.
+    fn cursor(&self, _x: i32, _y: i32, _visible: bool) {}
+    /// Premultiplied BGRA rows from the top; already validated by the hub.
+    fn cursor_image(&self, _width: u32, _height: u32, _hot_x: u32, _hot_y: u32, _bgra: &[u8]) {}
 }
+/// Largest cursor picture edge. 48×48 BGRA is 12.3 KiB as base64, inside the 16 KiB control frame.
+pub const MAX_CURSOR_EDGE: u32 = 48;
+/// Encoded stream size; cursor positions are in these pixels.
+pub const STREAM_WIDTH: i32 = 1920;
+pub const STREAM_HEIGHT: i32 = 1080;
 #[derive(Clone, Debug, Serialize)]
 pub struct Status {
     pub phase: String,
     pub stream_id: u64,
     pub monitor: Option<String>,
     pub error: Option<String>,
+    /// The peer receiver draws the cursor itself; the sender should not bake it into the video.
+    #[serde(default)]
+    pub cursor_overlay: bool,
 }
 struct State {
     status: Status,
@@ -74,6 +90,7 @@ impl VideoHub {
                     stream_id: 0,
                     monitor: None,
                     error: None,
+                    cursor_overlay: false,
                 },
                 grant: None,
                 last_frame: 0,
@@ -96,6 +113,25 @@ impl VideoHub {
         let mut stats = self.backend.as_ref()?.stats()?;
         stats.stream_id = state.status.stream_id;
         stats.valid().then_some(stats)
+    }
+    /// Receiver side: the backend, if this stream is current, open and able to draw a cursor.
+    fn cursor_backend(&self, stream_id: u64) -> Option<Arc<dyn VideoBackend>> {
+        let st = self.state.lock().unwrap();
+        if st.status.stream_id != stream_id
+            || !matches!(st.status.phase.as_str(), "ready" | "presented" | "active")
+        {
+            return None;
+        }
+        self.backend
+            .clone()
+            .filter(|backend| backend.supports_cursor())
+    }
+    /// Sender side: the stream that accepts cursor messages, if the receiver draws the cursor.
+    fn cursor_stream(&self) -> Option<u64> {
+        let st = self.state.lock().unwrap();
+        (st.status.cursor_overlay
+            && matches!(st.status.phase.as_str(), "ready" | "presented" | "active"))
+        .then_some(st.status.stream_id)
     }
     pub fn blocked_monitor(&self) -> Option<String> {
         let st = self.state.lock().unwrap();
@@ -145,6 +181,7 @@ impl VideoHub {
             stream_id: id,
             monitor: Some(monitor),
             error: None,
+            cursor_overlay: false,
         };
         st.started = std::time::Instant::now();
         st.last_frame = 0;
@@ -284,6 +321,7 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
                 .try_enqueue(ControlMsg::StreamReady {
                     stream_id,
                     grant: token,
+                    cursor_overlay: backend.supports_cursor(),
                 })
                 .map_err(|e| e.to_string())?;
             let session = inner.clone();
@@ -291,7 +329,11 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
                 receiver_watch(session, stream_id).await;
             }));
         }
-        ControlMsg::StreamReady { stream_id, grant } if client => {
+        ControlMsg::StreamReady {
+            stream_id,
+            grant,
+            cursor_overlay,
+        } if client => {
             {
                 let mut st = inner.video.state.lock().unwrap();
                 if st.status.stream_id != stream_id || st.status.phase != "preparing" {
@@ -301,6 +343,7 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
                     return Err("invalid video grant".into());
                 }
                 st.status.phase = "ready".into();
+                st.status.cursor_overlay = cursor_overlay;
             }
             let session = inner.clone();
             inner.video.task(crate::session::runtime::spawn(async move {
@@ -350,6 +393,45 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
             }
             st.status.phase = "active".into();
         }
+        ControlMsg::StreamCursor {
+            stream_id,
+            x,
+            y,
+            visible,
+        } if !client => {
+            let Some(backend) = inner.video.cursor_backend(stream_id) else {
+                return Ok(());
+            };
+            // A little outside the picture is valid: the hot spot may sit on the edge.
+            let margin = MAX_CURSOR_EDGE as i32;
+            if !(-margin..=STREAM_WIDTH + margin).contains(&x)
+                || !(-margin..=STREAM_HEIGHT + margin).contains(&y)
+            {
+                return Err("cursor position outside the stream".into());
+            }
+            backend.cursor(x, y, visible);
+        }
+        ControlMsg::StreamCursorImage {
+            stream_id,
+            width,
+            height,
+            hot_x,
+            hot_y,
+            bgra,
+        } if !client => {
+            if !(1..=MAX_CURSOR_EDGE).contains(&width)
+                || !(1..=MAX_CURSOR_EDGE).contains(&height)
+                || hot_x >= width
+                || hot_y >= height
+                || bgra.len() != (width * height * 4) as usize
+            {
+                return Err("invalid cursor image".into());
+            }
+            let Some(backend) = inner.video.cursor_backend(stream_id) else {
+                return Ok(());
+            };
+            backend.cursor_image(width, height, hot_x, hot_y, &bgra);
+        }
         ControlMsg::StreamStop { stream_id } => {
             if inner.video.status().stream_id != stream_id {
                 return Ok(());
@@ -393,6 +475,50 @@ fn stream_error(inner: &Arc<SessionInner>, id: u64, error: String) -> Result<(),
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+/// Sender side. Returns false when nothing was sent: no overlay negotiated, no
+/// open stream, or the control queue is full. A dropped cursor update is
+/// harmless, so unlike input it never tears the session down.
+pub fn send_cursor(inner: &Arc<SessionInner>, x: i32, y: i32, visible: bool) -> bool {
+    let Some(stream_id) = inner.video.cursor_stream() else {
+        return false;
+    };
+    let margin = MAX_CURSOR_EDGE as i32;
+    inner.enqueue_droppable(ControlMsg::StreamCursor {
+        stream_id,
+        x: x.clamp(-margin, STREAM_WIDTH + margin),
+        y: y.clamp(-margin, STREAM_HEIGHT + margin),
+        visible,
+    })
+}
+/// Sender side. `bgra` is premultiplied, rows from the top. Returns false when not sent.
+pub fn send_cursor_image(
+    inner: &Arc<SessionInner>,
+    width: u32,
+    height: u32,
+    hot_x: u32,
+    hot_y: u32,
+    bgra: &[u8],
+) -> bool {
+    if !(1..=MAX_CURSOR_EDGE).contains(&width)
+        || !(1..=MAX_CURSOR_EDGE).contains(&height)
+        || hot_x >= width
+        || hot_y >= height
+        || bgra.len() != (width * height * 4) as usize
+    {
+        return false;
+    }
+    let Some(stream_id) = inner.video.cursor_stream() else {
+        return false;
+    };
+    inner.enqueue_droppable(ControlMsg::StreamCursorImage {
+        stream_id,
+        width,
+        height,
+        hot_x,
+        hot_y,
+        bgra: bgra.to_vec(),
+    })
 }
 pub fn stop(inner: &Arc<SessionInner>) -> Result<(), String> {
     let status = inner.video.status();

@@ -280,3 +280,71 @@ fn return_cursor_flag_is_optional_and_diagnostics_are_bounded() {
     }
     .valid());
 }
+
+fn control_env(payload: ControlMsg) -> Envelope {
+    Envelope {
+        protocol: PROTOCOL_CURRENT,
+        session_id: 1,
+        generation: 1,
+        seq: 9,
+        payload,
+    }
+}
+
+#[test]
+fn stream_ready_without_cursor_overlay_is_the_legacy_wire_form() {
+    // A receiver that cannot draw the cursor sends exactly what 0.6 receivers sent.
+    let legacy = control_env(ControlMsg::StreamReady {
+        stream_id: 7,
+        grant: "aa".into(),
+        cursor_overlay: false,
+    });
+    let frame = encode(&legacy).unwrap();
+    let text = String::from_utf8_lossy(&frame[4..]).into_owned();
+    assert!(!text.contains("cursor_overlay"), "{text}");
+    assert_eq!(decode_wire(&frame).unwrap().payload, legacy.payload);
+    // And a new sender reads an old receiver's message as "no overlay".
+    let old = text.clone();
+    let env: Envelope = serde_json::from_str(&old).unwrap();
+    assert!(matches!(
+        env.payload,
+        ControlMsg::StreamReady {
+            cursor_overlay: false,
+            ..
+        }
+    ));
+    let announced = control_env(ControlMsg::StreamReady {
+        stream_id: 7,
+        grant: "aa".into(),
+        cursor_overlay: true,
+    });
+    assert_eq!(
+        decode_wire(&encode(&announced).unwrap()).unwrap().payload,
+        announced.payload
+    );
+}
+
+#[test]
+fn cursor_messages_roundtrip_and_the_largest_picture_fits_one_control_frame() {
+    let position = control_env(ControlMsg::StreamCursor {
+        stream_id: u64::MAX,
+        x: -48,
+        y: 1128,
+        visible: true,
+    });
+    assert_eq!(
+        decode_wire(&encode(&position).unwrap()).unwrap().payload,
+        position.payload
+    );
+    let picture = control_env(ControlMsg::StreamCursorImage {
+        stream_id: u64::MAX,
+        width: 48,
+        height: 48,
+        hot_x: 47,
+        hot_y: 47,
+        bgra: (0..48 * 48 * 4).map(|i| (i % 251) as u8).collect(),
+    });
+    let frame = encode(&picture).unwrap();
+    assert!(frame.len() <= MAX_FRAME + 4, "{}", frame.len());
+    assert_eq!(decode_wire(&frame).unwrap().payload, picture.payload);
+}

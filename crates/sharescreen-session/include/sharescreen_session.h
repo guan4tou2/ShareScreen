@@ -98,6 +98,11 @@ extern "C" {
 #endif
 char *ss_stream_prepare(ss_session_handle_t *handle, const char *monitor);
 char *ss_stream_stop(ss_session_handle_t *handle);
+/* Cursor overlay: only delivered after the receiver announced it (status video.cursor_overlay).
+   Positions are encoded pixels of the 1920x1080 stream. Image is premultiplied BGRA, rows
+   from the top, at most 48x48. Both return 1 when queued; a full queue drops the update. */
+int32_t ss_stream_cursor(ss_session_handle_t *handle,int32_t x,int32_t y,int32_t visible);
+int32_t ss_stream_cursor_image(ss_session_handle_t *handle,uint32_t width,uint32_t height,uint32_t hot_x,uint32_t hot_y,const uint8_t *bgra,size_t length);
 void *ss_video_sender_create(ss_session_handle_t *handle, uint64_t stream);
 int32_t ss_video_sender_frame(void *sender,const uint8_t *data,size_t length,uint64_t frame);
 void ss_video_sender_free(void *sender);

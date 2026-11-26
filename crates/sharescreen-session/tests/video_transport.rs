@@ -14,12 +14,17 @@ use std::{
     },
     time::Duration,
 };
+/// width, height, hot_x, hot_y, byte length
+type CursorPicture = (u32, u32, u32, u32, usize);
 #[derive(Default)]
 struct Receiver {
     prepared: Mutex<Option<String>>,
     submitted: Mutex<Option<u64>>,
     paint: AtomicBool,
     stops: Mutex<u32>,
+    draws_cursor: AtomicBool,
+    cursor: Mutex<Vec<(i32, i32, bool)>>,
+    cursor_images: Mutex<Vec<CursorPicture>>,
 }
 impl VideoBackend for Receiver {
     fn prepare(&self, m: &MonitorInfo) -> Result<(), String> {
@@ -56,6 +61,18 @@ impl VideoBackend for Receiver {
         *self.stops.lock().unwrap() += 1;
         *self.prepared.lock().unwrap() = None;
         Ok(())
+    }
+    fn supports_cursor(&self) -> bool {
+        self.draws_cursor.load(Ordering::SeqCst)
+    }
+    fn cursor(&self, x: i32, y: i32, visible: bool) {
+        self.cursor.lock().unwrap().push((x, y, visible));
+    }
+    fn cursor_image(&self, width: u32, height: u32, hot_x: u32, hot_y: u32, bgra: &[u8]) {
+        self.cursor_images
+            .lock()
+            .unwrap()
+            .push((width, height, hot_x, hot_y, bgra.len()));
     }
 }
 fn idr() -> Vec<u8> {
@@ -268,8 +285,9 @@ async fn video_grant_is_bound_to_control_peer_nonce_and_single_use() {
             .await
             .unwrap()
             .unwrap();
-        if let sharescreen_protocol::ControlMsg::StreamReady { stream_id, grant } =
-            sharescreen_protocol::codec::decode(&body).unwrap().payload
+        if let sharescreen_protocol::ControlMsg::StreamReady {
+            stream_id, grant, ..
+        } = sharescreen_protocol::codec::decode(&body).unwrap().payload
         {
             assert_eq!(stream_id, 42);
             break grant;
@@ -500,4 +518,119 @@ async fn explicit_selection_accepts_single_laptop_unknown_role_and_high_resoluti
         task.await.unwrap().unwrap();
         cleanup(&[&mac, &win]);
     }
+}
+
+/// Starts an agent with the given receiver, connects and opens a stream on ID2.
+async fn open_stream(
+    name: &str,
+    receiver: Arc<Receiver>,
+) -> (
+    Arc<sharescreen_session::session::SessionInner>,
+    tokio::sync::watch::Sender<bool>,
+    tokio::task::JoinHandle<()>,
+) {
+    let mac = setup_identity(&format!("{name}-mac"));
+    let win = setup_identity(&format!("{name}-win"));
+    trust_peer(&win, &mac);
+    let limits = default_limits();
+    let server = AgentServer {
+        identity: win.identity.clone(),
+        trust: Arc::new(TrustStore::open(&win.dir).unwrap()),
+        backend: Arc::new(RecorderBackend::new(default_monitors())),
+        monitors: vec![
+            monitor(ID1, "Laptop", 0, 0, 1920, 1080, 100),
+            monitor(ID2, "Dell", 1920, 0, 1920, 1080, 100),
+        ],
+        limits: limits.clone(),
+        video: Some(receiver),
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn(async move {
+        let _ = server.run_at(listener, rx).await;
+    });
+    let session = connect_client(&mac, &win.fp_hex, &address, limits).unwrap();
+    wait_state(&session, "connected", Duration::from_secs(5))
+        .await
+        .unwrap();
+    sharescreen_session::video::prepare(&session, ID2.into()).unwrap();
+    wait_video(&session, "ready").await;
+    (session, tx, task)
+}
+async fn eventually(mut done: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn cursor_overlay_reaches_a_receiver_that_announced_it() {
+    use sharescreen_session::video::{send_cursor, send_cursor_image};
+    let receiver = Arc::new(Receiver::default());
+    receiver.draws_cursor.store(true, Ordering::SeqCst);
+    let (session, stop, task) = open_stream("cursor-on", receiver.clone()).await;
+    assert!(session.video.status().cursor_overlay);
+    assert!(session.status_json().contains("\"cursor_overlay\":true"));
+
+    assert!(send_cursor(&session, 960, 540, true));
+    assert!(send_cursor(&session, 1919, 0, false));
+    // Far outside is clamped by the sender to the accepted margin, never rejected remotely.
+    assert!(send_cursor(&session, 50_000, -50_000, true));
+    eventually(|| receiver.cursor.lock().unwrap().len() == 3).await;
+    assert_eq!(
+        *receiver.cursor.lock().unwrap(),
+        vec![(960, 540, true), (1919, 0, false), (1968, -48, true)]
+    );
+
+    assert!(send_cursor_image(&session, 2, 3, 1, 2, &[7; 24]));
+    assert!(send_cursor_image(
+        &session,
+        48,
+        48,
+        47,
+        47,
+        &[0; 48 * 48 * 4]
+    ));
+    eventually(|| receiver.cursor_images.lock().unwrap().len() == 2).await;
+    assert_eq!(
+        *receiver.cursor_images.lock().unwrap(),
+        vec![(2, 3, 1, 2, 24), (48, 48, 47, 47, 9216)]
+    );
+    // Malformed pictures never leave the sender.
+    assert!(!send_cursor_image(&session, 49, 1, 0, 0, &[0; 196]));
+    assert!(!send_cursor_image(&session, 2, 2, 2, 0, &[0; 16]));
+    assert!(!send_cursor_image(&session, 2, 2, 0, 0, &[0; 15]));
+    assert!(!send_cursor_image(&session, 0, 2, 0, 0, &[]));
+
+    // After the stream stops nothing more is sent, and the session is still healthy.
+    sharescreen_session::video::stop(&session).unwrap();
+    wait_video(&session, "off").await;
+    assert!(!send_cursor(&session, 1, 1, true));
+    assert!(!session.is_breaking_down());
+    assert_eq!(receiver.cursor.lock().unwrap().len(), 3);
+    stop.send(true).unwrap();
+    let _ = task.await;
+}
+
+#[tokio::test]
+async fn cursor_overlay_is_never_sent_to_a_receiver_that_did_not_announce_it() {
+    let receiver = Arc::new(Receiver::default());
+    let (session, stop, task) = open_stream("cursor-off", receiver.clone()).await;
+    assert!(!session.video.status().cursor_overlay);
+    assert!(!sharescreen_session::video::send_cursor(
+        &session, 10, 10, true
+    ));
+    assert!(!sharescreen_session::video::send_cursor_image(
+        &session, 1, 1, 0, 0, &[0; 4]
+    ));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(receiver.cursor.lock().unwrap().is_empty());
+    assert!(!session.is_breaking_down());
+    stop.send(true).unwrap();
+    let _ = task.await;
 }

@@ -86,6 +86,9 @@ extension AppState {
                 return
             }
             displayStream.onFrame = { data, frame in sender.send(data, frame: frame) }
+            // A receiver that draws the cursor itself gets it on the control channel,
+            // so it must not also be captured into the video.
+            displayStream.capturesCursor = snapshot.cursor_overlay != true
             Task { @MainActor [weak self] in
                 guard let self, self.streamRequest == request else { return }
                 do { try await self.displayStream.start() } catch {
@@ -99,12 +102,14 @@ extension AppState {
         if snapshot.phase == "active" && videoPhase != "active" {
             videoPhase = "active"
             videoMessage = "所選螢幕已顯示 Mac 延伸桌面"
+            startCursorOverlay(enabled: snapshot.cursor_overlay == true)
             startControl()
             if !controlling {
                 stopMacMode(resumeControl: false)
                 videoMessage = "輸入路由無法啟用，已恢復 Windows：" + connectionMessage
             }
         } else if snapshot.phase == "error" || snapshot.phase == "off" {
+            stopCursorOverlay()
             stopControl()
             displayStream.stop()
             displayStream.onFrame = nil
@@ -119,8 +124,27 @@ extension AppState {
             videoPhase = snapshot.phase
         }
     }
+    func startCursorOverlay(enabled: Bool) {
+        stopCursorOverlay()
+        guard enabled, displayStream.displayID != 0 else { return }
+        let sender = CursorOverlaySender(displayID: displayStream.displayID)
+        sender.sendPosition = { [weak self] position, visible in
+            self?.session.streamCursor(position, visible: visible) ?? false
+        }
+        sender.sendPicture = { [weak self] picture in self?.session.streamCursorPicture(picture) ?? false }
+        sender.start()
+        cursorOverlay = sender
+    }
+    func stopCursorOverlay() {
+        cursorOverlay?.stop()
+        cursorOverlay = nil
+    }
+    var cursorOverlayMessage: String {
+        cursorOverlay != nil ? "游標：由 Windows 端即時繪製，不受影像幀率限制" : "游標：錄在影像內（Windows 端版本不支援即時游標）"
+    }
     func stopMacMode(resumeControl: Bool = true) {
         guard streamRequest != nil || displayStream.displayID != 0 else { return }
+        stopCursorOverlay()
         resumeWindowsControl = resumeControl && controlling && videoPhase == "active"
         stopControl()
         session.stopStream()
