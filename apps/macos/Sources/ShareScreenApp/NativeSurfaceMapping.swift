@@ -10,6 +10,8 @@ enum NativeSurfaceMapping {
         let edgeX: Bool
         let edgeY: Bool
         let nativeCrossing: Bool
+        /// The Mac surface that natively contains the location, before edge attribution.
+        let observedID: String
     }
     /// A Quartz transition is only an observation, not a logical ownership change.
     /// Windows may sit between two adjacent native Mac displays in the saved layout.
@@ -34,7 +36,7 @@ enum NativeSurfaceMapping {
             block: block, bounds: bounds, point: logicalPoint(point, block: block, bounds: bounds),
             edgeX: (dx < 0 && point.x <= bounds.minX) || (dx > 0 && point.x >= bounds.maxX - 1),
             edgeY: (dy < 0 && point.y <= bounds.minY) || (dy > 0 && point.y >= bounds.maxY - 1),
-            nativeCrossing: crossing)
+            nativeCrossing: crossing, observedID: observed.id)
     }
     /// Quartz can report the outer edge itself, outside CGRect's half-open interior.
     /// Accept only a one-point fringe; never bridge native gaps to a different screen.

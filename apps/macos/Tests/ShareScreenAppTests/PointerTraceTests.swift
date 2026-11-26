@@ -390,6 +390,55 @@ final class PointerTraceTests: XCTestCase {
         XCTAssertEqual(PointerTraceAnalysis.nativeLeaks(trace), [])
     }
 
+    func testNativeCrossingAtASharedEdgeIsAcceptedWithoutWarping() throws {
+        // The extension sits natively where the arrangement has it: above the Mac, shifted left.
+        let aligned: [String: CGRect] = [
+            "main": CGRect(x: 0, y: 0, width: 1800, height: 1125),
+            "extension": CGRect(x: -956, y: -1080, width: 1920, height: 1080),
+        ]
+        let geometry = PointerRouter.Geometry(
+            local: blocks[0], blocks: blocks, surfaces: aligned, monitors: ["win": monitor])
+        let router = try NativeInputRouter(layout: try layout(), ids: blocks.map(\.id))
+        var state = PointerRouter.State(point: CGPoint(x: 5066, y: 40), remote: false, surfaceID: "main")
+        var scale = InputMotionScale()
+        // macOS already moved the cursor 27 points into the extension.
+        let up = PointerRouter.step(
+            sample(603, -27, dx: 9, dy: -67), state: &state, geometry: geometry, scale: &scale, gain: 1.5
+        ) { router.step(x: $0, y: $1, dx: $2, dy: $3) }
+        XCTAssertEqual(up.decision, .mac(surface: "extension", warp: nil, returning: false, consume: false))
+        XCTAssertEqual(state.surfaceID, "extension")
+        XCTAssertEqual(state.point, CGPoint(x: 5066, y: -27))
+        let down = PointerRouter.step(
+            sample(564, 19, dx: -2, dy: 23), state: &state, geometry: geometry, scale: &scale, gain: 1.5
+        ) { router.step(x: $0, y: $1, dx: $2, dy: $3) }
+        XCTAssertEqual(down.decision, .mac(surface: "main", warp: nil, returning: false, consume: false))
+        XCTAssertEqual(state.point, CGPoint(x: 5027, y: 19))
+    }
+
+    /// Hardware recording from 0.7.8: macOS accepted the aligned position and the
+    /// cursor no longer leaks across the Mac's right edge. The recording also
+    /// shows 0.7.8 still warping on crossings macOS had already performed. The
+    /// current router accepts those crossings instead.
+    func testHardwareTraceFrom078IsAlignedAndTheCurrentRouterStopsWarpingNativeCrossings() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/evidence/2026-11-26-aligned-placement-0.7.8.json")
+        let trace = try JSONDecoder().decode(PointerTrace.self, from: Data(contentsOf: file))
+        let start = try XCTUnwrap(trace.entries.first)
+        XCTAssertEqual(start.surfaces?["\\\\.\\DISPLAY2"]?.origin, CGPoint(x: -956, y: -1080))
+        XCTAssertEqual(PointerTraceAnalysis.nativeLeaks(trace), [])
+        XCTAssertEqual(PointerTraceAnalysis.freezes(trace), [])
+        func macToMacWarps(_ trace: PointerTrace) -> Int {
+            trace.entries.filter {
+                if case .mac(_, .some, false, _)? = $0.decision { return true }
+                return false
+            }.count
+        }
+        XCTAssertEqual(macToMacWarps(trace), 15)
+        let replay = try PointerTraceAnalysis.replay(trace)
+        XCTAssertEqual(macToMacWarps(replay.replayed), 0)
+        XCTAssertEqual(PointerTraceAnalysis.nativeLeaks(replay.replayed), [])
+    }
+
     /// Hardware traces dropped into Fixtures/pointer-traces become regressions:
     /// replayed through today's router they must not jump back across an edge.
     func testRecordedTracesReplayWithoutBounces() throws {

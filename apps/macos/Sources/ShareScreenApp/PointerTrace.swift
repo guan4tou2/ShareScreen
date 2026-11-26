@@ -261,27 +261,32 @@ enum PointerTraceAnalysis {
         return result
     }
 
-    /// Finds changes from one Mac surface to another that the router did not
-    /// position itself: macOS moved the cursor across a native edge and the
-    /// router could only accept where it ended up. With the virtual display
-    /// placed according to the arrangement this must not happen, because every
-    /// native edge is then a logical passage that the router handles.
+    /// Finds changes from one Mac surface to another where macOS moved the
+    /// cursor across a native edge that is not a passage in the arrangement.
+    /// The router did not position the cursor, and the logical position jumps:
+    /// the two surfaces touch natively at a place where they do not touch
+    /// logically. A native crossing at an edge both arrangements share keeps
+    /// the logical position continuous and is not reported.
     /// Returns the entry indices.
     static func nativeLeaks(_ trace: PointerTrace) -> [Int] {
         var result: [Int] = []
         var current: String?
-        for (index, entry) in trace.entries.enumerated() {
-            if entry.event == .start || entry.event == .reset {
-                current = entry.state?.surfaceID
-                continue
-            }
-            guard entry.event == .motion, let decision = entry.decision else { continue }
+        let motions = trace.entries.enumerated().filter { $0.element.event == .motion }
+        for (position, item) in motions.enumerated() {
+            let entry = item.element
+            guard let decision = entry.decision else { continue }
             switch decision {
             case .windows:
                 current = nil
             case .mac(let surface, let warp, _, _):
-                if let previous = current, previous != surface, warp == nil { result.append(index) }
-                current = surface
+                defer { current = surface }
+                guard let previous = current, previous != surface, warp == nil, let sample = entry.sample,
+                    let before = entry.state?.point, position + 1 < motions.count,
+                    let after = motions[position + 1].element.state?.point
+                else { continue }
+                let travelled = hypot(after.x - before.x, after.y - before.y)
+                let moved = hypot(Double(sample.dx), Double(sample.dy))
+                if travelled > 2 * moved + 100 { result.append(item.offset) }
             default:
                 break
             }

@@ -74,6 +74,7 @@ enum PointerRouter {
         let dy = sample.dy
         var activeBlock = geometry.local
         var nativeCrossing = false
+        var observedID: String?
         var edgeX = wasRemote
         var edgeY = wasRemote
         if !wasRemote {
@@ -91,6 +92,7 @@ enum PointerRouter {
             edgeX = motion.edgeX
             edgeY = motion.edgeY
             nativeCrossing = motion.nativeCrossing
+            observedID = motion.observedID
             outcome.edge = edgeX || edgeY
         }
         // Native locations already include macOS tracking/acceleration.
@@ -129,6 +131,32 @@ enum PointerRouter {
             id = jump.id
             state.point = jump.point
             outcome.macDrag = true
+        }
+        // macOS has already moved the cursor across a native edge, and the
+        // arrangement leads to the same surface: the native and the logical edge
+        // agree. Accept where the cursor is. Warping here would put it at a point
+        // computed from this one sample, which jumps ahead and, when events are
+        // queued, pulls the cursor back (measured: 215-383 points on 2026-11-26).
+        let location = CGPoint(x: sample.x, y: sample.y)
+        if !wasRemote, id != activeBlock.id, geometry.monitors[id] == nil,
+            let bounds = geometry.surfaces[id], let block = geometry.blocks.first(where: { $0.id == id })
+        {
+            if (nativeCrossing && id == observedID) || bounds.contains(location) {
+                state.surfaceID = id
+                state.point = NativeSurfaceMapping.logicalPoint(location, block: block, bounds: bounds)
+                outcome.decision = .mac(surface: id, warp: nil, returning: false, consume: false)
+                return outcome
+            }
+            // The cursor is on the last row or column and the destination lies
+            // natively just beyond it: macOS carries it across with this very
+            // event. Stay on the current surface and let it.
+            let beyond = CGPoint(
+                x: location.x + (edgeX ? (dx > 0 ? 2 : -2) : 0), y: location.y + (edgeY ? (dy > 0 ? 2 : -2) : 0))
+            if bounds.contains(beyond) {
+                state.point = previousPoint
+                outcome.decision = .mac(surface: activeBlock.id, warp: nil, returning: false, consume: false)
+                return outcome
+            }
         }
         if let monitor = geometry.monitors[id], let block = geometry.blocks.first(where: { $0.id == id }) {
             let px = Int64(Double(step.localX) / Double(max(1, block.width - 1)) * Double(max(0, monitor.width - 1)))
