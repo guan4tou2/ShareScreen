@@ -22,6 +22,7 @@ extension AppState {
             self.handleInputStop(reason: reason, disposition: disposition)
         }
         input.onRecovery = { [weak self] reason in self?.connectionMessage = reason }
+        input.onNotice = { [weak self] message in self?.connectionMessage = message }
         input.onOwnership = { [weak self] in self?.remoteOwnership = $0 }
         do {
             let physical = physicalDisplays

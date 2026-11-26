@@ -80,6 +80,9 @@ final class RemoteInputController {
     var send: (([String: Any]) -> Bool)?
     var onStop: ((String, InputStopDisposition) -> Void)?
     var onRecovery: ((String) -> Void)?
+    /// Informational only: control continues. Each distinct notice is reported once per start.
+    var onNotice: ((String) -> Void)?
+    private var reportedNotices = Set<String>()
     private var recoveryBudget = EventTapRecoveryBudget()
     private var spaceObserver: NSObjectProtocol?
     private var scrollTimer: Timer?
@@ -143,6 +146,7 @@ final class RemoteInputController {
         routingStats = PointerRoutingStats()
         handoffBarrier.reset()
         motionScale.reset()
+        reportedNotices.removeAll()
         geometry = PointerRouter.Geometry(
             local: local, blocks: blocks, surfaces: nativeSurfaces, monitors: self.monitors)
         traceStart()
@@ -333,7 +337,11 @@ final class RemoteInputController {
     /// Entry point of the event tap. Order matters: tap health, our own injected
     /// events, secure input and the emergency key are checked before any routing.
     private func process(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
-        let measuresMotion = [CGEventType.mouseMoved, .leftMouseDragged, .rightMouseDragged].contains(type)
+        // While Windows owns the pointer, a drag with an unsupported button held
+        // must still move the pointer; the button itself is ignored below.
+        let measuresMotion =
+            [CGEventType.mouseMoved, .leftMouseDragged, .rightMouseDragged].contains(type)
+            || (remote && type == .otherMouseDragged)
         let started = measuresMotion ? DispatchTime.now().uptimeNanoseconds : 0
         defer {
             if measuresMotion { routingStats.recordMove(nanoseconds: DispatchTime.now().uptimeNanoseconds - started) }
@@ -370,9 +378,10 @@ final class RemoteInputController {
             stop(reason: "Mac 解析度已變更，請重新載入排列後再開始")
             return wasRemote ? nil : pass
         }
-        if remote && [.otherMouseDown, .otherMouseUp, .otherMouseDragged].contains(type) {
-            stop(reason: "此滑鼠按鈕未支援，已恢復本機操作")
-            return pass
+        if remote && (type == .otherMouseDown || type == .otherMouseUp) {
+            // Not forwarded and not delivered to the Mac: the pointer is on Windows.
+            notice("此滑鼠按鈕尚未支援，已略過；鍵鼠控制繼續")
+            return nil
         }
         if measuresMotion { return routePointer(type, event) }
         if !remote {
@@ -397,6 +406,11 @@ final class RemoteInputController {
             return nil
         default: return pass
         }
+    }
+
+    private func notice(_ message: String) {
+        guard reportedNotices.insert(message).inserted else { return }
+        onNotice?(message)
     }
 
     // MARK: - Tap lifecycle
@@ -550,7 +564,8 @@ final class RemoteInputController {
 
     private func sendKey(_ code: UInt16, down: Bool) {
         guard let vk = KeyMapping.virtualKey(code) else {
-            stop(reason: "此按鍵尚未支援（鍵碼 \(code)），已切回本機")
+            // Ignore both down and up so nothing is left held on either computer.
+            notice("此按鍵尚未支援（鍵碼 \(code)），已略過；鍵鼠控制繼續")
             return
         }
         if down { remoteKeys.insert(code) } else { remoteKeys.remove(code) }
@@ -559,7 +574,7 @@ final class RemoteInputController {
 
     private func sendModifier(_ code: UInt16, flags: CGEventFlags) {
         guard let flag = KeyMapping.modifierFlag(code), let vk = KeyMapping.virtualKey(code) else {
-            stop(reason: "此修飾鍵未支援，已切回本機")
+            notice("此修飾鍵尚未支援（鍵碼 \(code)），已略過；鍵鼠控制繼續")
             return
         }
         let down = flags.contains(flag) && !remoteModifiers.contains(code)
