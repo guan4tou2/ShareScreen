@@ -117,7 +117,7 @@ enum PointerTraceAnalysis {
     struct SnapBack: Equatable {
         /// Entry index of the Windows -> Mac decision that warped the cursor.
         let index: Int
-        /// How far the native cursor had already travelled from the landing point.
+        /// How far the native cursor travelled from its frozen position before the warp took effect.
         let points: Double
     }
 
@@ -237,20 +237,24 @@ enum PointerTraceAnalysis {
         return result
     }
 
-    /// Finds Windows -> Mac handoffs where the native cursor moved away before the
-    /// warp pulled it back to the landing point. The samples discarded as older
-    /// than the warp show where the cursor had been. This is the recorded shape
+    /// Finds Windows -> Mac handoffs where the native cursor started moving before
+    /// the warp, which then pulled it back to the landing point. The samples
+    /// discarded as older than the warp show where the cursor had been. This is the recorded shape
     /// of "the cursor jumps back after returning to the Mac".
     /// Like `freezes`, it describes the recording itself.
     static func snapBacks(_ trace: PointerTrace, minimum: Double = 20) -> [SnapBack] {
         var result: [SnapBack] = []
         let entries = trace.entries
         for (index, entry) in entries.enumerated() {
-            guard entry.event == .motion, case .mac(_, let warp?, true, _)? = entry.decision else { continue }
+            guard entry.event == .motion, case .mac(_, _?, true, _)? = entry.decision, let origin = entry.sample
+            else { continue }
+            // While Windows owns the pointer the native cursor is frozen at the
+            // location of the triggering sample. Discarded samples that left it
+            // show the cursor moving before it was positioned.
             var farthest = 0.0
             for later in entries[(index + 1)...] {
                 guard later.event == .stale, let sample = later.sample else { break }
-                farthest = max(farthest, hypot(sample.x - warp.x, sample.y - warp.y))
+                farthest = max(farthest, hypot(sample.x - origin.x, sample.y - origin.y))
             }
             if farthest >= minimum { result.append(SnapBack(index: index, points: farthest)) }
         }
@@ -263,7 +267,7 @@ enum PointerTraceAnalysis {
     static func bounces(_ trace: PointerTrace, window: UInt64 = 200_000_000) -> [Bounce] {
         var result: [Bounce] = []
         var current: String?
-        var last: (index: Int, from: String, to: String, time: UInt64)?
+        var last: (index: Int, from: String, to: String, time: UInt64, dx: Int64, dy: Int64)?
         for (index, entry) in trace.entries.enumerated() {
             if entry.event == .start || entry.event == .reset {
                 current = entry.state?.remote == true ? nil : entry.state?.surfaceID
@@ -280,15 +284,18 @@ enum PointerTraceAnalysis {
             guard let surface else { continue }
             defer { current = surface }
             guard let previous = current, previous != surface else { continue }
+            // A hand that reverses direction crosses back on purpose. Only a return
+            // while the mouse keeps its direction (or rests) is a defect.
             if let crossing = last, crossing.from == surface, crossing.to == previous,
-                sample.timestamp >= crossing.time, sample.timestamp - crossing.time <= window
+                sample.timestamp >= crossing.time, sample.timestamp - crossing.time <= window,
+                crossing.dx * sample.dx + crossing.dy * sample.dy >= 0
             {
                 result.append(
                     Bounce(
                         index: crossing.index, from: crossing.from, to: crossing.to,
                         nanoseconds: sample.timestamp - crossing.time))
             }
-            last = (index, previous, surface, sample.timestamp)
+            last = (index, previous, surface, sample.timestamp, sample.dx, sample.dy)
         }
         return result
     }

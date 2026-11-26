@@ -292,10 +292,10 @@ final class PointerTraceTests: XCTestCase {
         XCTAssertEqual(PointerTraceAnalysis.freezes(trace), [])
         let snapBacks = PointerTraceAnalysis.snapBacks(trace)
         XCTAssertEqual(snapBacks.map(\.index), [274, 336])
-        XCTAssertEqual(snapBacks.map { Int($0.points.rounded()) }, [195, 422])
+        XCTAssertEqual(snapBacks.map { Int($0.points.rounded()) }, [228, 453])
     }
 
-    func testSnapBackNeedsDiscardedSamplesFarFromTheLandingPoint() {
+    func testSnapBackNeedsDiscardedSamplesThatLeftTheFrozenPosition() {
         func entry(_ event: PointerTraceEntry.Event, x: Double, returning: Bool = false) -> PointerTraceEntry {
             PointerTraceEntry(
                 event: event, sample: sample(x, 10),
@@ -311,14 +311,49 @@ final class PointerTraceTests: XCTestCase {
                 entry(.motion, x: 0, returning: true), entry(.stale, x: 90), entry(.stale, x: 200),
                 entry(.motion, x: 40),
             ])
-        XCTAssertEqual(PointerTraceAnalysis.snapBacks(pulledBack), [.init(index: 0, points: 170)])
+        XCTAssertEqual(PointerTraceAnalysis.snapBacks(pulledBack), [.init(index: 0, points: 200)])
         let clean = PointerTrace(
             appVersion: "test",
-            entries: [entry(.motion, x: 0, returning: true), entry(.stale, x: 32), entry(.motion, x: 40)])
+            entries: [entry(.motion, x: 0, returning: true), entry(.stale, x: 8), entry(.motion, x: 40)])
         XCTAssertEqual(PointerTraceAnalysis.snapBacks(clean), [])
         let noStale = PointerTrace(
             appVersion: "test", entries: [entry(.motion, x: 0, returning: true), entry(.motion, x: 300)])
         XCTAssertEqual(PointerTraceAnalysis.snapBacks(noStale), [])
+    }
+
+    /// Hardware recording from 0.7.7 in Windows mode: twelve Windows -> Mac
+    /// returns. After positioning first and re-associating second, the cursor
+    /// neither freezes nor runs ahead, and every quick re-crossing follows a
+    /// reversed hand movement.
+    func testHardwareTraceFrom077ReturnsToTheMacCleanly() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/pointer-traces/2026-11-26-windows-mode-0.7.7.json")
+        let trace = try JSONDecoder().decode(PointerTrace.self, from: Data(contentsOf: file))
+        let returns = trace.entries.filter {
+            if case .mac(_, .some, true, _)? = $0.decision { return true }
+            return false
+        }
+        XCTAssertEqual(returns.count, 12)
+        XCTAssertEqual(try PointerTraceAnalysis.replay(trace).mismatches, [])
+        XCTAssertEqual(PointerTraceAnalysis.freezes(trace), [])
+        XCTAssertEqual(PointerTraceAnalysis.snapBacks(trace), [])
+        XCTAssertEqual(PointerTraceAnalysis.bounces(trace), [])
+    }
+
+    func testReversingTheHandIsNotABounce() {
+        func move(_ surface: String, dx: Int64, at milliseconds: UInt64) -> PointerTraceEntry {
+            PointerTraceEntry(
+                event: .motion, sample: sample(0, 0, dx: dx, at: milliseconds * 1_000_000),
+                decision: .mac(surface: surface, warp: nil, returning: false, consume: false))
+        }
+        let reversed = PointerTrace(
+            appVersion: "test",
+            entries: [move("main", dx: 5, at: 0), move("extension", dx: 40, at: 100), move("main", dx: -30, at: 180)])
+        XCTAssertEqual(PointerTraceAnalysis.bounces(reversed), [])
+        let sameDirection = PointerTrace(
+            appVersion: "test",
+            entries: [move("main", dx: 5, at: 0), move("extension", dx: 40, at: 100), move("main", dx: 12, at: 180)])
+        XCTAssertEqual(PointerTraceAnalysis.bounces(sameDirection).count, 1)
     }
 
     /// Hardware traces dropped into Fixtures/pointer-traces become regressions:
