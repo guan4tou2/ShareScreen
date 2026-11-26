@@ -210,10 +210,10 @@ struct ContentView: View {
                 Spacer()
                 Text(
                     app.connectionState == "connected"
-                        ? (app.videoPhase == "active" ? "已配對 · Mac 延伸模式" : "已配對 · Windows 模式") : "未連線 · 遠端示範預覽"
+                        ? (app.videoPhase == "active" ? "已連線 · Mac 延伸模式" : "已連線 · Windows 模式") : "未連線 · Windows 螢幕為示範"
                 )
                 .font(.caption)
-                .foregroundColor(.orange)
+                .foregroundColor(app.connectionState == "connected" ? .secondary : .orange)
             }
             .padding([.leading, .trailing], 16)
             ArrangeView(app: app)
@@ -260,67 +260,18 @@ struct AlertItem: Identifiable {
 
 // ─── 主 App ─────────────────────────────────────────────────────────
 
-struct MenuBarView: View {
-    @ObservedObject var app: AppState
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("ShareScreen")
-            Text(app.statusMessage).font(.caption)
-            Divider()
-            Button("Windows 模式") {
-                app.chooseWindowsMode()
-                openWindow(id: "connection")
-                NSApplication.shared.activate(ignoringOtherApps: true)
-            }
-            Button("Mac 延伸模式") {
-                openWindow(id: "connection")
-                NSApplication.shared.activate(ignoringOtherApps: true)
-            }
-            Text(WorkspaceIssue.explain(app.videoMessage)?.title ?? app.videoMessage).font(.caption)
-            Menu("速度快捷調整") {
-                ForEach(SpeedPreset.allCases) { preset in Button(preset.rawValue) { app.applySpeedPreset(preset) } }
-            }
-            Divider()
-            Button("連接狀態") {
-                openWindow(id: "connection-status")
-                NSApplication.shared.activate(ignoringOtherApps: true)
-            }
-            Button("開啟工作區") {
-                openWindow(id: "connection")
-                NSApplication.shared.activate(ignoringOtherApps: true)
-            }
-            Button("停止控制 · Ctrl＋Option＋Escape") { app.stopControl() }.disabled(!app.controlling)
-            Text(app.remoteOwnership ? "目前控制 Windows" : app.controlling ? "控制已啟用 · 本機游標" : app.connectionMessage).font(
-                .caption)
-            Button("設定 — 排列螢幕") {
-                openWindow(id: "arrange")
-                NSApplication.shared.activate(ignoringOtherApps: true)
-            }
-            Divider()
-            Button("重新檢查顯示器") { app.refreshDisplays() }
-            Button("離開") {
-                app.disconnect()
-                NSApplication.shared.terminate(nil)
-            }
-        }
-        .padding()
-    }
-}
-
 @main
 struct ShareScreenApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var app: AppState = AppState()
 
     var body: some Scene {
-        Window("ShareScreen 工作區", id: "connection") { ConnectionView(app: app) }
+        Window("ShareScreen 工作區", id: "connection") { WorkspaceView(app: app) }
             .defaultSize(width: 760, height: 700)
         MenuBarExtra {
             MenuBarView(app: app)
         } label: {
-            StartupMenuLabel()
+            MenuBarLabel(app: app)
         }
         Window("排列螢幕", id: "arrange") {
             ContentView(app: app)
@@ -330,32 +281,6 @@ struct ShareScreenApp: App {
             .defaultSize(width: 780, height: 720)
     }
 
-}
-
-private struct StartupMenuLabel: View {
-    @Environment(\.openWindow) private var openWindow
-    @State private var opened = false
-
-    var body: some View {
-        Image(systemName: "display")
-            .onAppear {
-                guard !opened else { return }
-                opened = true
-                showConnection()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .shareScreenReopen)) { _ in
-                showConnection()
-            }
-    }
-
-    private func showConnection() {
-        openWindow(id: "connection")
-        NSApplication.shared.activate(ignoringOtherApps: true)
-    }
-}
-
-private extension Notification.Name {
-    static let shareScreenReopen = Notification.Name("ShareScreen.reopenConnection")
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {

@@ -6,26 +6,26 @@ struct SpeedControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Windows 速度快捷選擇")
+                Text("速度")
                 ForEach(SpeedPreset.allCases) { preset in Button(preset.rawValue) { app.applySpeedPreset(preset) } }
                 Spacer()
             }
             HStack {
-                Text("Windows 游標移動速度")
+                Text("游標移動")
                 Spacer()
                 Text(String(format: "%.1f×", app.pointerGain)).monospacedDigit()
             }
             Slider(value: $app.pointerGain, in: 0.5...3, step: 0.1).accessibilityLabel("Windows 游標移動速度")
                 .onChange(of: app.pointerGain) { _ in app.updateInputTuning() }
             HStack {
-                Text("Windows 捲動速度")
+                Text("捲動")
                 Spacer()
                 Text(String(format: "%.2g×", app.scrollGain)).monospacedDigit()
             }
             Slider(value: $app.scrollGain, in: 0.1...1.5, step: 0.05).accessibilityLabel("Windows 捲動速度")
                 .onChange(of: app.scrollGain) { _ in app.updateInputTuning() }
             HStack {
-                Text("Windows 速度立即套用並保存。Mac 主螢幕與延伸畫面使用 macOS 原生游標速度；獨立延伸加速暫停使用。").font(.caption).foregroundStyle(
+                Text("立即套用並保存，只影響 Windows 上的游標與捲動。Mac 畫面使用 macOS 自己的游標速度。").font(.caption).foregroundStyle(
                     .secondary)
                 Spacer()
                 Button("恢復建議速度") { app.applySpeedPreset(.standard) }
