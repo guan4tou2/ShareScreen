@@ -356,6 +356,40 @@ final class PointerTraceTests: XCTestCase {
         XCTAssertEqual(PointerTraceAnalysis.bounces(sameDirection).count, 1)
     }
 
+    /// Hardware recording from 0.7.7 in Mac extension mode. macOS had placed the
+    /// virtual display at the Mac's right edge while the arrangement has it
+    /// above. Logical crossings work, but pushing against the native edge lets
+    /// the cursor slip across four times despite the router warping it back.
+    func testHardwareTraceFrom077ShowsTheCursorLeakingAcrossTheNativeEdge() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/evidence/2026-11-26-native-edge-leak-0.7.7.json")
+        let trace = try JSONDecoder().decode(PointerTrace.self, from: Data(contentsOf: file))
+        XCTAssertEqual(try PointerTraceAnalysis.replay(trace).mismatches, [])
+        XCTAssertEqual(PointerTraceAnalysis.freezes(trace), [])
+        XCTAssertEqual(PointerTraceAnalysis.snapBacks(trace), [])
+        XCTAssertEqual(PointerTraceAnalysis.nativeLeaks(trace), [833, 1241, 1637, 1707])
+        let start = try XCTUnwrap(trace.entries.first)
+        let native = try XCTUnwrap(start.surfaces?["\\\\.\\DISPLAY2"])
+        let mac = try XCTUnwrap(start.blocks?.first { $0.id == start.localID })
+        let receiver = try XCTUnwrap(start.blocks?.first { $0.id == "\\\\.\\DISPLAY2" })
+        XCTAssertEqual(native.origin, CGPoint(x: 1800, y: 0), "macOS put it to the right of the Mac")
+        XCTAssertEqual(receiver.y + receiver.height, mac.y, "the arrangement has it above the Mac")
+        // The placement 0.7.8 requests for this arrangement shares the top edge instead.
+        XCTAssertEqual(
+            VirtualDisplayPlacement.alignedOrigin(
+                receiver: receiver,
+                macs: [.init(block: mac, native: try XCTUnwrap(start.surfaces?[mac.id]))],
+                size: native.size),
+            CGPoint(x: -956, y: -1080))
+    }
+
+    func testWindowsModeTraceHasNoNativeLeak() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/pointer-traces/2026-11-26-windows-mode-0.7.7.json")
+        let trace = try JSONDecoder().decode(PointerTrace.self, from: Data(contentsOf: file))
+        XCTAssertEqual(PointerTraceAnalysis.nativeLeaks(trace), [])
+    }
+
     /// Hardware traces dropped into Fixtures/pointer-traces become regressions:
     /// replayed through today's router they must not jump back across an edge.
     func testRecordedTracesReplayWithoutBounces() throws {

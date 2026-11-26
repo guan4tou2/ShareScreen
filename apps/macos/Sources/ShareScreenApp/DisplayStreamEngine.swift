@@ -8,6 +8,11 @@ import VirtualDisplayBridge
 final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     private var displayHandle: UnsafeMutableRawPointer?
     private(set) var displayID: CGDirectDisplayID = 0
+    /// Native origin that matches the logical arrangement; set before `start()`.
+    /// Nil means the receiver touches no Mac display in the arrangement.
+    var alignedOrigin: CGPoint?
+    /// How the last placement ended: "aligned", "detached" or "system".
+    private(set) var placement = "system"
     private var originalDisplays: Set<CGDirectDisplayID> = []
     private var originalMain: CGDirectDisplayID = 0
     private var capture: SCStream?
@@ -73,7 +78,6 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     private func placeVirtualDisplay() throws {
         let id = displayID
-        // Keep native Mac displays apart. ShareScreen's saved topology handles all crossings.
         var config: CGDisplayConfigRef?
         guard CGMainDisplayID() == originalMain else { throw StreamError.message("Mac 主要螢幕已變更，已取消延伸") }
         let main = CGDisplayBounds(originalMain)
@@ -82,13 +86,18 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         guard CGGetActiveDisplayList(32, &displays, &count) == .success else {
             throw StreamError.message("無法讀取 Mac 螢幕位置")
         }
-        let right = displays.prefix(Int(count)).filter { $0 != id }.map { CGDisplayBounds($0).maxX }.max() ?? main.maxX
-        guard right + 4096 < Double(Int32.max) else { throw StreamError.message("Mac 螢幕座標超出範圍") }
+        let others = displays.prefix(Int(count)).filter { $0 != id }.map { CGDisplayBounds($0) }
+        // Prefer the position the saved arrangement implies, so the native edge
+        // is the logical edge. Otherwise meet the other displays at a corner only.
+        let detached = VirtualDisplayPlacement.detachedOrigin(existing: others)
+        guard let target = alignedOrigin ?? detached,
+            abs(target.x) < Double(Int32.max / 2), abs(target.y) < Double(Int32.max / 2)
+        else { throw StreamError.message("Mac 螢幕座標超出範圍") }
         guard CGBeginDisplayConfiguration(&config) == .success, let config else {
             throw StreamError.message("無法設定新虛擬螢幕位置")
         }
         guard CGConfigureDisplayMirrorOfDisplay(config, id, kCGNullDirectDisplay) == .success,
-            CGConfigureDisplayOrigin(config, id, Int32(right) + 4096, Int32(main.minY)) == .success
+            CGConfigureDisplayOrigin(config, id, Int32(target.x), Int32(target.y)) == .success
         else {
             CGCancelDisplayConfiguration(config)
             throw StreamError.message("無法安置新虛擬螢幕，已取消切換")
@@ -97,6 +106,11 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             throw StreamError.message("虛擬螢幕位置未能套用")
         }
         guard CGDisplayIsInMirrorSet(id) == 0 else { throw StreamError.message("無法啟用獨立延伸桌面，已取消鏡像擷取") }
+        // macOS may move the display again. Routing reads the real bounds either
+        // way; this only records whether the request was honoured.
+        let actual = CGDisplayBounds(id).origin
+        let honoured = abs(actual.x - target.x) <= 1 && abs(actual.y - target.y) <= 1
+        placement = !honoured ? "system" : (alignedOrigin != nil ? "aligned" : "detached")
         CGWarpMouseCursorPosition(CGPoint(x: main.midX, y: main.midY))
     }
     func start() async throws {

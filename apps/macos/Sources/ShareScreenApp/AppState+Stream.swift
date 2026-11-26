@@ -35,6 +35,18 @@ extension AppState {
             return
         }
         stopControl()
+        // Ask macOS to put the virtual display where the applied arrangement has
+        // the receiver, so the cursor crosses natively at the same edge.
+        displayStream.alignedOrigin = blocks.first(where: { $0.id == receiverMonitor }).flatMap { receiver in
+            VirtualDisplayPlacement.alignedOrigin(
+                receiver: receiver,
+                macs: physicalDisplays.compactMap { native in
+                    blocks.first(where: { $0.id == native.block.id }).map {
+                        VirtualDisplayPlacement.MacDisplay(block: $0, native: native.bounds)
+                    }
+                },
+                size: CGSize(width: 1920, height: 1080))
+        }
         do {
             try displayStream.create()
             guard let request = session.prepareStream(monitor: receiverMonitor) else {
@@ -52,6 +64,14 @@ extension AppState {
             displayStream.stop()
             videoMessage = error.localizedDescription
             videoPhase = "error"
+        }
+    }
+    /// Whether macOS accepted the native position that matches the arrangement.
+    var virtualDisplayPlacementMessage: String {
+        switch displayStream.placement {
+        case "aligned": return "延伸畫面位置：與排列一致，游標由 macOS 直接跨越"
+        case "detached": return "延伸畫面位置：不與 Mac 相鄰（排列中隔著 Windows 螢幕）"
+        default: return "延伸畫面位置：由 macOS 決定，與排列不同；游標可能從非預期的邊緣滑入"
         }
     }
     func updateVideo(_ snapshot: VideoSnapshot?) {

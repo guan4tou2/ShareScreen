@@ -261,6 +261,34 @@ enum PointerTraceAnalysis {
         return result
     }
 
+    /// Finds changes from one Mac surface to another that the router did not
+    /// position itself: macOS moved the cursor across a native edge and the
+    /// router could only accept where it ended up. With the virtual display
+    /// placed according to the arrangement this must not happen, because every
+    /// native edge is then a logical passage that the router handles.
+    /// Returns the entry indices.
+    static func nativeLeaks(_ trace: PointerTrace) -> [Int] {
+        var result: [Int] = []
+        var current: String?
+        for (index, entry) in trace.entries.enumerated() {
+            if entry.event == .start || entry.event == .reset {
+                current = entry.state?.surfaceID
+                continue
+            }
+            guard entry.event == .motion, let decision = entry.decision else { continue }
+            switch decision {
+            case .windows:
+                current = nil
+            case .mac(let surface, let warp, _, _):
+                if let previous = current, previous != surface, warp == nil { result.append(index) }
+                current = surface
+            default:
+                break
+            }
+        }
+        return result
+    }
+
     /// Finds crossings that are undone within `window`: the pointer moves from
     /// surface A to B and is back on A before the window ends. This is the
     /// recorded shape of "the cursor jumps back".
