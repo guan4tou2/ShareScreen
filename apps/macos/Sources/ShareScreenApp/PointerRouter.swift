@@ -1,5 +1,5 @@
-import Foundation
 import CoreGraphics
+import Foundation
 
 /// One pointer motion event, free of CGEvent so it can be recorded and replayed.
 struct PointerSample: Codable, Equatable {
@@ -60,8 +60,10 @@ enum PointerRouter {
 
     typealias Route = (_ x: Int64, _ y: Int64, _ dx: Int64, _ dy: Int64) -> NativeInputRouter.Step?
 
-    static func step(_ sample: PointerSample, state: inout State, geometry: Geometry,
-                     scale: inout InputMotionScale, gain: Double, route: Route) -> Outcome {
+    static func step(
+        _ sample: PointerSample, state: inout State, geometry: Geometry,
+        scale: inout InputMotionScale, gain: Double, route: Route
+    ) -> Outcome {
         var outcome = Outcome()
         guard var native = geometry.surfaces[geometry.local.id] else {
             outcome.decision = .sourceLost
@@ -75,9 +77,11 @@ enum PointerRouter {
         var edgeX = wasRemote
         var edgeY = wasRemote
         if !wasRemote {
-            guard let motion = NativeSurfaceMapping.motion(
-                at: CGPoint(x: sample.x, y: sample.y), dx: dx, dy: dy,
-                surfaces: geometry.surfaces, blocks: geometry.blocks, preferred: state.surfaceID) else {
+            guard
+                let motion = NativeSurfaceMapping.motion(
+                    at: CGPoint(x: sample.x, y: sample.y), dx: dx, dy: dy,
+                    surfaces: geometry.surfaces, blocks: geometry.blocks, preferred: state.surfaceID)
+            else {
                 outcome.decision = .missingSource
                 return outcome
             }
@@ -92,13 +96,20 @@ enum PointerRouter {
         // Native locations already include macOS tracking/acceleration.
         // Route relative deltas only at a clamped edge, never in the interior.
         let remoteMotion = wasRemote ? scale.movement(dx: dx, dy: dy, gain: gain) : (x: dx, y: dy)
-        let routedX = wasRemote ? remoteMotion.x
+        let routedX =
+            wasRemote
+            ? remoteMotion.x
             : NativeSurfaceMapping.logicalDelta(dx, logical: activeBlock.width, native: native.width)
-        let routedY = wasRemote ? remoteMotion.y
+        let routedY =
+            wasRemote
+            ? remoteMotion.y
             : NativeSurfaceMapping.logicalDelta(dy, logical: activeBlock.height, native: native.height)
         let previousPoint = state.point
-        guard let step = route(Int64(state.point.x), Int64(state.point.y),
-                               edgeX ? routedX : 0, edgeY ? routedY : 0) else {
+        guard
+            let step = route(
+                Int64(state.point.x), Int64(state.point.y),
+                edgeX ? routedX : 0, edgeY ? routedY : 0)
+        else {
             outcome.decision = .routeFailed
             return outcome
         }
@@ -106,10 +117,13 @@ enum PointerRouter {
         state.point = CGPoint(x: Double(step.x), y: Double(step.y))
         let dragging = sample.kind == .leftDrag && sample.leftHeld
         if !wasRemote && dragging
-            && (geometry.monitors[id] != nil || (id == activeBlock.id && (edgeX || edgeY))) {
-            guard let jump = NativeSurfaceMapping.dragDestination(
-                source: activeBlock, point: state.point, dx: dx, dy: dy,
-                blocks: geometry.blocks, nativeIDs: Set(geometry.surfaces.keys)) else {
+            && (geometry.monitors[id] != nil || (id == activeBlock.id && (edgeX || edgeY)))
+        {
+            guard
+                let jump = NativeSurfaceMapping.dragDestination(
+                    source: activeBlock, point: state.point, dx: dx, dy: dy,
+                    blocks: geometry.blocks, nativeIDs: Set(geometry.surfaces.keys))
+            else {
                 return outcome
             }
             id = jump.id
@@ -133,8 +147,9 @@ enum PointerRouter {
                 let location = NativeSurfaceMapping.nativePoint(state.point, block: block, bounds: destination)
                 // The warp completes ordinary motion. Native window drags must
                 // still receive the event with its corrected location.
-                outcome.decision = .mac(surface: id, warp: location, returning: wasRemote,
-                                        consume: wasRemote || sample.kind == .move)
+                outcome.decision = .mac(
+                    surface: id, warp: location, returning: wasRemote,
+                    consume: wasRemote || sample.kind == .move)
             } else {
                 outcome.decision = .mac(surface: id, warp: nil, returning: false, consume: false)
             }

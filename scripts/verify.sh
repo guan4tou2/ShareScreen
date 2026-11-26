@@ -19,6 +19,9 @@ if [[ "$(uname)" == "Darwin" ]]; then
   echo "== cargo build --release (core, macos) =="
   cargo build --release -p sharescreen-core -p sharescreen-macos -p sharescreen-session
 
+  echo "== swift format lint (apps/macos) =="
+  (cd apps/macos && swift format lint --strict --recursive --configuration .swift-format Sources/ShareScreenApp Tests/ShareScreenAppTests Package.swift)
+
   echo "== swift build (apps/macos) =="
   (cd apps/macos && swift test)
 fi

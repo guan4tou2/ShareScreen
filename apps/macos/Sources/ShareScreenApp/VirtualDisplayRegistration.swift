@@ -12,8 +12,10 @@ enum VirtualDisplayRegistration {
     static func isNew(_ id: UInt32, original: Set<UInt32>) -> Bool {
         id != 0 && !original.isEmpty && !original.contains(id)
     }
-    static func wait(for id: UInt32, original: Set<UInt32>, current: () -> Bool,
-                     observe: () -> Status, delay: () async throws -> Void) async throws -> Bool {
+    static func wait(
+        for id: UInt32, original: Set<UInt32>, current: () -> Bool,
+        observe: () -> Status, delay: () async throws -> Void
+    ) async throws -> Bool {
         guard isNew(id, original: original) else { return false }
         for attempt in 0..<40 {
             try Task.checkCancellation()

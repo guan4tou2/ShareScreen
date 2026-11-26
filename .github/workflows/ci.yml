@@ -20,6 +20,8 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
+      - name: swift format lint
+        run: cd apps/macos && swift format lint --strict --recursive --configuration .swift-format Sources/ShareScreenApp Tests/ShareScreenAppTests Package.swift
       - name: swift build app
         run: cd apps/macos && swift test
       - run: bash scripts/check_receiver_geometry.sh

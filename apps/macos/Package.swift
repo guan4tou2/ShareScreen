@@ -8,10 +8,12 @@ let package = Package(
     name: "ShareScreenApp",
     platforms: [.macOS(.v13)],
     targets: [
-        .target(name:"VirtualDisplayBridge",path:"Sources/VirtualDisplayBridge",publicHeadersPath:"include",cSettings:[.unsafeFlags(["-fobjc-arc"])]),
+        .target(
+            name: "VirtualDisplayBridge", path: "Sources/VirtualDisplayBridge", publicHeadersPath: "include",
+            cSettings: [.unsafeFlags(["-fobjc-arc"])]),
         .executableTarget(
             name: "ShareScreenApp",
-            dependencies:["VirtualDisplayBridge"],
+            dependencies: ["VirtualDisplayBridge"],
             path: "Sources/ShareScreenApp",
             // 以 static archives 綁定 → binary 自帶核心，不需 rpath。
             linkerSettings: [

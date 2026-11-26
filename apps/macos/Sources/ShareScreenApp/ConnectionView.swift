@@ -1,6 +1,6 @@
 import AppKit
-import SwiftUI
 import Combine
+import SwiftUI
 
 struct ConnectionView: View {
     @ObservedObject var app: AppState
@@ -36,19 +36,25 @@ struct ConnectionView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         nextStep
-                        if app.expectedFingerprint.isEmpty || showPairing { pairingCard }
-                        else if showDevices { pairedDiscoveryCard }
+                        if app.expectedFingerprint.isEmpty || showPairing {
+                            pairingCard
+                        } else if showDevices {
+                            pairedDiscoveryCard
+                        }
                         modeCard
                         arrangementCard
-                        if !app.accessibilityGranted || !app.screenCaptureGranted {permissionsCard}
-                        else {DisclosureGroup("Mac 權限已就緒") {permissionsCard}}
+                        if !app.accessibilityGranted || !app.screenCaptureGranted {
+                            permissionsCard
+                        } else {
+                            DisclosureGroup("Mac 權限已就緒") { permissionsCard }
+                        }
                     }.padding(20)
                 }.tabItem { Label("工作區", systemImage: "display") }.tag(0)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         installationCard
                         settingsCard
-                        DashboardCard {HardwarePanel(app:app)}
+                        DashboardCard { HardwarePanel(app: app) }
                         advancedCard
                     }.padding(20)
                 }.tabItem { Label("設定", systemImage: "gearshape") }.tag(1)
@@ -57,9 +63,14 @@ struct ConnectionView: View {
                 .frame(maxWidth: .infinity).padding(.bottom, 12)
         }
         .frame(minWidth: 640, minHeight: 540)
-        .onAppear { app.refreshPermissions(); peerFingerprintDraft = app.expectedFingerprint }
+        .onAppear {
+            app.refreshPermissions()
+            peerFingerprintDraft = app.expectedFingerprint
+        }
         .onReceive(permissionTimer) { _ in app.refreshPermissions() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in app.refreshPermissions() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            app.refreshPermissions()
+        }
         .onChange(of: app.pairingPhase) { phase in if phase == "complete" { showPairing = false } }
         .confirmationDialog("忘記已配對的 Windows？之後需要重新配對才能連線。", isPresented: $confirmForget) {
             Button("忘記此 Windows", role: .destructive) { app.revokePeer() }
@@ -73,7 +84,10 @@ struct ConnectionView: View {
                 Spacer()
                 if readiness.busy { ProgressView().controlSize(.small) }
             }
-            Label(app.peerDisplayName.isEmpty ? (app.expectedFingerprint.isEmpty ? "尚未選擇 Windows":"已配對的 Windows"):app.peerDisplayName,systemImage:"laptopcomputer")
+            Label(
+                app.peerDisplayName.isEmpty
+                    ? (app.expectedFingerprint.isEmpty ? "尚未選擇 Windows" : "已配對的 Windows") : app.peerDisplayName,
+                systemImage: "laptopcomputer")
             Text(app.linkOverview.title).font(.caption).foregroundStyle(.secondary)
             Text(readiness.explanation).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 14) {
@@ -88,21 +102,27 @@ struct ConnectionView: View {
                     Button("中斷連線") { app.disconnect() }
                 }
                 if !app.expectedFingerprint.isEmpty && app.connectionState != "connected" && !readiness.busy {
-                    Button("重新尋找 Windows") { showDevices = true; app.findWindows() }
+                    Button("重新尋找 Windows") {
+                        showDevices = true
+                        app.findWindows()
+                    }
                 }
                 Spacer()
                 if app.connectionState == "connected" {
                     Button("排列螢幕") { openArrangement() }.disabled(switching)
                 }
             }
-            if let issue=app.workspaceIssue {
-                Label(issue.title,systemImage:"exclamationmark.triangle").foregroundStyle(.orange)
-                Text(issue.detail).font(.callout).fixedSize(horizontal:false,vertical:true)
-                if issue.action=="查看配對設定" {Button(issue.action){selectedTab=1}}
-            } else {Text(app.connectionMessage).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)}
+            if let issue = app.workspaceIssue {
+                Label(issue.title, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                Text(issue.detail).font(.callout).fixedSize(horizontal: false, vertical: true)
+                if issue.action == "查看配對設定" { Button(issue.action) { selectedTab = 1 } }
+            } else {
+                Text(app.connectionMessage).font(.caption).foregroundStyle(.secondary).fixedSize(
+                    horizontal: false, vertical: true)
+            }
             if app.resumeAvailable && app.arrangementReady && !app.controlling {
-                Button(app.preferredMode=="mac" ? "繼續 Mac 延伸工作區":"繼續 Windows 控制"){app.continueWorkspace()}
-                    .disabled(!app.accessibilityGranted || (app.preferredMode=="mac" && !app.screenCaptureGranted))
+                Button(app.preferredMode == "mac" ? "繼續 Mac 延伸工作區" : "繼續 Windows 控制") { app.continueWorkspace() }
+                    .disabled(!app.accessibilityGranted || (app.preferredMode == "mac" && !app.screenCaptureGranted))
             }
         }
     }
@@ -112,7 +132,9 @@ struct ConnectionView: View {
     }
     private func performNextStep() {
         switch readiness.step {
-        case .pair: showPairing = true; app.findWindows()
+        case .pair:
+            showPairing = true
+            app.findWindows()
         case .connect: app.connect()
         case .arrange: openArrangement()
         case .permission: app.openPermissionSettings()
@@ -154,9 +176,13 @@ struct ConnectionView: View {
                         if digits != value { app.pairingCode = digits }
                     }
                 Button("配對此 Windows") { app.beginQuickPair() }
-                    .disabled(pairingBusy || app.pairingCode.count != 6 || PairingBridge.endpoints(app.remoteAddress) == nil)
-                if pairingBusy { Button("取消配對") { app.cancelQuickPair() } }
-                else if !app.expectedFingerprint.isEmpty { Button("返回已配對電腦") { showPairing = false } }
+                    .disabled(
+                        pairingBusy || app.pairingCode.count != 6 || PairingBridge.endpoints(app.remoteAddress) == nil)
+                if pairingBusy {
+                    Button("取消配對") { app.cancelQuickPair() }
+                } else if !app.expectedFingerprint.isEmpty {
+                    Button("返回已配對電腦") { showPairing = false }
+                }
             }
             Text(app.pairingMessage).font(.caption).textSelection(.enabled)
         }
@@ -164,7 +190,7 @@ struct ConnectionView: View {
     private var pairedDiscoveryCard: some View {
         DashboardCard {
             Text("尋找已配對的 Windows").font(.headline)
-            let devices=app.discoveredWindows.filter { $0.fingerprint == app.expectedFingerprint }
+            let devices = app.discoveredWindows.filter { $0.fingerprint == app.expectedFingerprint }
             if devices.isEmpty {
                 Text("等待已記住的 Windows。請在 Windows 啟動共享；找不到時可到設定更新連線位址。")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -173,7 +199,11 @@ struct ConnectionView: View {
                 HStack {
                     Label(device.name, systemImage: "laptopcomputer")
                     Spacer()
-                    Button("選擇並連線") { app.chooseDiscovered(device); app.connect(); showDevices = false }
+                    Button("選擇並連線") {
+                        app.chooseDiscovered(device)
+                        app.connect()
+                        showDevices = false
+                    }
                 }
             }
             HStack {
@@ -193,17 +223,20 @@ struct ConnectionView: View {
                 Text(app.videoPhase == "active" ? "Mac 延伸模式" : switching ? "切換中" : "Windows 模式")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Text(app.videoPhase=="active" ? "接收螢幕顯示 Mac，其餘螢幕繼續使用 Windows。":"跨螢幕操作 Windows，或將其中一個螢幕用作 Mac 延伸桌面。")
-                .font(.callout).fixedSize(horizontal:false,vertical:true)
+            Text(app.videoPhase == "active" ? "接收螢幕顯示 Mac，其餘螢幕繼續使用 Windows。" : "跨螢幕操作 Windows，或將其中一個螢幕用作 Mac 延伸桌面。")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
             if app.connectionState == "connected" {
-                Picker("Mac 延伸桌面的接收螢幕", selection: Binding(get:{app.receiverMonitor},set:{app.selectReceiver($0)})) {
+                Picker(
+                    "Mac 延伸桌面的接收螢幕", selection: Binding(get: { app.receiverMonitor }, set: { app.selectReceiver($0) })
+                ) {
                     Text("選擇接收螢幕").tag("")
                     ForEach(app.remoteMonitors) { monitor in
                         Text("\(app.monitorName(monitor)) · \(monitor.width)×\(monitor.height)").tag(monitor.id)
                     }
                 }.disabled(switching || app.videoPhase == "active")
-                if !app.videoSupported { Text("目前 Windows 版本不支援延伸桌面，請更新 Windows ShareScreen。").font(.caption).foregroundStyle(.secondary) }
-                else if app.remoteMonitors.isEmpty {
+                if !app.videoSupported {
+                    Text("目前 Windows 版本不支援延伸桌面，請更新 Windows ShareScreen。").font(.caption).foregroundStyle(.secondary)
+                } else if app.remoteMonitors.isEmpty {
                     Text("尚未取得 Windows 螢幕。請確認連線，再重新載入螢幕資訊。").font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -212,27 +245,40 @@ struct ConnectionView: View {
                 Text("不限定螢幕品牌或筆電／桌機；合計最多 8 個螢幕。Mac 延伸一次使用一個螢幕，影像為 1080p／30 fps，保持比例置中，必要時留黑邊。")
             }.font(.caption).foregroundStyle(.secondary)
             HStack {
-                Button("Windows 模式") { app.chooseWindowsMode() }.disabled(switching || (app.preferredMode=="windows" && ["off","error"].contains(app.videoPhase)))
+                Button("Windows 模式") { app.chooseWindowsMode() }.disabled(
+                    switching || (app.preferredMode == "windows" && ["off", "error"].contains(app.videoPhase)))
                 Button("Mac 延伸模式") { app.startMacMode() }
-                    .disabled(!app.macModeTargetReady
-                        || !app.accessibilityGranted || !app.screenCaptureGranted || !["off", "error"].contains(app.videoPhase))
+                    .disabled(
+                        !app.macModeTargetReady
+                            || !app.accessibilityGranted || !app.screenCaptureGranted
+                            || !["off", "error"].contains(app.videoPhase))
                 if switching { ProgressView().controlSize(.small) }
             }
-            Text(WorkspaceIssue.explain(app.videoMessage)?.title ?? app.videoMessage).font(.caption).fixedSize(horizontal:false,vertical:true)
-            if app.videoPhase=="error",let issue=WorkspaceIssue.explain(app.videoMessage) {
+            Text(WorkspaceIssue.explain(app.videoMessage)?.title ?? app.videoMessage).font(.caption).fixedSize(
+                horizontal: false, vertical: true)
+            if app.videoPhase == "error", let issue = WorkspaceIssue.explain(app.videoMessage) {
                 Text(issue.detail).font(.caption).foregroundStyle(.secondary)
             }
-            DisclosureGroup("游標與捲動速度") {SpeedControls(app:app)}
-            if !app.screenCaptureGranted { Text("Mac 延伸模式還需要下方的畫面擷取權限；鍵鼠共享可以先使用。").font(.caption).foregroundStyle(.secondary) }
+            DisclosureGroup("游標與捲動速度") { SpeedControls(app: app) }
+            if !app.screenCaptureGranted {
+                Text("Mac 延伸模式還需要下方的畫面擷取權限；鍵鼠共享可以先使用。").font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
-    private var arrangementCard:some View {
+    private var arrangementCard: some View {
         DashboardCard {
-            HStack {Text("螢幕怎麼排列").font(.headline);Spacer();Button("調整排列"){openArrangement()}.disabled(switching)}
-            ScreenMapPreview(app:app)
-            Text(app.demoMode ? "離線預覽；連線後會核對實際螢幕。":"綠色邊線可雙向跨越；只有相接的共同區段可以通過。")
+            HStack {
+                Text("螢幕怎麼排列").font(.headline)
+                Spacer()
+                Button("調整排列") { openArrangement() }.disabled(switching)
+            }
+            ScreenMapPreview(app: app)
+            Text(app.demoMode ? "離線預覽；連線後會核對實際螢幕。" : "綠色邊線可雙向跨越；只有相接的共同區段可以通過。")
                 .font(.caption).foregroundStyle(.secondary)
-            if !app.nearGaps.isEmpty {Label("螢幕間有小縫隙，請到調整排列按「貼齊此邊」。",systemImage:"exclamationmark.triangle").font(.caption).foregroundStyle(.orange)}
+            if !app.nearGaps.isEmpty {
+                Label("螢幕間有小縫隙，請到調整排列按「貼齊此邊」。", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(
+                    .orange)
+            }
         }
     }
     private var permissionsCard: some View {
@@ -275,10 +321,12 @@ struct ConnectionView: View {
     private var settingsCard: some View {
         DashboardCard {
             Text("日常設定").font(.headline)
-            TextField("這台 Windows 的名稱",text:$app.peerDisplayName)
-                .onChange(of:app.peerDisplayName) {value in
-                    let name=String(value.filter{!$0.unicodeScalars.contains(where:{$0.value<32 || $0.value==127})}.prefix(64))
-                    if name != value {app.peerDisplayName=name}
+            TextField("這台 Windows 的名稱", text: $app.peerDisplayName)
+                .onChange(of: app.peerDisplayName) { value in
+                    let name = String(
+                        value.filter { !$0.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) }
+                            .prefix(64))
+                    if name != value { app.peerDisplayName = name }
                     app.saveConnectionSettings()
                 }
             Text("Windows 連線位址").font(.caption).foregroundStyle(.secondary)
@@ -290,17 +338,27 @@ struct ConnectionView: View {
             }.disabled(app.controlling).onChange(of: app.inputMethodShortcut) { _ in app.saveConnectionSettings() }
             Text("微軟注音使用 Shift。Fn 組合鍵與 Mac 本機輸入法維持原功能。")
                 .font(.caption).foregroundStyle(.secondary)
-            SpeedControls(app:app)
+            SpeedControls(app: app)
             Toggle("自動尋找已配對連線（有線優先）", isOn: $app.automaticConnection)
                 .onChange(of: app.automaticConnection) { enabled in
-                    if enabled { app.saveConnectionSettings(); app.findWindows() } else { app.cancelAutomaticRouting() }
+                    if enabled {
+                        app.saveConnectionSettings()
+                        app.findWindows()
+                    } else {
+                        app.cancelAutomaticRouting()
+                    }
                 }
             Text("啟用後會在睡眠喚醒、暫時斷線時尋找同一台 Windows。恢復後仍需按開始／繼續控制。").font(.caption).foregroundStyle(.secondary)
             HStack {
-                Button("配對其他 Windows") { showPairing = true; selectedTab = 0; app.findWindows() }
-                    .disabled(app.controlling || switching || app.videoPhase == "active" || pairingBusy)
+                Button("配對其他 Windows") {
+                    showPairing = true
+                    selectedTab = 0
+                    app.findWindows()
+                }
+                .disabled(app.controlling || switching || app.videoPhase == "active" || pairingBusy)
                 Button("忘記此 Windows", role: .destructive) { confirmForget = true }
-                    .disabled(app.expectedFingerprint.isEmpty || app.controlling || switching || app.videoPhase == "active")
+                    .disabled(
+                        app.expectedFingerprint.isEmpty || app.controlling || switching || app.videoPhase == "active")
             }
         }
     }
@@ -312,21 +370,29 @@ struct ConnectionView: View {
                 Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "開發版")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Label(InstallationContext.fixedLocation ? "目前已在固定安裝位置":"目前從開發／暫存位置執行",systemImage:InstallationContext.fixedLocation ? "checkmark.circle":"folder.badge.questionmark")
+            Label(
+                InstallationContext.fixedLocation ? "目前已在固定安裝位置" : "目前從開發／暫存位置執行",
+                systemImage: InstallationContext.fixedLocation ? "checkmark.circle" : "folder.badge.questionmark")
             Text("Mac 建議固定放在「應用程式」。從磁碟映像拖入即可安裝，更新會保留配對與排列。")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("顯示目前 App"){InstallationContext.showCurrent()}
-                Button("開啟應用程式資料夾"){InstallationContext.showApplications()}
-                Button("檢查更新後權限"){app.refreshPermissions();selectedTab=0}
+                Button("顯示目前 App") { InstallationContext.showCurrent() }
+                Button("開啟應用程式資料夾") { InstallationContext.showApplications() }
+                Button("檢查更新後權限") {
+                    app.refreshPermissions()
+                    selectedTab = 0
+                }
             }
             Text(app.peerVersionMessage).font(.callout)
-            if let installer = Bundle.main.url(forResource: "ShareScreenSetup-Windows-x64", withExtension: "exe", subdirectory: "Windows") {
+            if let installer = Bundle.main.url(
+                forResource: "ShareScreenSetup-Windows-x64", withExtension: "exe", subdirectory: "Windows")
+            {
                 HStack {
-                    Button("顯示 Windows 安裝檔") {NSWorkspace.shared.activateFileViewerSelecting([installer])}
-                    Button("另存安裝檔到 USB／資料夾…") {InstallationContext.exportWindowsInstaller(installer)}
+                    Button("顯示 Windows 安裝檔") { NSWorkspace.shared.activateFileViewerSelecting([installer]) }
+                    Button("另存安裝檔到 USB／資料夾…") { InstallationContext.exportWindowsInstaller(installer) }
                 }
-                Text("只在 Windows 缺少所需功能時更新。將此安裝檔複製到 USB 隨身碟，在 Windows 雙擊安裝；更新前先從通知區離開舊程式，配對與排列保留。").font(.caption).foregroundStyle(.secondary)
+                Text("只在 Windows 缺少所需功能時更新。將此安裝檔複製到 USB 隨身碟，在 Windows 雙擊安裝；更新前先從通知區離開舊程式，配對與排列保留。").font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Text("開發版更新可能需要 macOS 重新認可權限；「工作區」分頁會顯示實際結果。").font(.caption).foregroundStyle(.secondary)
             DiagnosticCopyView(app: app)
@@ -339,7 +405,8 @@ struct ConnectionView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Button("建立／讀取本機身分") { app.createIdentity() }.disabled(app.controlling || switching)
                 if !app.ownFingerprint.isEmpty {
-                    Text("本機指紋：\(app.ownFingerprint)").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    Text("本機指紋：\(app.ownFingerprint)").font(.system(.caption, design: .monospaced)).textSelection(
+                        .enabled)
                     Button("顯示公開憑證") {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: app.ownCertificatePath)])
                     }
@@ -347,13 +414,17 @@ struct ConnectionView: View {
                 HStack {
                     TextField("Windows 公開憑證路徑", text: $app.peerCertificate)
                     Button("選擇檔案") {
-                        let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
+                        let panel = NSOpenPanel()
+                        panel.canChooseDirectories = false
+                        panel.allowsMultipleSelection = false
                         if panel.runModal() == .OK, let url = panel.url { app.peerCertificate = url.path }
                     }
                 }
                 TextField("已核對的 Windows 指紋", text: $peerFingerprintDraft).font(.system(.caption, design: .monospaced))
-                Button("核對後信任此 Windows") { app.trustPeer(certificate: app.peerCertificate, fingerprint: peerFingerprintDraft) }
-                    .disabled(app.controlling || switching || app.peerCertificate.isEmpty || peerFingerprintDraft.isEmpty)
+                Button("核對後信任此 Windows") {
+                    app.trustPeer(certificate: app.peerCertificate, fingerprint: peerFingerprintDraft)
+                }
+                .disabled(app.controlling || switching || app.peerCertificate.isEmpty || peerFingerprintDraft.isEmpty)
                 Button("查看連線與連接埠") { openWindow(id: "connection-status") }
             }
         }

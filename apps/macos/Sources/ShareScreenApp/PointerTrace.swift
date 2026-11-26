@@ -1,5 +1,5 @@
-import Foundation
 import CoreGraphics
+import Foundation
 
 /// One line of an opt-in pointer trace. It holds pointer positions and routing
 /// decisions only: never key codes, text, window titles or screen content.
@@ -79,8 +79,10 @@ final class PointerTraceRecorder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(PointerTrace(appVersion: appVersion, entries: entries))
-        guard FileManager.default.createFile(
-            atPath: file.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+        guard
+            FileManager.default.createFile(
+                atPath: file.path, contents: data, attributes: [.posixPermissions: 0o600])
+        else {
             throw CocoaError(.fileWriteUnknown)
         }
         return file
@@ -134,8 +136,9 @@ enum PointerTraceAnalysis {
             switch entry.event {
             case .start:
                 guard let layout = entry.layout, let blocks = entry.blocks, let surfaces = entry.surfaces,
-                      let monitors = entry.monitors,
-                      let local = blocks.first(where: { $0.id == entry.localID }) else {
+                    let monitors = entry.monitors,
+                    let local = blocks.first(where: { $0.id == entry.localID })
+                else {
                     throw ReplayError.incompleteStart(index)
                 }
                 router = try NativeInputRouter(layout: layout, ids: blocks.map(\.id))
@@ -162,8 +165,10 @@ enum PointerTraceAnalysis {
                 guard let sample = entry.sample else { continue }
                 guard let router, let geometry else { throw ReplayError.motionBeforeStart(index) }
                 let before = state
-                let outcome = PointerRouter.step(sample, state: &state, geometry: geometry,
-                                                 scale: &scale, gain: gain) { x, y, dx, dy in
+                let outcome = PointerRouter.step(
+                    sample, state: &state, geometry: geometry,
+                    scale: &scale, gain: gain
+                ) { x, y, dx, dy in
                     router.step(x: x, y: y, dx: dx, dy: dy)
                 }
                 if outcome.decision != entry.decision || before != entry.state {
@@ -209,9 +214,12 @@ enum PointerTraceAnalysis {
             defer { current = surface }
             guard let previous = current, previous != surface else { continue }
             if let crossing = last, crossing.from == surface, crossing.to == previous,
-               sample.timestamp >= crossing.time, sample.timestamp - crossing.time <= window {
-                result.append(Bounce(index: crossing.index, from: crossing.from, to: crossing.to,
-                                     nanoseconds: sample.timestamp - crossing.time))
+                sample.timestamp >= crossing.time, sample.timestamp - crossing.time <= window
+            {
+                result.append(
+                    Bounce(
+                        index: crossing.index, from: crossing.from, to: crossing.to,
+                        nanoseconds: sample.timestamp - crossing.time))
             }
             last = (index, previous, surface, sample.timestamp)
         }

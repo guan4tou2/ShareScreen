@@ -1,108 +1,150 @@
 import AppKit
 import SwiftUI
 
-struct SpeedControls:View {
-    @ObservedObject var app:AppState
-    var body:some View {
-        VStack(alignment:.leading,spacing:10) {
+struct SpeedControls: View {
+    @ObservedObject var app: AppState
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Windows 速度快捷選擇")
-                ForEach(SpeedPreset.allCases) {preset in Button(preset.rawValue){app.applySpeedPreset(preset)}}
+                ForEach(SpeedPreset.allCases) { preset in Button(preset.rawValue) { app.applySpeedPreset(preset) } }
                 Spacer()
             }
-            HStack {Text("Windows 游標移動速度");Spacer();Text(String(format:"%.1f×",app.pointerGain)).monospacedDigit()}
-            Slider(value:$app.pointerGain,in:0.5...3,step:0.1).accessibilityLabel("Windows 游標移動速度")
-                .onChange(of:app.pointerGain){_ in app.updateInputTuning()}
-            HStack {Text("Windows 捲動速度");Spacer();Text(String(format:"%.2g×",app.scrollGain)).monospacedDigit()}
-            Slider(value:$app.scrollGain,in:0.1...1.5,step:0.05).accessibilityLabel("Windows 捲動速度")
-                .onChange(of:app.scrollGain){_ in app.updateInputTuning()}
             HStack {
-                Text("Windows 速度立即套用並保存。Mac 主螢幕與延伸畫面使用 macOS 原生游標速度；獨立延伸加速暫停使用。").font(.caption).foregroundStyle(.secondary)
+                Text("Windows 游標移動速度")
                 Spacer()
-                Button("恢復建議速度"){app.applySpeedPreset(.standard)}
+                Text(String(format: "%.1f×", app.pointerGain)).monospacedDigit()
+            }
+            Slider(value: $app.pointerGain, in: 0.5...3, step: 0.1).accessibilityLabel("Windows 游標移動速度")
+                .onChange(of: app.pointerGain) { _ in app.updateInputTuning() }
+            HStack {
+                Text("Windows 捲動速度")
+                Spacer()
+                Text(String(format: "%.2g×", app.scrollGain)).monospacedDigit()
+            }
+            Slider(value: $app.scrollGain, in: 0.1...1.5, step: 0.05).accessibilityLabel("Windows 捲動速度")
+                .onChange(of: app.scrollGain) { _ in app.updateInputTuning() }
+            HStack {
+                Text("Windows 速度立即套用並保存。Mac 主螢幕與延伸畫面使用 macOS 原生游標速度；獨立延伸加速暫停使用。").font(.caption).foregroundStyle(
+                    .secondary)
+                Spacer()
+                Button("恢復建議速度") { app.applySpeedPreset(.standard) }
             }
         }
     }
 }
 
-struct ScreenMapPreview:View {
-    @ObservedObject var app:AppState
-    var body:some View {
-        GeometryReader {geo in
-            let blocks=app.blocks
-            let minX=blocks.map(\.x).min() ?? 0,minY=blocks.map(\.y).min() ?? 0
-            let maxX=blocks.map{$0.x+$0.width}.max() ?? 1,maxY=blocks.map{$0.y+$0.height}.max() ?? 1
-            let scale=min(geo.size.width/Double(max(1,maxX-minX)),geo.size.height/Double(max(1,maxY-minY)))
-            ZStack(alignment:.topLeading) {
-                ForEach(blocks) {block in
-                    VStack(spacing:3) {
-                        Text(app.displayName(for:block)).font(.caption).lineLimit(2)
-                        if block.id==app.receiverMonitor || block.dell {Text(app.videoPhase=="active" ? "Mac 延伸桌面":"接收螢幕").font(.caption2)}
-                        else {Text(app.displaySource(for:block)).font(.caption2).foregroundStyle(.secondary)}
-                    }.frame(width:Double(block.width)*scale,height:Double(block.height)*scale)
-                        .background(RoundedRectangle(cornerRadius:5).fill(block.dell ? Color.blue.opacity(0.2):Color.secondary.opacity(0.12)))
-                        .overlay(RoundedRectangle(cornerRadius:5).strokeBorder(.secondary))
-                        .offset(x:Double(block.x-minX)*scale,y:Double(block.y-minY)*scale)
+struct ScreenMapPreview: View {
+    @ObservedObject var app: AppState
+    var body: some View {
+        GeometryReader { geo in
+            let blocks = app.blocks
+            let minX = blocks.map(\.x).min() ?? 0
+            let minY = blocks.map(\.y).min() ?? 0
+            let maxX = blocks.map { $0.x + $0.width }.max() ?? 1
+            let maxY = blocks.map { $0.y + $0.height }.max() ?? 1
+            let scale = min(geo.size.width / Double(max(1, maxX - minX)), geo.size.height / Double(max(1, maxY - minY)))
+            ZStack(alignment: .topLeading) {
+                ForEach(blocks) { block in
+                    VStack(spacing: 3) {
+                        Text(app.displayName(for: block)).font(.caption).lineLimit(2)
+                        if block.id == app.receiverMonitor || block.dell {
+                            Text(app.videoPhase == "active" ? "Mac 延伸桌面" : "接收螢幕").font(.caption2)
+                        } else {
+                            Text(app.displaySource(for: block)).font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }.frame(width: Double(block.width) * scale, height: Double(block.height) * scale)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5).fill(
+                                block.dell ? Color.blue.opacity(0.2) : Color.secondary.opacity(0.12))
+                        )
+                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.secondary))
+                        .offset(x: Double(block.x - minX) * scale, y: Double(block.y - minY) * scale)
                 }
-                ForEach(DisplayPassage.shared(blocks)) {passage in
-                    Path {path in
-                        path.move(to:CGPoint(x:(passage.x1-Double(minX))*scale,y:(passage.y1-Double(minY))*scale))
-                        path.addLine(to:CGPoint(x:(passage.x2-Double(minX))*scale,y:(passage.y2-Double(minY))*scale))
-                    }.stroke(Color.green,lineWidth:3)
+                ForEach(DisplayPassage.shared(blocks)) { passage in
+                    Path { path in
+                        path.move(
+                            to: CGPoint(x: (passage.x1 - Double(minX)) * scale, y: (passage.y1 - Double(minY)) * scale))
+                        path.addLine(
+                            to: CGPoint(x: (passage.x2 - Double(minX)) * scale, y: (passage.y2 - Double(minY)) * scale))
+                    }.stroke(Color.green, lineWidth: 3)
                 }
             }
-        }.frame(height:150).accessibilityElement(children:.ignore)
+        }.frame(height: 150).accessibilityElement(children: .ignore)
             .accessibilityLabel("螢幕排列預覽，共 \(app.blocks.count) 個螢幕，\(DisplayPassage.shared(app.blocks).count) 條可跨越邊界")
     }
 }
 
-struct HardwarePanel:View {
-    @ObservedObject var app:AppState
-    var body:some View {
-        VStack(alignment:.leading,spacing:10) {
+struct HardwarePanel: View {
+    @ObservedObject var app: AppState
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("線材與連接埠").font(.headline)
                 Spacer()
-                if app.checkingHardware {ProgressView().controlSize(.small)}
-                Button("重新偵測連接"){app.refreshNetwork();app.refreshHardware()}.disabled(app.checkingHardware)
+                if app.checkingHardware { ProgressView().controlSize(.small) }
+                Button("重新偵測連接") {
+                    app.refreshNetwork()
+                    app.refreshHardware()
+                }.disabled(app.checkingHardware)
             }
             Text(app.linkOverview.title).font(.callout).bold()
             Text(app.linkOverview.detail).font(.caption).foregroundStyle(.secondary)
-            if let error=app.hardwareReport.error {Label(error,systemImage:"exclamationmark.triangle").foregroundStyle(.orange)}
-            else if app.hardwareReport.observedAt==nil {Text("按重新偵測，可讀取 Mac 的 USB／Thunderbolt 系統連接資訊。").font(.caption)}
-            else if app.hardwareReport.ports.isEmpty {Text("系統未提供可辨識的連接埠或裝置資訊。").font(.caption)}
-            ForEach(app.hardwareReport.ports) {port in
-                HStack(alignment:.top) {
-                    Image(systemName:"cable.connector")
-                    VStack(alignment:.leading,spacing:3) {
+            if let error = app.hardwareReport.error {
+                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            } else if app.hardwareReport.observedAt == nil {
+                Text("按重新偵測，可讀取 Mac 的 USB／Thunderbolt 系統連接資訊。").font(.caption)
+            } else if app.hardwareReport.ports.isEmpty {
+                Text("系統未提供可辨識的連接埠或裝置資訊。").font(.caption)
+            }
+            ForEach(app.hardwareReport.ports) { port in
+                HStack(alignment: .top) {
+                    Image(systemName: "cable.connector")
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(port.name).font(.callout)
-                        Text(port.statusLabel+(port.speed.map{" · 系統回報："+$0} ?? "")).font(.caption).foregroundStyle(.secondary)
+                        Text(port.statusLabel + (port.speed.map { " · 系統回報：" + $0 } ?? "")).font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                     Spacer()
                 }
             }
-            if let date=app.hardwareReport.observedAt {Text("上次偵測：\(date.formatted(date:.omitted,time:.shortened))；插拔後請重新偵測。").font(.caption).foregroundStyle(.secondary)}
-            Text("埠號是系統識別，不能推定機身左／右側。未插線時的最高能力不當成協商速度；線材額定規格與是否僅支援充電，無法只靠外形確認。").font(.caption).foregroundStyle(.secondary)
+            if let date = app.hardwareReport.observedAt {
+                Text("上次偵測：\(date.formatted(date:.omitted,time:.shortened))；插拔後請重新偵測。").font(.caption).foregroundStyle(
+                    .secondary)
+            }
+            Text("埠號是系統識別，不能推定機身左／右側。未插線時的最高能力不當成協商速度；線材額定規格與是否僅支援充電，無法只靠外形確認。").font(.caption).foregroundStyle(
+                .secondary)
         }
     }
 }
 
 enum InstallationContext {
-    static var fixedLocation:Bool {
-        let path=URL(fileURLWithPath:Bundle.main.bundlePath).standardizedFileURL.path
-        return path=="/Applications/ShareScreen.app" || path==FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/ShareScreen.app").path
+    static var fixedLocation: Bool {
+        let path = URL(fileURLWithPath: Bundle.main.bundlePath).standardizedFileURL.path
+        return path == "/Applications/ShareScreen.app"
+            || path
+                == FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+                    "Applications/ShareScreen.app"
+                ).path
     }
-    static func exportWindowsInstaller(_ installer:URL) {
-        let panel=NSSavePanel();panel.nameFieldStringValue="ShareScreenSetup-Windows-x64.exe"
-        panel.title="儲存 Windows 安裝檔";panel.canCreateDirectories=true
-        guard panel.runModal() == .OK,let destination=panel.url else{return}
-        guard destination.standardizedFileURL != installer.standardizedFileURL else{return}
+    static func exportWindowsInstaller(_ installer: URL) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "ShareScreenSetup-Windows-x64.exe"
+        panel.title = "儲存 Windows 安裝檔"
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        guard destination.standardizedFileURL != installer.standardizedFileURL else { return }
         do {
-            let data=try Data(contentsOf:installer)
-            try data.write(to:destination,options:.atomic)
+            let data = try Data(contentsOf: installer)
+            try data.write(to: destination, options: .atomic)
             NSWorkspace.shared.activateFileViewerSelecting([destination])
-        } catch {let alert=NSAlert();alert.messageText="無法儲存安裝檔";alert.informativeText="請選擇可寫入的資料夾或 USB 隨身碟，再重試。";alert.runModal()}
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "無法儲存安裝檔"
+            alert.informativeText = "請選擇可寫入的資料夾或 USB 隨身碟，再重試。"
+            alert.runModal()
+        }
     }
-    static func showCurrent(){NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])}
-    static func showApplications(){NSWorkspace.shared.open(URL(fileURLWithPath:"/Applications",isDirectory:true))}
+    static func showCurrent() { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
+    static func showApplications() { NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications", isDirectory: true)) }
 }

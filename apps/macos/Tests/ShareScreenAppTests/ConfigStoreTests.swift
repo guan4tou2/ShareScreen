@@ -1,6 +1,7 @@
 // ConfigStore 與 LayoutState 的單元測試。
 // 執行：cd apps/macos && swift test
 import XCTest
+
 @testable import ShareScreenApp
 
 final class ConfigStoreTests: XCTestCase {
@@ -9,7 +10,8 @@ final class ConfigStoreTests: XCTestCase {
         return ConfigStore(directory: dir)
     }
 
-    private let layoutJSON = "{\"blocks\":[{\"id\":\"mac\",\"x\":0,\"y\":0,\"width\":1512,\"height\":982,\"ppi\":200,\"dell\":false,\"name\":\"Mac\"}]}"
+    private let layoutJSON =
+        "{\"blocks\":[{\"id\":\"mac\",\"x\":0,\"y\":0,\"width\":1512,\"height\":982,\"ppi\":200,\"dell\":false,\"name\":\"Mac\"}]}"
 
     func testSaveThenLoadRoundtrip() throws {
         var store = tmpStore("roundtrip")
@@ -49,8 +51,10 @@ final class ConfigStoreTests: XCTestCase {
 
     func testAtomicSaveOverwritesPrevious() throws {
         var store = tmpStore("atomic")
-        var cfgA = StoredConfigV1(); cfgA.layout = "{\"v\":\"A\"}"
-        var cfgB = StoredConfigV1(); cfgB.layout = "{\"v\":\"B\"}"
+        var cfgA = StoredConfigV1()
+        cfgA.layout = "{\"v\":\"A\"}"
+        var cfgB = StoredConfigV1()
+        cfgB.layout = "{\"v\":\"B\"}"
         try store.save(cfgA)
         try store.save(cfgB)
         guard case let .found(read) = store.load() else { return XCTFail("讀取失敗") }

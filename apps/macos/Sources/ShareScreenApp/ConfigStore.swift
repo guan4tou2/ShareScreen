@@ -13,21 +13,21 @@ public struct StoredConfigV1: Codable, Equatable {
 
     public var version: Int = 1
     public var savedAt: UInt64?
-    public var layout: String? // blocks JSON 字串（與 ArrangeLayout 對應）
+    public var layout: String?  // blocks JSON 字串（與 ArrangeLayout 對應）
 
-    public var displayBindings:[String:String]?
-    public var displayNames:[String:String]?
-    public var receiverStableID:String?
-    public var pairedPeer:String?
-    public var lastAddress:String?
-    public var automaticConnection:Bool?
-    public var inputMethodShortcut:String?
+    public var displayBindings: [String: String]?
+    public var displayNames: [String: String]?
+    public var receiverStableID: String?
+    public var pairedPeer: String?
+    public var lastAddress: String?
+    public var automaticConnection: Bool?
+    public var inputMethodShortcut: String?
     // Legacy 0.6.3–0.6.5 setting: retained on save, no longer drives native motion.
-    public var extensionPointerGain:Double?
-    public var pointerGain:Double?
-    public var scrollGain:Double?
-    public var preferredMode:String?
-    public var peerName:String?
+    public var extensionPointerGain: Double?
+    public var pointerGain: Double?
+    public var scrollGain: Double?
+    public var preferredMode: String?
+    public var peerName: String?
 
     enum CodingKeys: String, CodingKey {
         case version
@@ -86,7 +86,8 @@ public struct ConfigStore {
             return env
         }
         let home = FileManager.default.homeDirectoryForCurrentUser
-        return home
+        return
+            home
             .appendingPathComponent("Library/Application Support/ShareScreen")
             .path
     }
@@ -191,7 +192,7 @@ public struct ConfigStore {
 
 /// 布局原始 JSON（blocks）操作：純狀態機，不碰 FFI，可單元測試。
 public struct LayoutState: Equatable {
-    public var baseline: String // 上次套用（或讀盘）佈局
+    public var baseline: String  // 上次套用（或讀盘）佈局
     public var working: String  // 編輯中佈局
 
     public init(baseline: String = "{}", working: String?) {
