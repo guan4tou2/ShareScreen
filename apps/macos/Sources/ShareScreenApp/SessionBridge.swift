@@ -127,18 +127,10 @@ final class SessionBridge {
         return reply["ok"] as? Bool == true ? (reply["stream_id"] as? NSNumber)?.uint64Value : nil
     }
     func stopStream() { if let handle { _ = string(ss_stream_stop(handle)) } }
-    /// Both return false when nothing was queued (no overlay negotiated, stream closed, queue full).
-    func streamCursor(_ position: CursorOverlay.Position, visible: Bool) -> Bool {
-        guard let handle else { return false }
-        return ss_stream_cursor(handle, position.x, position.y, visible ? 1 : 0) == 1
-    }
-    func streamCursorPicture(_ picture: CursorOverlay.Picture) -> Bool {
-        guard let handle else { return false }
-        return picture.bgra.withUnsafeBytes { bytes in
-            ss_stream_cursor_image(
-                handle, UInt32(picture.width), UInt32(picture.height), UInt32(picture.hotX), UInt32(picture.hotY),
-                bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count) == 1
-        }
+    /// A cursor sender with its own session reference, usable from any thread.
+    func cursorChannel() -> CursorChannel? {
+        guard let handle, let sender = ss_cursor_sender_create(handle) else { return nil }
+        return CursorChannel(handle: sender)
     }
     func videoSender(stream: UInt64) -> VideoSender? {
         guard let handle, let sender = ss_video_sender_create(handle, stream) else { return nil }
@@ -160,13 +152,17 @@ func ss_stream_prepare(_ handle: UnsafeMutableRawPointer?, _ monitor: UnsafePoin
 >?
 @_silgen_name("ss_stream_stop")
 func ss_stream_stop(_ handle: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>?
-@_silgen_name("ss_stream_cursor")
-func ss_stream_cursor(_ handle: UnsafeMutableRawPointer?, _ x: Int32, _ y: Int32, _ visible: Int32) -> Int32
-@_silgen_name("ss_stream_cursor_image")
-func ss_stream_cursor_image(
-    _ handle: UnsafeMutableRawPointer?, _ width: UInt32, _ height: UInt32, _ hotX: UInt32, _ hotY: UInt32,
+@_silgen_name("ss_cursor_sender_create")
+func ss_cursor_sender_create(_ handle: UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
+@_silgen_name("ss_cursor_sender_position")
+func ss_cursor_sender_position(_ sender: UnsafeMutableRawPointer?, _ x: Int32, _ y: Int32, _ visible: Int32) -> Int32
+@_silgen_name("ss_cursor_sender_image")
+func ss_cursor_sender_image(
+    _ sender: UnsafeMutableRawPointer?, _ width: UInt32, _ height: UInt32, _ hotX: UInt32, _ hotY: UInt32,
     _ bgra: UnsafePointer<UInt8>?, _ length: Int
 ) -> Int32
+@_silgen_name("ss_cursor_sender_free")
+func ss_cursor_sender_free(_ sender: UnsafeMutableRawPointer?)
 @_silgen_name("ss_video_sender_create")
 func ss_video_sender_create(_ handle: UnsafeMutableRawPointer?, _ stream: UInt64) -> UnsafeMutableRawPointer?
 @_silgen_name("ss_video_sender_frame")
@@ -175,6 +171,23 @@ func ss_video_sender_frame(
 ) -> Int32
 @_silgen_name("ss_video_sender_free")
 func ss_video_sender_free(_ sender: UnsafeMutableRawPointer?)
+/// Sends cursor overlay updates. Both methods return false when nothing was
+/// queued: no overlay negotiated, the stream is closed, or the queue is full.
+final class CursorChannel {
+    private let handle: UnsafeMutableRawPointer
+    init(handle: UnsafeMutableRawPointer) { self.handle = handle }
+    func position(_ position: CursorOverlay.Position, visible: Bool) -> Bool {
+        ss_cursor_sender_position(handle, position.x, position.y, visible ? 1 : 0) == 1
+    }
+    func picture(_ picture: CursorOverlay.Picture) -> Bool {
+        picture.bgra.withUnsafeBytes { bytes in
+            ss_cursor_sender_image(
+                handle, UInt32(picture.width), UInt32(picture.height), UInt32(picture.hotX), UInt32(picture.hotY),
+                bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count) == 1
+        }
+    }
+    deinit { ss_cursor_sender_free(handle) }
+}
 final class VideoSender {
     private let handle: UnsafeMutableRawPointer
     init(handle: UnsafeMutableRawPointer) { self.handle = handle }

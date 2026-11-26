@@ -86,8 +86,8 @@ final class CursorOverlayTests: XCTestCase {
 
     private func sender(
         at location: @escaping () -> CGPoint?, picture: @escaping () -> CursorOverlay.Picture?, into recorder: Recorder
-    ) -> CursorOverlaySender {
-        let sender = CursorOverlaySender(
+    ) -> CursorOverlayTracker {
+        let sender = CursorOverlayTracker(
             location: location, display: { [display] in display }, picture: { _ in picture() })
         sender.sendPosition = { position, visible in
             if recorder.accept { recorder.positions.append((position, visible)) }
@@ -120,7 +120,7 @@ final class CursorOverlayTests: XCTestCase {
 
         // The picture is re-checked at a lower rate than the position.
         current = picture(2)
-        for _ in 0..<CursorOverlaySender.picturePolls { sender.poll() }
+        for _ in 0..<CursorOverlayTracker.picturePolls { sender.poll() }
         XCTAssertEqual(recorder.pictures, [picture(1), picture(2)])
         XCTAssertEqual(recorder.positions.count, 2, "an unchanged position is not repeated")
 
@@ -212,6 +212,62 @@ final class CursorOverlayTests: XCTestCase {
         sender.poll()
         XCTAssertEqual(recorder.positions.last?.1, false, "and delivered on the next poll")
         sender.stop()
+    }
+
+    /// The threaded sender keeps working when nothing runs the main thread's
+    /// timers: mouse events and its own queue timer are enough.
+    func testThreadedSenderDeliversFromItsOwnQueue() {
+        let lock = NSLock()
+        var positions: [(CursorOverlay.Position, Bool)] = []
+        var pictures = 0
+        var location = CGPoint(x: 0, y: -540)
+        let sender = CursorOverlaySender(
+            location: {
+                lock.lock()
+                defer { lock.unlock() }
+                return location
+            }, display: { [display] in display }, currentPicture: { _ in self.picture(1) },
+            sendPosition: { position, visible in
+                lock.lock()
+                positions.append((position, visible))
+                lock.unlock()
+                return true
+            },
+            sendPicture: { _ in
+                lock.lock()
+                pictures += 1
+                lock.unlock()
+                return true
+            })
+        sender.start()
+        sender.update(location: CGPoint(x: 0, y: -540))
+        sender.flush()
+        lock.lock()
+        XCTAssertEqual(positions.map(\.0), [.init(x: 956, y: 540)])
+        XCTAssertEqual(pictures, 1)
+        location = CGPoint(x: 100, y: -540)
+        lock.unlock()
+        // No event this time: the queue timer must pick the new position up by itself.
+        let deadline = Date().addingTimeInterval(2)
+        var seen = false
+        while !seen && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.01)
+            lock.lock()
+            seen = positions.contains { $0.0 == .init(x: 1056, y: 540) }
+            lock.unlock()
+        }
+        XCTAssertTrue(seen, "the private queue polls without the main run loop")
+        sender.setSuspended(true)
+        sender.flush()
+        lock.lock()
+        XCTAssertEqual(positions.last?.1, false)
+        let count = positions.count
+        lock.unlock()
+        Thread.sleep(forTimeInterval: 0.05)
+        sender.stop()
+        lock.lock()
+        XCTAssertEqual(positions.count, count, "nothing is drawn while Windows owns the pointer")
+        lock.unlock()
     }
 
     func testOlderSessionLibraryWithoutTheFieldMeansNoOverlay() throws {

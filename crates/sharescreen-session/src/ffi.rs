@@ -282,23 +282,39 @@ pub unsafe extern "C" fn ss_stream_stop(handle: *mut SessionInner) -> *mut c_cha
         Err(e) => fail(&e),
     }
 }
+/// Cursor overlay sender. Holds its own session reference, like `VideoSender`,
+/// so it may be used from a thread other than the one that owns the session handle.
+pub struct CursorSender {
+    inner: Arc<SessionInner>,
+}
+#[no_mangle]
+pub unsafe extern "C" fn ss_cursor_sender_create(handle: *mut SessionInner) -> *mut CursorSender {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let inner = inner_of(handle);
+    if inner.is_breaking_down() {
+        return std::ptr::null_mut();
+    }
+    Box::into_raw(Box::new(CursorSender { inner }))
+}
 /// Cursor position on the stream in encoded pixels. Returns 1 when queued.
 #[no_mangle]
-pub unsafe extern "C" fn ss_stream_cursor(
-    handle: *mut SessionInner,
+pub unsafe extern "C" fn ss_cursor_sender_position(
+    sender: *mut CursorSender,
     x: i32,
     y: i32,
     visible: i32,
 ) -> i32 {
-    if handle.is_null() {
+    if sender.is_null() {
         return 0;
     }
-    crate::video::send_cursor(&inner_of(handle), x, y, visible != 0).into()
+    crate::video::send_cursor(&(*sender).inner, x, y, visible != 0).into()
 }
 /// Cursor picture: premultiplied BGRA, rows from the top. Returns 1 when queued.
 #[no_mangle]
-pub unsafe extern "C" fn ss_stream_cursor_image(
-    handle: *mut SessionInner,
+pub unsafe extern "C" fn ss_cursor_sender_image(
+    sender: *mut CursorSender,
     width: u32,
     height: u32,
     hot_x: u32,
@@ -307,7 +323,7 @@ pub unsafe extern "C" fn ss_stream_cursor_image(
     length: usize,
 ) -> i32 {
     let edge = crate::video::MAX_CURSOR_EDGE;
-    if handle.is_null()
+    if sender.is_null()
         || bgra.is_null()
         || width == 0
         || height == 0
@@ -318,7 +334,7 @@ pub unsafe extern "C" fn ss_stream_cursor_image(
         return 0;
     }
     crate::video::send_cursor_image(
-        &inner_of(handle),
+        &(*sender).inner,
         width,
         height,
         hot_x,
@@ -326,6 +342,13 @@ pub unsafe extern "C" fn ss_stream_cursor_image(
         std::slice::from_raw_parts(bgra, length),
     )
     .into()
+}
+/// Free exactly once, after no other thread uses the sender.
+#[no_mangle]
+pub unsafe extern "C" fn ss_cursor_sender_free(sender: *mut CursorSender) {
+    if !sender.is_null() {
+        drop(Box::from_raw(sender));
+    }
 }
 pub struct VideoSender {
     inner: Arc<SessionInner>,

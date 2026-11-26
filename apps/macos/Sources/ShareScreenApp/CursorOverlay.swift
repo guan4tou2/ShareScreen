@@ -71,15 +71,15 @@ enum CursorOverlay {
     }
 }
 
-/// Polls the cursor and sends what changed. Owned and driven by the main run loop.
-final class CursorOverlaySender {
-    /// Returns false when the update was not queued; it is then retried on the next poll.
+/// Decides what to send: only changes, the picture before the position, a hide
+/// when the cursor leaves. Single-threaded; its owner calls `poll` and `update`.
+final class CursorOverlayTracker {
+    /// Returns false when the update was not queued; it is then retried on the next step.
     var sendPosition: ((CursorOverlay.Position, Bool) -> Bool)?
     var sendPicture: ((CursorOverlay.Picture) -> Bool)?
     private let location: () -> CGPoint?
     private let display: () -> CGRect
     private let picture: (Double) -> CursorOverlay.Picture?
-    private var timer: Timer?
     private var sentPosition: CursorOverlay.Position?
     private var sentVisible = false
     private var sentPicture: CursorOverlay.Picture?
@@ -95,36 +95,24 @@ final class CursorOverlaySender {
         }
     }
 
-    /// Positions normally arrive with each mouse event through `update`. The
-    /// timer is the fallback when no event tap is running, and the clock for
-    /// picture checks: about 20 per second.
-    static let interval: TimeInterval = 1.0 / 60
+    /// The picture is compared on every third poll.
     static let picturePolls = 3
 
     init(
         location: @escaping () -> CGPoint?, display: @escaping () -> CGRect,
-        picture: @escaping (Double) -> CursorOverlay.Picture? = CursorOverlay.currentPicture
+        picture: @escaping (Double) -> CursorOverlay.Picture?
     ) {
         self.location = location
         self.display = display
         self.picture = picture
     }
 
-    convenience init(displayID: CGDirectDisplayID) {
-        self.init(location: { CGEvent(source: nil)?.location }, display: { CGDisplayBounds(displayID) })
-    }
-
     func start() {
         stop()
         isRunning = true
-        let timer = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in self?.poll() }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
     }
 
     func stop() {
-        timer?.invalidate()
-        timer = nil
         if isRunning, sentVisible, let last = sentPosition { _ = sendPosition?(last, false) }
         isRunning = false
         suspended = false
@@ -171,6 +159,96 @@ final class CursorOverlaySender {
             sentVisible = true
         }
     }
+}
 
-    deinit { timer?.invalidate() }
+/// Runs a tracker on its own queue. Returning the foreground after a
+/// Windows -> Mac handoff blocks the main thread for about 50 ms; on the Mac's
+/// own display macOS keeps drawing the cursor meanwhile, but the overlay cursor
+/// on the extension is drawn from the positions sent here. On a private queue
+/// it keeps moving whatever the main thread is doing.
+final class CursorOverlaySender {
+    /// Fallback sampling when no mouse event reports the position; events normally do.
+    static let interval: TimeInterval = 1.0 / 120
+    /// `NSCursor` is read on the main thread at this rate and handed to the queue.
+    static let pictureInterval: TimeInterval = 1.0 / 20
+
+    private final class PictureBox { var value: CursorOverlay.Picture? }
+    private let queue = DispatchQueue(label: "sharescreen.cursor-overlay", qos: .userInteractive)
+    private let tracker: CursorOverlayTracker
+    private let box = PictureBox()
+    private let display: () -> CGRect
+    private let currentPicture: (Double) -> CursorOverlay.Picture?
+    private var timer: DispatchSourceTimer?
+    private var pictureTimer: Timer?
+
+    /// `sendPosition` and `sendPicture` are called on the private queue.
+    init(
+        location: @escaping () -> CGPoint?, display: @escaping () -> CGRect,
+        currentPicture: @escaping (Double) -> CursorOverlay.Picture? = CursorOverlay.currentPicture,
+        sendPosition: @escaping (CursorOverlay.Position, Bool) -> Bool,
+        sendPicture: @escaping (CursorOverlay.Picture) -> Bool
+    ) {
+        self.display = display
+        self.currentPicture = currentPicture
+        tracker = CursorOverlayTracker(location: location, display: display, picture: { [box] _ in box.value })
+        tracker.sendPosition = sendPosition
+        tracker.sendPicture = sendPicture
+    }
+
+    convenience init(displayID: CGDirectDisplayID, channel: CursorChannel) {
+        self.init(
+            location: { CGEvent(source: nil)?.location }, display: { CGDisplayBounds(displayID) },
+            sendPosition: { channel.position($0, visible: $1) }, sendPicture: { channel.picture($0) })
+    }
+
+    /// Call on the main thread.
+    func start() {
+        stop()
+        refreshPicture()
+        queue.async { [tracker] in tracker.start() }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: Self.interval, leeway: .milliseconds(1))
+        timer.setEventHandler { [tracker] in tracker.poll() }
+        timer.resume()
+        self.timer = timer
+        let pictures = Timer(timeInterval: Self.pictureInterval, repeats: true) { [weak self] _ in
+            self?.refreshPicture()
+        }
+        RunLoop.main.add(pictures, forMode: .common)
+        pictureTimer = pictures
+    }
+
+    /// Call on the main thread. Returns after the hide has been handed to the channel.
+    func stop() {
+        pictureTimer?.invalidate()
+        pictureTimer = nil
+        timer?.cancel()
+        timer = nil
+        queue.sync { tracker.stop() }
+    }
+
+    /// The position of a mouse event, from the event tap.
+    func update(location: CGPoint) {
+        queue.async { [tracker] in tracker.update(location: location) }
+    }
+
+    /// True while Windows owns the pointer.
+    func setSuspended(_ suspended: Bool) {
+        queue.async { [tracker] in tracker.suspended = suspended }
+    }
+
+    /// Waits until everything submitted so far has been processed. For tests.
+    func flush() { queue.sync {} }
+
+    private func refreshPicture() {
+        let bounds = display()
+        let scale = bounds.width > 0 ? Double(CursorOverlay.streamSize.width / bounds.width) : 1
+        let picture = currentPicture(scale)
+        queue.async { [box] in box.value = picture }
+    }
+
+    deinit {
+        pictureTimer?.invalidate()
+        timer?.cancel()
+    }
 }

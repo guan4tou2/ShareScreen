@@ -25,7 +25,7 @@ extension AppState {
         input.onNotice = { [weak self] message in self?.connectionMessage = message }
         input.onOwnership = { [weak self] remote in
             self?.remoteOwnership = remote
-            self?.cursorOverlay?.suspended = remote
+            self?.cursorOverlay?.setSuspended(remote)
         }
         do {
             let physical = physicalDisplays

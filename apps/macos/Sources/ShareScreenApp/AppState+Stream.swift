@@ -126,14 +126,10 @@ extension AppState {
     }
     func startCursorOverlay(enabled: Bool) {
         stopCursorOverlay()
-        guard enabled, displayStream.displayID != 0 else { return }
-        let sender = CursorOverlaySender(displayID: displayStream.displayID)
-        sender.sendPosition = { [weak self] position, visible in
-            self?.session.streamCursor(position, visible: visible) ?? false
-        }
-        sender.sendPicture = { [weak self] picture in self?.session.streamCursorPicture(picture) ?? false }
+        guard enabled, displayStream.displayID != 0, let channel = session.cursorChannel() else { return }
+        let sender = CursorOverlaySender(displayID: displayStream.displayID, channel: channel)
         sender.start()
-        sender.suspended = remoteOwnership
+        sender.setSuspended(remoteOwnership)
         cursorOverlay = sender
         input.onMacPointer = { [weak sender] location in sender?.update(location: location) }
     }
