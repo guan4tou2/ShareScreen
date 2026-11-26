@@ -333,7 +333,7 @@ TLS 簽章由 rustls/ring 驗證，僅啟用 TLS 1.3。fingerprint pinning 模�
 
 `make_app.sh` 先建置所有 static archives 與 Swift，再封裝 `dist/ShareScreen.app`；`make_windows.sh` 建置 Windows x64 EXE 並附 libunwind.dll、授權文字與操作說明，產生 `dist/ShareScreenAgent-Windows-x64.zip`。成品均為開發版；Mac 使用 ad-hoc 簽章，非 Developer ID／公證。
 
-Windows 工具鏈採 [官方 LLVM-MinGW 20261006 release](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261006) 的 macOS universal UCRT archive；本次下載 SHA-256 與官方 metadata 核對為 `a7a19b11048e89372637d26279cdb7c430ed3cf8c1e224310421312bf986ebf6`。使用 Rust `x86_64-pc-windows-gnullvm`，避免 GNU target 需要 GCC runtime 的不相容問題（[LLVM-MinGW 維護者說明](https://github.com/mstorsjo/llvm-mingw/issues/551)）。工具鏈位於 temp，不是專案依賴；移除後需重新提供 SHARESCREEN_LLVM_MINGW。Windows MSVC 原生 build 在 CI 有設定，尚未執行。
+Windows 工具鏈採 [官方 LLVM-MinGW 20261006 release](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261006) 的 macOS universal UCRT archive；本次下載 SHA-256 與官方 metadata 核對為 `a7a19b11048e89372637d26279cdb7c430ed3cf8c1e224310421312bf986ebf6`。使用 Rust `x86_64-pc-windows-gnullvm`，避免 GNU target 需要 GCC runtime 的不相容問題（[LLVM-MinGW 維護者說明](https://github.com/mstorsjo/llvm-mingw/issues/551)）。0.7.0 起工具鏈預設位置為 ~/Library/Caches/ShareScreen/toolchains/llvm-mingw-20261006-ucrt-macos-universal，不是專案依賴；SHARESCREEN_LLVM_MINGW 可指定其他位置，缺少時 build_all 顯示下載來源與 SHA-256。Windows MSVC 原生 build 在 CI 有設定，尚未執行。
 
 本次封裝已通過 `codesign --verify --strict`；Windows ZIP 包含 EXE、libunwind.dll、使用說明與 dependency notices。
 

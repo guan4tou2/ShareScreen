@@ -2,9 +2,9 @@
 # Build a Windows x64 development executable with a caller-provided LLVM-MinGW.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-toolchain="${SHARESCREEN_LLVM_MINGW:-/private/tmp/llvm-mingw-20261006-ucrt-macos-universal}"
+toolchain="${SHARESCREEN_LLVM_MINGW:-$HOME/Library/Caches/ShareScreen/toolchains/llvm-mingw-20261006-ucrt-macos-universal}"
 if [[ ! -x "$toolchain/bin/x86_64-w64-mingw32-clang" ]]; then
-  echo "Set SHARESCREEN_LLVM_MINGW to the official LLVM-MinGW toolchain directory." >&2
+  echo "LLVM-MinGW is unavailable at $toolchain; run scripts/build_all.sh for download details or set SHARESCREEN_LLVM_MINGW." >&2
   exit 1
 fi
 export PATH="$toolchain/bin:$PATH"

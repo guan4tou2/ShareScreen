@@ -39,7 +39,7 @@ bash scripts/build_all.sh
 
 沿用 Cargo.lock、Rust、Xcode／Swift。verify 包含格式、clippy、Rust 與 Swift 測試；TLS 測試只使用 loopback 和 recorder，不注入系統鍵鼠。Mac 顯示偵測測試需要活動桌面；鎖定工作階段不可當成平台驗收成功。
 
-Windows 原生 MSVC 的建置與安裝包流程見 .github/workflows/ci.yml，CI 尚未推送或執行。Mac 交叉建置使用官方 LLVM-MinGW 與 x86_64-pc-windows-gnullvm，可用 SHARESCREEN_LLVM_MINGW 指定工具鏈。詳細證據見 [VALIDATION.md](docs/VALIDATION.md)。
+Windows 原生 MSVC 的建置與安裝包流程見 .github/workflows/ci.yml，CI 尚未推送或執行。Mac 交叉建置使用官方 LLVM-MinGW 與 x86_64-pc-windows-gnullvm，工具鏈預設放在 ~/Library/Caches/ShareScreen/toolchains/，可用 SHARESCREEN_LLVM_MINGW 指定其他位置。scripts/make_dev_identity.sh 建立本機自簽簽章身分，搭配 SHARESCREEN_MAC_SIGN_IDENTITY 與 SHARESCREEN_MAC_SIGN_LOCAL=1 讓新版保留 macOS 權限授權；這不是可散布的正式簽章。詳細證據見 [VALIDATION.md](docs/VALIDATION.md)。
 
 check_distribution 以唯讀方式掛載 DMG，核對整份 App、拖曳安裝捷徑、安裝說明、三處 Windows installer、ZIP 與嵌入 payload 一致性，成功後產生 dist/verification.json。這不會安裝、啟動程式或授予權限，也不能替代 Windows 原生安裝與雙機驗收。
 

@@ -188,6 +188,18 @@ R3 之前不再新增功能。依下列順序執行並記錄到 `hardware-runs/`
 
 估計以單人加代理協作計算，不含等待實機的時間。
 
+### 0.7.0 進度（2026-11-26）
+
+| 項目 | 狀態 |
+|---|---|
+| R1.1 git repository、R1.3 tag `v0.6.6-dev` | 完成 |
+| R1.2 `mitm_mcp_traffic.db` | 未移動；`.gitignore` 的 `*.db` 已排除，檔案未進入 repository |
+| R1.4 CI 執行 | 延後；決定只留本機 git，沒有 remote |
+| R1.5 Cargo 版本與 `VERSION` 一致 | 完成；`build_all.sh` 預檢拒絕不一致，有流程測試 |
+| R7.1 本機自簽簽章 | 腳本完成（`make_dev_identity.sh`、`SHARESCREEN_MAC_SIGN_LOCAL=1`）；身分建立與權限保留尚未實測 |
+| R7.2 工具鏈位置 | 腳本完成；工具鏈本體尚未下載到新位置 |
+| R7.3 雜湊檔 | 完成；`check_distribution.py` 產生 `dist/SHA256SUMS` 並拒絕其他 `SHA256SUMS*` |
+
 ## 5. 非目標
 
 - 0.7 不實作跨 OS 剪貼簿。建議排在 R5 之後，先做純文字，另寫規格。

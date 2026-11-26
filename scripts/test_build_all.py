@@ -21,6 +21,7 @@ class BuildAllTests(unittest.TestCase):
         shutil.copyfile(ROOT / "scripts/build_all.sh", self.root / "scripts/build_all.sh")
         (self.root / "scripts/test_build_all.py").write_text("# Fixture: orchestration tests already run by the outer test.\n")
         shutil.copyfile(ROOT / "VERSION", self.root / "VERSION")
+        shutil.copyfile(ROOT / "Cargo.toml", self.root / "Cargo.toml")
         self.receipt = self.root / "dist/verification.json"
         self.receipt.write_text('"old receipt"')
         self.environment = {**os.environ, "SHARESCREEN_LLVM_MINGW": str(self.root / "toolchain"), "SHARESCREEN_HOST_CXX": "c++"}
@@ -70,6 +71,19 @@ class BuildAllTests(unittest.TestCase):
         self.assertEqual(json.loads((self.root / "dist/build-status.json").read_text()), {"state":"complete", "stage":"完成"})
         self.assertTrue(self.receipt.exists())
         self.assertFalse((self.root / "dist/.build-all-lock").exists())
+
+    def test_cargo_version_mismatch_fails_preflight(self):
+        compiler = self.root / "toolchain/bin/x86_64-w64-mingw32-clang"
+        compiler.parent.mkdir(parents=True)
+        compiler.write_text("#!/bin/sh\nexit 0\n")
+        compiler.chmod(0o755)
+        (self.root / "VERSION").write_text("99.0.0\n")
+        result = self.run_build()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Cargo.toml workspace version must equal VERSION", result.stderr)
+        self.assertFalse(self.receipt.exists())
+        status = json.loads((self.root / "dist/build-status.json").read_text())
+        self.assertEqual(status, {"state": "failed", "stage": "建置環境檢查"})
 
     def test_failed_stage_stops_before_packaging_and_keeps_failure_status(self):
         compiler = self.root / "toolchain/bin/x86_64-w64-mingw32-clang"

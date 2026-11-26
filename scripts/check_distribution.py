@@ -123,8 +123,14 @@ def main():
         path.name: {"bytes": path.stat().st_size, "sha256": digest(path)}
         for path in [image, installer, archive]
     }}
+    # One checksum list, derived from the same digests as the receipt. A stray
+    # hand-written list (e.g. SHA256SUMS.txt) could describe an older build.
+    stray = sorted(path.name for path in DIST.glob("SHA256SUMS*") if path.name != "SHA256SUMS")
+    require(not stray, f"Remove stale checksum files from dist: {', '.join(stray)}")
+    (DIST / "SHA256SUMS").write_text("".join(
+        f"{entry['sha256']}  {name}\n" for name, entry in report["packages"].items()))
     (DIST / "verification.json").write_text(json.dumps(report, indent=2) + "\n")
-    print("PASS distribution; receipt: dist/verification.json")
+    print("PASS distribution; receipt: dist/verification.json, checksums: dist/SHA256SUMS")
 
 
 if __name__ == "__main__":

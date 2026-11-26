@@ -43,13 +43,28 @@ preflight() {
     echo "正式更新需要固定簽章；請提供 SHARESCREEN_MAC_SIGN_IDENTITY。未提供時不產生假冒正式版的 ad-hoc 成品。" >&2
     return 1
   fi
-  local task_toolchain="${SHARESCREEN_LLVM_MINGW:-/private/tmp/llvm-mingw-20261006-ucrt-macos-universal}"
-  [[ -x "$task_toolchain/bin/x86_64-w64-mingw32-clang" ]] || { echo "Windows cross-toolchain is unavailable; set SHARESCREEN_LLVM_MINGW." >&2; return 1; }
+  # Durable per-user cache: system cleanup removes toolchains kept under /private/tmp.
+  local task_toolchain="${SHARESCREEN_LLVM_MINGW:-$HOME/Library/Caches/ShareScreen/toolchains/llvm-mingw-20261006-ucrt-macos-universal}"
+  if [[ ! -x "$task_toolchain/bin/x86_64-w64-mingw32-clang" ]]; then
+    cat >&2 <<EOF
+Windows cross-toolchain is unavailable at: $task_toolchain
+Download llvm-mingw-20261006-ucrt-macos-universal.tar.xz from
+  https://github.com/mstorsjo/llvm-mingw/releases/tag/20261006
+verify SHA-256 a7a19b11048e89372637d26279cdb7c430ed3cf8c1e224310421312bf986ebf6,
+extract it to that path, or set SHARESCREEN_LLVM_MINGW to an existing copy.
+EOF
+    return 1
+  fi
   command -v "${SHARESCREEN_HOST_CXX:-c++}" >/dev/null || { echo "Host C++ compiler is unavailable." >&2; return 1; }
   python3 - <<'PY'
 import pathlib, re
-if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', pathlib.Path('VERSION').read_text().strip()):
+version = pathlib.Path('VERSION').read_text().strip()
+if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
     raise SystemExit('Invalid VERSION')
+workspace = re.search(r'^\[workspace\.package\]\n(?:.*\n)*?version\s*=\s*"([^"]+)"',
+                      pathlib.Path('Cargo.toml').read_text(), re.M)
+if not workspace or workspace.group(1) != version:
+    raise SystemExit(f'Cargo.toml workspace version must equal VERSION ({version}); update Cargo.toml and Cargo.lock')
 PY
 }
 run_stage "建置環境檢查" preflight

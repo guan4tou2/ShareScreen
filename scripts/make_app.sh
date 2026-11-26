@@ -63,7 +63,12 @@ info['CFBundleVersion'] = version + '-dev'
 path.write_bytes(plistlib.dumps(info))
 PY
 
-if [[ -n "${SHARESCREEN_MAC_SIGN_IDENTITY:-}" ]]; then
+if [[ -n "${SHARESCREEN_MAC_SIGN_IDENTITY:-}" && "${SHARESCREEN_MAC_SIGN_LOCAL:-0}" == 1 ]]; then
+  # Local self-signed development identity (scripts/make_dev_identity.sh): a
+  # stable designated requirement so macOS keeps privacy grants across builds.
+  # No hardened runtime or Apple timestamp; this is not a distributable signature.
+  codesign --force --timestamp=none --sign "$SHARESCREEN_MAC_SIGN_IDENTITY" "$APP"
+elif [[ -n "${SHARESCREEN_MAC_SIGN_IDENTITY:-}" ]]; then
   codesign --force --options runtime --timestamp --sign "$SHARESCREEN_MAC_SIGN_IDENTITY" "$APP"
 else
   codesign --force --sign - "$APP"
