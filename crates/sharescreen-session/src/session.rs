@@ -55,6 +55,9 @@ pub struct SessionLimits {
     pub queue_capacity: usize,
     /// （測試）停用本端心跳送出，用於驗證 watchdog。
     pub disable_heartbeat: bool,
+    /// Platform clipboard of an agent. None: this end has no clipboard of its own
+    /// (the controller uses the C ABI slots) or does not share.
+    pub clipboard: Option<Arc<dyn crate::clipboard::ClipboardBackend>>,
     /// 環境檢查（Windows runtime：lock／螢幕變更偵測）。
     pub environment_check: Option<EnvironmentCheck>,
     /// Read-only OS inventory, evaluated at most once every 5 seconds.
@@ -87,6 +90,7 @@ impl Default for SessionLimits {
             write_timeout: Duration::from_secs(2),
             queue_capacity: 256,
             disable_heartbeat: false,
+            clipboard: None,
             environment_check: None,
             network_inventory: None,
             status_observer: None,
@@ -117,6 +121,7 @@ impl Phase {
 pub struct SessionInner {
     pub diagnostics: crate::diagnostics::Diagnostics,
     pub video: crate::video::VideoHub,
+    pub clipboard: crate::clipboard::Clipboard,
     pub peer_video: AtomicBool,
     pub fingerprint_hex: String,
     /// session nonce。client 產生；server 以首幀 session_id 鎖定。
@@ -165,6 +170,14 @@ impl SessionInner {
         Arc::new(SessionInner {
             diagnostics: Default::default(),
             video: crate::video::VideoHub::new(None),
+            clipboard: {
+                let clipboard = crate::clipboard::Clipboard::default();
+                // An agent with a clipboard backend shares as soon as the controller asks.
+                clipboard
+                    .enabled
+                    .store(limits.clipboard.is_some(), Ordering::SeqCst);
+                clipboard
+            },
             peer_video: AtomicBool::new(false),
             fingerprint_hex,
             nonce: RwLock::new(nonce),
@@ -267,6 +280,7 @@ impl SessionInner {
             "monitors": self.monitors.read().unwrap().clone(),
             "network": self.diagnostics.snapshot(),
             "video": self.video.status(), "video_supported":self.peer_video.load(Ordering::SeqCst),
+            "clipboard_supported": self.clipboard.peer_supported.load(Ordering::SeqCst),
         })
         .to_string()
     }
@@ -451,6 +465,10 @@ fn apply_payload(
             if !role_client {
                 return Err("unexpected-capabilities".into());
             }
+            inner
+                .clipboard
+                .peer_supported
+                .store(caps.clipboard_text, Ordering::SeqCst);
             inner.set_monitors(caps.monitors);
             let mut st = inner.state.lock().unwrap();
             if matches!(*st, Phase::Connecting) {
@@ -546,6 +564,38 @@ fn apply_payload(
                                 .map_err(|e| format!("cursor-park: {e}"))?;
                         }
                     }
+                }
+            }
+            Ok(())
+        }
+        ControlMsg::ClipboardState { enabled } => {
+            if role_client {
+                return Err("unexpected-clipboard-state".into());
+            }
+            inner
+                .clipboard
+                .peer_enabled
+                .store(enabled, Ordering::SeqCst);
+            if !enabled {
+                inner.clipboard.clear();
+            }
+            Ok(())
+        }
+        ControlMsg::ClipboardChunk {
+            transfer,
+            index,
+            count,
+            data,
+        } => {
+            // The agent is the end with an input backend.
+            let agent = !role_client;
+            if let Some(text) = inner
+                .clipboard
+                .accept(agent, transfer, index, count, &data)?
+            {
+                match &inner.limits.clipboard {
+                    Some(backend) => backend.set_remote(&text),
+                    None => inner.clipboard.deliver(text),
                 }
             }
             Ok(())

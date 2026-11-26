@@ -282,6 +282,39 @@ pub unsafe extern "C" fn ss_stream_stop(handle: *mut SessionInner) -> *mut c_cha
         Err(e) => fail(&e),
     }
 }
+/// Switches plain-text clipboard sharing on or off for this session and tells
+/// the agent. Returns 1 when the agent supports sharing.
+#[no_mangle]
+pub unsafe extern "C" fn ss_clipboard_enable(handle: *mut SessionInner, enabled: i32) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    crate::clipboard::set_enabled(&inner_of(handle), enabled != 0).into()
+}
+/// Text the local user copied. Returns 1 when it will be sent.
+#[no_mangle]
+pub unsafe extern "C" fn ss_clipboard_offer(handle: *mut SessionInner, text: *const c_char) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    let Some(text) = opt_str(text) else {
+        return 0;
+    };
+    let inner = inner_of(handle);
+    (inner.clipboard.active(false) && inner.clipboard.offer(text)).into()
+}
+/// Text received from the agent since the previous call, or null. Free with ss_session_string_free.
+#[no_mangle]
+pub unsafe extern "C" fn ss_clipboard_take(handle: *mut SessionInner) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    match inner_of(handle).clipboard.take_received() {
+        // Text with an interior NUL cannot cross this boundary; drop it.
+        Some(text) => CString::new(text).map_or(std::ptr::null_mut(), CString::into_raw),
+        None => std::ptr::null_mut(),
+    }
+}
 /// Cursor overlay sender. Holds its own session reference, like `VideoSender`,
 /// so it may be used from a thread other than the one that owns the session handle.
 pub struct CursorSender {

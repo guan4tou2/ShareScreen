@@ -317,6 +317,7 @@ async fn handshake(
         accessibility_granted: false,
         screen_recording_granted: false,
         monitors: inner.monitors(),
+        clipboard_text: inner.limits.clipboard.is_some(),
     };
     for msg in [
         ControlMsg::Hello {

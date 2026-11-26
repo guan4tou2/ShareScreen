@@ -155,6 +155,9 @@ mod runtime {
                     sharescreen_windows::network::inventory(&net_binds)
                 })),
                 environment_check: Some(Arc::new(move || environment_inventory(&watched))),
+                clipboard: Some(Arc::new(
+                    sharescreen_windows::clipboard::WindowsClipboard::default(),
+                )),
                 ..Default::default()
             };
             let server = AgentServer {
@@ -323,7 +326,7 @@ mod runtime {
                 let pulse=tokio::spawn(async move {let mut tick=tokio::time::interval(std::time::Duration::from_millis(500));loop {tick.tick().await;if guardian.request(Command::Pulse).is_err(){break;}}});
                 let watched=monitors.clone();
                 let network_binds=binds.clone();
-                let limits=SessionLimits {network_inventory:Some(Arc::new(move||sharescreen_windows::network::inventory(&network_binds))),environment_check:Some(Arc::new(move||environment_inventory(&watched))),..Default::default()};
+                let limits=SessionLimits {network_inventory:Some(Arc::new(move||sharescreen_windows::network::inventory(&network_binds))),environment_check:Some(Arc::new(move||environment_inventory(&watched))),clipboard:Some(Arc::new(sharescreen_windows::clipboard::WindowsClipboard::default())),..Default::default()};
                 let server=AgentServer {video:Some(Arc::new(sharescreen_windows::receiver::NativeReceiver::default())),identity:Identity::load(&dir,sharescreen_session::store::default_store())?,trust:Arc::new(TrustStore::open(&dir)?),backend,monitors,limits};
                 let (tx,rx)=tokio::sync::watch::channel(false);
                 tokio::spawn(async move {let _=tokio::signal::ctrl_c().await;let _=tx.send(true);});

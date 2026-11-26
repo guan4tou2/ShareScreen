@@ -1,6 +1,7 @@
 //! Native Windows input adapter; authenticated listener is enabled explicitly by the CLI.
 use sharescreen_core::topology::Display;
 use std::{collections::BTreeSet, fmt};
+pub mod clipboard;
 pub mod diagnostics;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

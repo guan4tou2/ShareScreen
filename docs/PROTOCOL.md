@@ -127,3 +127,14 @@ VideoStats 為可省略數字量測：stream_id、received_fps_milli／painted_f
 `release-all.body.returning_to_mac` defaults to false and is omitted when false. `release_all` FFI accepts the same flag. Only true during a normal ownership return; after a successful release and only with the session's active receiver, the native backend may park its pointer under that receiver. Emergency releases, teardown, missing/inactive receiver do not park. Older receivers ignore the added field; deploy both ends for the new behavior.
 
 `link-pong.body.input_stats` is optional: successful inbound mouse-move handling sample count (1–512), mean/max microseconds (mean ≤ max ≤ 2,000,000). Bounded last-two-second samples include protocol/trust/guard/native injection, no coordinates or key data. Measurements bind to a matching pending probe and expire after three seconds. No changes to sequence, nonce, trust checks, input order or queue limits.
+
+## 剪貼簿文字（0.9.1）
+
+Agent（Windows）能共用剪貼簿時，在 Capabilities 加上 `clipboard_text: true`。舊版 Agent 沒有這個欄位，Controller 視為不支援，不送出任何剪貼簿訊息。協定版本不變。
+
+- `clipboard-state(enabled)`：Controller → Agent。使用者的開關。Agent 收到 `enabled: true` 之前不送出也不接受文字；收到 false 後立即停止並丟棄傳到一半的內容。Agent 送出這個訊息視為協定錯誤。
+- `clipboard-chunk(transfer, index, count, data)`：雙向。`data` 是 UTF-8 位元組的一段，base64，每段 1–8,192 位元組；`count` 為 1–32，所以單筆文字最多 256 KiB。同一個 `transfer` 的各段依序到達，`index` 由 0 起算。
+
+接收端在 `index` 為 0 時開始新的組合；順序不對、`transfer` 或 `count` 與進行中的不同時，放棄這筆。全部收齊後整體必須是合法的 UTF-8，否則丟棄。`count` 為 0 或超過 32、`index` 不小於 `count`、`data` 為空或超過 8,192 位元組，視為協定錯誤。
+
+兩端都不把剛收到的文字再送回去。文字由寫入迴圈每 250 ms 檢查一次並直接寫出，不經過輸入事件使用的有界佇列。

@@ -57,6 +57,8 @@ struct SessionSnapshot: Decodable {
     var video: VideoSnapshot? = nil
     var video_supported: Bool? = nil
     var peer_app_version: String? = nil
+    /// The agent can share plain-text clipboard content. Absent from older session libraries.
+    var clipboard_supported: Bool? = nil
 }
 
 /// All handle operations run on the main run loop. FFI send must only try_send.
@@ -127,6 +129,22 @@ final class SessionBridge {
         return reply["ok"] as? Bool == true ? (reply["stream_id"] as? NSNumber)?.uint64Value : nil
     }
     func stopStream() { if let handle { _ = string(ss_stream_stop(handle)) } }
+    /// Switches clipboard sharing on or off for this session. False when the agent does not support it.
+    func clipboardEnable(_ enabled: Bool) -> Bool {
+        guard let handle else { return false }
+        return ss_clipboard_enable(handle, enabled ? 1 : 0) == 1
+    }
+    /// Hands over text the user copied. False when it will not be sent.
+    func clipboardOffer(_ text: String) -> Bool {
+        guard let handle else { return false }
+        return text.withCString { ss_clipboard_offer(handle, $0) } == 1
+    }
+    /// Text copied on Windows since the last call.
+    func clipboardTake() -> String? {
+        guard let handle, let pointer = ss_clipboard_take(handle) else { return nil }
+        defer { ss_session_string_free(pointer) }
+        return String(cString: pointer)
+    }
     /// A cursor sender with its own session reference, usable from any thread.
     func cursorChannel() -> CursorChannel? {
         guard let handle, let sender = ss_cursor_sender_create(handle) else { return nil }
@@ -152,6 +170,12 @@ func ss_stream_prepare(_ handle: UnsafeMutableRawPointer?, _ monitor: UnsafePoin
 >?
 @_silgen_name("ss_stream_stop")
 func ss_stream_stop(_ handle: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>?
+@_silgen_name("ss_clipboard_enable")
+func ss_clipboard_enable(_ handle: UnsafeMutableRawPointer?, _ enabled: Int32) -> Int32
+@_silgen_name("ss_clipboard_offer")
+func ss_clipboard_offer(_ handle: UnsafeMutableRawPointer?, _ text: UnsafePointer<CChar>) -> Int32
+@_silgen_name("ss_clipboard_take")
+func ss_clipboard_take(_ handle: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>?
 @_silgen_name("ss_cursor_sender_create")
 func ss_cursor_sender_create(_ handle: UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
 @_silgen_name("ss_cursor_sender_position")

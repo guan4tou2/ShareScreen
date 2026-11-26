@@ -168,6 +168,10 @@ async fn connect_flow(
                     caps.fullscreen_receiver,
                     std::sync::atomic::Ordering::SeqCst,
                 );
+                inner
+                    .clipboard
+                    .peer_supported
+                    .store(caps.clipboard_text, std::sync::atomic::Ordering::SeqCst);
                 if caps.network.as_ref().is_some_and(|n| !n.valid()) {
                     return Err(Error::Protocol("invalid-network-inventory".into()));
                 }

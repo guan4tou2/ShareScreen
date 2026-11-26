@@ -13,8 +13,34 @@ extension AppState {
         config.scrollGain = scrollGain
         config.preferredMode = preferredMode
         config.peerName = String(peerDisplayName.prefix(64))
+        config.clipboardSync = clipboardSync
         config.displayBindings = displayBindings
         config.receiverStableID = receiverStableID
+    }
+    /// The user changed the clipboard setting: save it and tell the session at once.
+    func updateClipboardSync() {
+        saveConnectionSettings()
+        guard connectionState == "connected", clipboardSupported else { return }
+        _ = session.clipboardEnable(clipboardSync)
+        clipboard.reset()
+    }
+    /// Runs with every status poll (five times a second while a session exists).
+    func syncClipboard(_ snapshot: SessionSnapshot) {
+        let supported = snapshot.state == "connected" && snapshot.clipboard_supported == true
+        if clipboardSupported != supported { clipboardSupported = supported }
+        guard supported else {
+            clipboardAnnounced = false
+            return
+        }
+        if !clipboardAnnounced {
+            // Once per connection. Start from now: nothing copied earlier is shared.
+            clipboardAnnounced = true
+            _ = session.clipboardEnable(clipboardSync)
+            clipboard.reset()
+        }
+        guard clipboardSync else { return }
+        if let text = clipboard.localChange() { _ = session.clipboardOffer(text) }
+        if let text = session.clipboardTake() { clipboard.apply(text) }
     }
     func saveConnectionSettings() {
         var config: StoredConfigV1

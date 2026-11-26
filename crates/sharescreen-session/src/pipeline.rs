@@ -27,6 +27,10 @@ pub async fn writer_loop<W>(
     let mut shutdown = inner.shutdown_rx.clone();
     let mut ticker = tokio::time::interval(inner.limits.heartbeat_interval);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // Clipboard text is checked four times a second and written from here, so a
+    // long text never fills the bounded queue that input events share.
+    let mut clipboard = tokio::time::interval(std::time::Duration::from_millis(250));
+    clipboard.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             _ = shutdown.changed() => break,
@@ -49,6 +53,24 @@ pub async fn writer_loop<W>(
                         }
                     }
                     None => break,
+                }
+            }
+            _ = clipboard.tick() => {
+                let agent = inner.backend.is_some();
+                let mut failed = false;
+                for message in inner.clipboard.drain(agent, inner.limits.clipboard.as_deref()) {
+                    let Ok(bytes) = inner.envelope_for(message) else { failed = true; break; };
+                    if framing::write_all_with_timeout(&mut write, &bytes, inner.limits.write_timeout)
+                        .await
+                        .is_err()
+                    {
+                        failed = true;
+                        break;
+                    }
+                }
+                if failed {
+                    inner.teardown(Phase::Error { message: "write-failed".into() });
+                    break;
                 }
             }
             _ = ticker.tick() => {

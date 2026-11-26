@@ -127,6 +127,11 @@ final class AppState: ObservableObject {
     var streamRequest: UInt64?
     var activeStreamID: UInt64? { videoPhase == "active" ? streamRequest : nil }
     var streamStarting = false
+    /// Plain-text clipboard sharing with the paired Windows.
+    @Published var clipboardSync = true
+    @Published var clipboardSupported = false
+    var clipboard = ClipboardSync()
+    var clipboardAnnounced = false
     /// Sends the Mac cursor to a receiver that draws it itself; nil while it is captured into the video.
     var cursorOverlay: CursorOverlaySender?
     var resumeWindowsControl = false
@@ -214,6 +219,7 @@ final class AppState: ObservableObject {
             pointerGain = tuning.pointer
             scrollGain = tuning.scroll
             preferredMode = config.preferredMode == "mac" ? "mac" : "windows"
+            clipboardSync = config.clipboardSync ?? true
             peerDisplayName = String((config.peerName ?? "").prefix(64))
 
             if let saved = config.layout, Self.validationError(saved) == nil {

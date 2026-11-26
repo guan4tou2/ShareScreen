@@ -57,6 +57,7 @@ extension AppState {
             return
         }
         updateConnection(snapshot)
+        syncClipboard(snapshot)
     }
     func updateConnection(_ snapshot: SessionSnapshot) {
         let previousState = connectionState
@@ -189,6 +190,9 @@ extension AppState {
         }
     }
     func disconnect() {
+        // The next connection announces the clipboard setting again.
+        clipboardAnnounced = false
+        if clipboardSupported { clipboardSupported = false }
         resumeAfterWake = false
         resumeAvailable = false
         connectionRetries = 0

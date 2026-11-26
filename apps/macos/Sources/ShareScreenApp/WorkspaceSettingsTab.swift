@@ -42,6 +42,14 @@ struct SettingsTab: View {
                     }
                 }
             Hint("睡眠喚醒或暫時斷線後，自動尋找同一台 Windows。恢復連線後仍需要你按開始控制。")
+            Divider()
+            Toggle("與 Windows 共用剪貼簿（純文字）", isOn: $app.clipboardSync)
+                .onChange(of: app.clipboardSync) { _ in app.updateClipboardSync() }
+            Hint(
+                app.connectionState == "connected" && !app.clipboardSupported
+                    ? "目前的 Windows 版本不支援共用剪貼簿，請更新 Windows 上的 ShareScreen。"
+                    : "連線期間，在一台電腦複製的文字可以在另一台貼上。只傳送文字，上限 256 KB；密碼管理工具標記為機密的內容不會傳送。"
+            )
         }
     }
 

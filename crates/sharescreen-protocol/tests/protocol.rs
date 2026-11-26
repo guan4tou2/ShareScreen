@@ -159,6 +159,7 @@ fn all_documented_types_serialize() {
             accessibility_granted: true,
             screen_recording_granted: false,
             monitors: Vec::new(),
+            clipboard_text: true,
         }),
         ControlMsg::PrepareMode(PrepareMode {
             width: 1920,
@@ -347,4 +348,29 @@ fn cursor_messages_roundtrip_and_the_largest_picture_fits_one_control_frame() {
     let frame = encode(&picture).unwrap();
     assert!(frame.len() <= MAX_FRAME + 4, "{}", frame.len());
     assert_eq!(decode_wire(&frame).unwrap().payload, picture.payload);
+}
+
+#[test]
+fn clipboard_messages_roundtrip_and_old_agents_announce_no_clipboard() {
+    let state = control_env(ControlMsg::ClipboardState { enabled: true });
+    assert_eq!(
+        decode_wire(&encode(&state).unwrap()).unwrap().payload,
+        state.payload
+    );
+    // The largest chunk, of bytes that are not valid UTF-8 on their own, fits one frame.
+    let chunk = control_env(ControlMsg::ClipboardChunk {
+        transfer: u64::MAX,
+        index: 31,
+        count: 32,
+        data: vec![0xe5; 8 * 1024],
+    });
+    let frame = encode(&chunk).unwrap();
+    assert!(frame.len() <= MAX_FRAME + 4, "{}", frame.len());
+    assert_eq!(decode_wire(&frame).unwrap().payload, chunk.payload);
+    // Capabilities from an agent older than clipboard sharing.
+    let old: Capabilities = serde_json::from_str(
+        r#"{"max_protocol":[0,1],"codecs":[],"fullscreen_receiver":false,"virtual_display":false,"accessibility_granted":false,"screen_recording_granted":false}"#,
+    )
+    .unwrap();
+    assert!(!old.clipboard_text);
 }

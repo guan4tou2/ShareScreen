@@ -107,6 +107,13 @@ void *ss_cursor_sender_create(ss_session_handle_t *handle);
 int32_t ss_cursor_sender_position(void *sender,int32_t x,int32_t y,int32_t visible);
 int32_t ss_cursor_sender_image(void *sender,uint32_t width,uint32_t height,uint32_t hot_x,uint32_t hot_y,const uint8_t *bgra,size_t length);
 void ss_cursor_sender_free(void *sender);
+/* Plain-text clipboard sharing. enable returns 1 when the agent supports it; call it after
+   connecting and whenever the user changes the setting. offer hands over text the local
+   user copied (1 when it will be sent). take returns text received from the agent or NULL;
+   free it with ss_session_string_free. Main-loop only. */
+int32_t ss_clipboard_enable(ss_session_handle_t *handle,int32_t enabled);
+int32_t ss_clipboard_offer(ss_session_handle_t *handle,const char *text);
+char *ss_clipboard_take(ss_session_handle_t *handle);
 void *ss_video_sender_create(ss_session_handle_t *handle, uint64_t stream);
 int32_t ss_video_sender_frame(void *sender,const uint8_t *data,size_t length,uint64_t frame);
 void ss_video_sender_free(void *sender);

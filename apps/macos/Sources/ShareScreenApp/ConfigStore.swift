@@ -28,6 +28,8 @@ public struct StoredConfigV1: Codable, Equatable {
     public var scrollGain: Double?
     public var preferredMode: String?
     public var peerName: String?
+    /// Share plain-text clipboard content with the paired Windows. Missing means on.
+    public var clipboardSync: Bool?
 
     enum CodingKeys: String, CodingKey {
         case version
@@ -43,6 +45,7 @@ public struct StoredConfigV1: Codable, Equatable {
         case scrollGain = "scroll_gain"
         case preferredMode = "preferred_mode"
         case peerName = "peer_name"
+        case clipboardSync = "clipboard_sync"
         case savedAt = "saved_at"
         case layout
     }

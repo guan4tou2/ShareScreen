@@ -162,6 +162,20 @@ pub enum ControlMsg {
         stream_id: u64,
         grant: String,
     },
+    /// Controller → agent: switch plain-text clipboard sharing on or off.
+    /// Only sent to an agent that announced `clipboard_text`.
+    ClipboardState {
+        enabled: bool,
+    },
+    /// Either direction, only while sharing is on: one piece of UTF-8 text.
+    /// `index` counts from 0 to `count - 1`; pieces of one `transfer` arrive in order.
+    ClipboardChunk {
+        transfer: u64,
+        index: u16,
+        count: u16,
+        #[serde(with = "serde_bytes_base64")]
+        data: Vec<u8>,
+    },
     /// 錯誤報告。
     Error {
         /// 英文 token（限制含機密）。
@@ -234,6 +248,9 @@ pub struct Capabilities {
     /// 對端顯示器清單（Windows Agent 提供；缺省為空，向後相容）。
     #[serde(default)]
     pub monitors: Vec<MonitorInfo>,
+    /// The agent can share plain-text clipboard content (0.9.1). Absent from older agents.
+    #[serde(default)]
+    pub clipboard_text: bool,
 }
 
 /// 單一顯示器描述（status JSON 與 Capabilities 共用形狀）。
