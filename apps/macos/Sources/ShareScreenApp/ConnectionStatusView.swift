@@ -59,6 +59,31 @@ struct ConnectionStatusView: View {
                 Text(app.linkMessage).font(.callout)
                 Text("切換會先停止鍵鼠與串流。重新連線後，需手動啟用控制或 Mac 延伸模式。").font(.caption).foregroundStyle(.secondary)
             }
+            Section("Mac 延伸畫面") {
+                if app.videoPhase == "active" {
+                    Text(app.virtualDisplayPlacementMessage)
+                    Text(app.cursorOverlayMessage)
+                    Text(
+                        "Mac 擷取：\(app.streamPerformance.capturedFPS,specifier:"%.1f") fps · 送出：\(app.streamPerformance.sentFPS,specifier:"%.1f") fps"
+                    )
+                    Text(
+                        "編碼平均耗時：\(app.streamPerformance.averageEncodeMS,specifier:"%.1f") ms · 捨棄過期／忙碌影格：\(app.streamPerformance.droppedFPS,specifier:"%.1f") fps"
+                    )
+                    if let receiver = app.networkSnapshot?.receiver, receiver.stream_id == app.activeStreamID {
+                        Text(
+                            "Windows 收到：\(Double(receiver.received_fps_milli)/1000,specifier:"%.1f") fps · 顯示：\(Double(receiver.painted_fps_milli)/1000,specifier:"%.1f") fps"
+                        )
+                        Text(
+                            "接收畫布：\(receiver.width)×\(receiver.height) · 解碼：\(Double(receiver.decode_us)/1000,specifier:"%.1f") ms · 色彩轉換：\(Double(receiver.convert_us)/1000,specifier:"%.1f") ms · 顯示：\(Double(receiver.paint_us)/1000,specifier:"%.1f") ms"
+                        )
+                    } else {
+                        Text("Windows 處理量測：等待近期樣本／接收端未提供").foregroundStyle(.secondary)
+                    }
+                    Text("靜止畫面可能不持續更新；請在捲動時比較。送出影格不代表 Windows 已顯示。").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("啟用 Mac 延伸模式後，這裡會顯示游標繪製方式、延伸畫面位置與影像處理量測。").foregroundStyle(.secondary)
+                }
+            }
             if app.controlling || app.pointerRoutingStats.moves > 0 {
                 Section("游標跨邊界檢查") {
                     Text(
@@ -93,29 +118,6 @@ struct ConnectionStatusView: View {
                 if !app.pointerTraceMessage.isEmpty { Text(app.pointerTraceMessage).font(.callout) }
                 Text("預設關閉，每次需手動開始，60 秒或 10,000 筆後自動停止。只記錄游標位置、螢幕排列與路由決策；不記錄按鍵、文字或畫面。檔案只存在這台 Mac，不會傳送。").font(.caption)
                     .foregroundStyle(.secondary)
-            }
-            if app.videoPhase == "active" {
-                Section("影像處理") {
-                    Text(app.virtualDisplayPlacementMessage)
-                    Text(app.cursorOverlayMessage)
-                    Text(
-                        "Mac 擷取：\(app.streamPerformance.capturedFPS,specifier:"%.1f") fps · 送出：\(app.streamPerformance.sentFPS,specifier:"%.1f") fps"
-                    )
-                    Text(
-                        "編碼平均耗時：\(app.streamPerformance.averageEncodeMS,specifier:"%.1f") ms · 捨棄過期／忙碌影格：\(app.streamPerformance.droppedFPS,specifier:"%.1f") fps"
-                    )
-                    if let receiver = app.networkSnapshot?.receiver, receiver.stream_id == app.activeStreamID {
-                        Text(
-                            "Windows 收到：\(Double(receiver.received_fps_milli)/1000,specifier:"%.1f") fps · 顯示：\(Double(receiver.painted_fps_milli)/1000,specifier:"%.1f") fps"
-                        )
-                        Text(
-                            "接收畫布：\(receiver.width)×\(receiver.height) · 解碼：\(Double(receiver.decode_us)/1000,specifier:"%.1f") ms · 色彩轉換：\(Double(receiver.convert_us)/1000,specifier:"%.1f") ms · 顯示：\(Double(receiver.paint_us)/1000,specifier:"%.1f") ms"
-                        )
-                    } else {
-                        Text("Windows 處理量測：等待近期樣本／接收端未提供").foregroundStyle(.secondary)
-                    }
-                    Text("靜止畫面可能不持續更新；請在捲動時比較。送出影格不代表 Windows 已顯示。").font(.caption).foregroundStyle(.secondary)
-                }
             }
             Section("Mac 網路介面") {
                 adapters(

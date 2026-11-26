@@ -61,6 +61,12 @@ struct SessionCard: View {
                 }.disabled(app.switchingMode || macActive)
             }
             macModeHint
+            if macActive {
+                // What the extension is doing right now, without opening the details window.
+                Label(app.cursorOverlayMessage, systemImage: "cursorarrow").font(.caption).foregroundStyle(.secondary)
+                Label(app.virtualDisplayPlacementMessage, systemImage: "rectangle.on.rectangle")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if app.videoPhase != "off" {
                 // The selected option already says "Windows 模式"; only progress and errors add information.
                 Hint(WorkspaceIssue.explain(app.videoMessage)?.title ?? app.videoMessage)
