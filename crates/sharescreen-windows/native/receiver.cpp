@@ -27,6 +27,13 @@ static uint64_t perf_us() {
 struct Receiver {
     volatile LONG refs,closed,stopping;
     HANDLE ready,done;
+    // Decoding and colour conversion run on their own thread. A 1080p frame took
+    // 54 ms to decode and 19 ms to convert on the 2026-11-26 hardware run; on the
+    // window thread that stalled every cursor repaint for as long.
+    HANDLE packet,decoder_thread;
+    // Finished frame waiting for the window thread, guarded by `lock`.
+    uint8_t *ready_pixels;
+    uint64_t ready_id;
     HWND window;
     RECT target;
     CRITICAL_SECTION lock;
@@ -64,6 +71,7 @@ struct Receiver {
     int patch_width,patch_height;
 };
 #define WM_SS_CURSOR (WM_APP+1)
+#define WM_SS_FRAME (WM_APP+2)
 static void discard_patch(Receiver *r) {
     if(r->patch){SelectObject(r->patch,r->patch_original);DeleteDC(r->patch);}
     if(r->patch_bitmap)DeleteObject(r->patch_bitmap);
@@ -109,7 +117,7 @@ static bool ensure_canvas(Receiver *r,HDC target,int width,int height) {
     r->canvas_width=width;r->canvas_height=height;r->frame_dirty=true;return true;
 }
 static void release(Receiver *r) {
-    if(InterlockedDecrement(&r->refs)==0) {CloseHandle(r->ready);CloseHandle(r->done);DeleteCriticalSection(&r->lock);free(r->pending);free(r->pixels);free(r);}
+    if(InterlockedDecrement(&r->refs)==0) {CloseHandle(r->ready);CloseHandle(r->done);if(r->packet)CloseHandle(r->packet);DeleteCriticalSection(&r->lock);free(r->pending);free(r->pixels);free(r->ready_pixels);free(r);}
 }
 static HRESULT configure_output(Receiver *r) {
     for(DWORD i=0;i<64;i++) {
@@ -147,7 +155,7 @@ static HRESULT initialize(Receiver *r) {
     return r->decoder->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM,0);
 }
 static uint8_t clamp(int v){return(uint8_t)(v<0?0:v>255?255:v);}
-static HRESULT convert(Receiver *r,IMFSample *sample) {
+static HRESULT convert(Receiver *r,IMFSample *sample,uint64_t frame_id) {
     const uint64_t started=perf_us();
     IMFMediaBuffer *buffer=nullptr;HRESULT hr=sample->ConvertToContiguousBuffer(&buffer);if(FAILED(hr))return hr;
     BYTE *data=nullptr;DWORD length=0,max=0;hr=buffer->Lock(&data,&max,&length);
@@ -162,7 +170,10 @@ static HRESULT convert(Receiver *r,IMFSample *sample) {
         rgb[i]=clamp((298*l+541*u+128)>>8);rgb[i+1]=clamp((298*l-55*u-136*v+128)>>8);rgb[i+2]=clamp((298*l+459*v+128)>>8);rgb[i+3]=255;
     }
     buffer->Unlock();buffer->Release();
-    EnterCriticalSection(&r->lock);free(r->pixels);r->pixels=rgb;r->converted++;r->convert_time+=perf_us()-started;LeaveCriticalSection(&r->lock);return S_OK;
+    // Hand over to the window thread; an unconsumed older frame is replaced.
+    // Pixels and their frame number change together, so the window thread can
+    // never pair a new picture with an older number.
+    EnterCriticalSection(&r->lock);free(r->ready_pixels);r->ready_pixels=rgb;r->ready_id=frame_id;r->converted++;r->convert_time+=perf_us()-started;LeaveCriticalSection(&r->lock);return S_OK;
 }
 static HRESULT decode(Receiver *r,const uint8_t *data,size_t length,uint64_t id) {
     const uint64_t started=perf_us();
@@ -198,12 +209,10 @@ static HRESULT decode(Receiver *r,const uint8_t *data,size_t length,uint64_t id)
         LONGLONG timestamp=0;hr=result.pSample->GetSampleTime(&timestamp);
         if(FAILED(hr)||timestamp<=0||timestamp%333333!=0){result.pSample->Release();return E_INVALIDARG;}
         EnterCriticalSection(&r->lock);r->decode_time+=perf_us()-started;LeaveCriticalSection(&r->lock);
-        hr=convert(r,result.pSample);result.pSample->Release();if(FAILED(hr))return hr;
-        EnterCriticalSection(&r->lock);r->decoded_id=(uint64_t)(timestamp/333333);LeaveCriticalSection(&r->lock);
-        // First-frame readiness is recorded in WM_PAINT only after successful rendering.
-        r->frame_dirty=true;
-        if(!IsWindowVisible(r->window))ShowWindow(r->window,SW_SHOWNOACTIVATE);
-        InvalidateRect(r->window,nullptr,FALSE);UpdateWindow(r->window);
+        hr=convert(r,result.pSample,(uint64_t)(timestamp/333333));result.pSample->Release();if(FAILED(hr))return hr;
+        // The window thread takes the frame and paints it; first-frame readiness
+        // is recorded in WM_PAINT only after successful rendering.
+        PostMessageW(r->window,WM_SS_FRAME,0,0);
     }return E_FAIL;
 }
 static LRESULT CALLBACK wndproc(HWND window,UINT msg,WPARAM w,LPARAM l) {
@@ -217,8 +226,19 @@ static LRESULT CALLBACK wndproc(HWND window,UINT msg,WPARAM w,LPARAM l) {
         case WM_RBUTTONUP:case WM_HOTKEY:PostMessageW(window,WM_CLOSE,0,0);return 0;
         case WM_TIMER: {
             if(InterlockedCompareExchange(&r->stopping,0,0)){DestroyWindow(window);return 0;}
-            EnterCriticalSection(&r->lock);auto data=r->pending;auto length=r->pending_len;auto id=r->pending_id;r->pending=nullptr;r->pending_len=0;LeaveCriticalSection(&r->lock);
-            if(data){HRESULT hr=decode(r,data,length,id);free(data);if(FAILED(hr)){EnterCriticalSection(&r->lock);r->error=hr;LeaveCriticalSection(&r->lock);DestroyWindow(window);}}
+            return 0;
+        }
+        case WM_SS_FRAME: {
+            // Take ownership of the finished frame. Pixel storage used by WM_PAINT
+            // belongs to this thread alone from here on.
+            EnterCriticalSection(&r->lock);
+            uint8_t *frame=r->ready_pixels;r->ready_pixels=nullptr;
+            if(frame)r->decoded_id=r->ready_id;
+            LeaveCriticalSection(&r->lock);
+            if(!frame)return 0;
+            free(r->pixels);r->pixels=frame;r->frame_dirty=true;
+            if(!IsWindowVisible(window))ShowWindow(window,SW_SHOWNOACTIVATE);
+            InvalidateRect(window,nullptr,FALSE);UpdateWindow(window);
             return 0;
         }
         case WM_SS_CURSOR: {
@@ -298,6 +318,21 @@ static LRESULT CALLBACK wndproc(HWND window,UINT msg,WPARAM w,LPARAM l) {
         case WM_DESTROY:InterlockedExchange(&r->closed,1);UnregisterHotKey(window,1);PostQuitMessage(0);return 0;
     }return DefWindowProcW(window,msg,w,l);
 }
+static DWORD WINAPI decode_worker(void *data) {
+    Receiver *r=(Receiver*)data;HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    for(;;) {
+        WaitForSingleObject(r->packet,50);
+        if(InterlockedCompareExchange(&r->stopping,0,0)||InterlockedCompareExchange(&r->closed,0,0))break;
+        EnterCriticalSection(&r->lock);auto packet=r->pending;auto length=r->pending_len;auto id=r->pending_id;r->pending=nullptr;r->pending_len=0;LeaveCriticalSection(&r->lock);
+        if(!packet)continue;
+        HRESULT hr=SUCCEEDED(com)?decode(r,packet,length,id):com;free(packet);
+        if(FAILED(hr)) {
+            EnterCriticalSection(&r->lock);r->error=hr;LeaveCriticalSection(&r->lock);
+            PostMessageW(r->window,WM_CLOSE,0,0);break;
+        }
+    }
+    if(SUCCEEDED(com))CoUninitialize();release(r);return 0;
+}
 static DWORD WINAPI worker(void *data) {
     Receiver *r=(Receiver*)data;HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
     HRESULT start=SUCCEEDED(com)?MFStartup(MF_VERSION,MFSTARTUP_FULL):com;
@@ -311,24 +346,40 @@ static DWORD WINAPI worker(void *data) {
             if(!r->window)hr=HRESULT_FROM_WIN32(GetLastError());
             else if(!RegisterHotKey(r->window,1,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_ESCAPE))hr=HRESULT_FROM_WIN32(GetLastError());
             else if(!SetTimer(r->window,1,10,nullptr))hr=HRESULT_FROM_WIN32(GetLastError());
+            else {
+                // The decode thread holds its own reference until it returns.
+                InterlockedIncrement(&r->refs);
+                r->decoder_thread=CreateThread(nullptr,0,decode_worker,r,0,nullptr);
+                if(!r->decoder_thread){hr=HRESULT_FROM_WIN32(GetLastError());InterlockedDecrement(&r->refs);}
+            }
         }
     }
     EnterCriticalSection(&r->lock);r->error=hr;LeaveCriticalSection(&r->lock);SetEvent(r->ready);
     if(SUCCEEDED(hr)) {MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}}
     if(r->window&&IsWindow(r->window))DestroyWindow(r->window);
     discard_canvas(r);discard_patch(r);
-    InterlockedExchange(&r->closed,1);if(r->decoder)r->decoder->Release();
-    if(SUCCEEDED(start))MFShutdown();if(SUCCEEDED(com))CoUninitialize();SetEvent(r->done);release(r);return 0;
+    InterlockedExchange(&r->closed,1);
+    // The window is gone. Let the decode thread finish its current frame before
+    // the decoder is released. If it does not return in time, leave the decoder
+    // and Media Foundation alive rather than free them under a running decode.
+    bool joined=true;
+    if(r->decoder_thread) {
+        SetEvent(r->packet);
+        joined=WaitForSingleObject(r->decoder_thread,800)==WAIT_OBJECT_0;CloseHandle(r->decoder_thread);r->decoder_thread=nullptr;
+    }
+    if(joined&&r->decoder)r->decoder->Release();
+    if(joined&&SUCCEEDED(start))MFShutdown();if(SUCCEEDED(com))CoUninitialize();SetEvent(r->done);release(r);return 0;
 }
 extern "C" void *ss_receiver_open(int x,int y,int width,int height,char *error,size_t capacity) {
     if(!sharescreen::backing_store_fits(width,height)||x>INT_MAX-width||y>INT_MAX-height){snprintf(error,capacity,"Invalid receiver target geometry or backing-store size");return nullptr;}
     Receiver *r=(Receiver*)calloc(1,sizeof(Receiver));if(!r)return nullptr;
     r->perf_start=GetTickCount64();r->client_width=width;r->client_height=height;
     r->refs=2;r->ready=CreateEventW(nullptr,TRUE,FALSE,nullptr);r->done=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+    r->packet=CreateEventW(nullptr,FALSE,FALSE,nullptr);
     InitializeCriticalSection(&r->lock);r->target={x,y,x+width,y+height};
     // Until the sender delivers its own picture, show a plain arrow. Hidden until a position arrives.
     sharescreen::default_arrow(r->cursor_pixels);r->cursor_width=sharescreen::kArrowWidth;r->cursor_height=sharescreen::kArrowHeight;
-    if(!r->ready||!r->done){r->refs=1;release(r);return nullptr;}
+    if(!r->ready||!r->done||!r->packet){r->refs=1;release(r);return nullptr;}
     HANDLE thread=CreateThread(nullptr,0,worker,r,0,nullptr);
     if(!thread){r->refs=1;release(r);return nullptr;}CloseHandle(thread);
     if(WaitForSingleObject(r->ready,3000)!=WAIT_OBJECT_0||FAILED(r->error)) {
@@ -340,7 +391,7 @@ extern "C" int ss_receiver_submit(void *handle,const uint8_t *data,size_t length
     Receiver *r=(Receiver*)handle;if(!r||length==0||length>6*1024*1024||!id)return 0;
     if(InterlockedCompareExchange(&r->closed,0,0)||InterlockedCompareExchange(&r->stopping,0,0))return 0;
     uint8_t *copy=(uint8_t*)malloc(length);if(!copy)return 0;memcpy(copy,data,length);
-    EnterCriticalSection(&r->lock);r->received++;if(r->pending)r->overwritten++;free(r->pending);r->pending=copy;r->pending_len=length;r->pending_id=id;LeaveCriticalSection(&r->lock);return 1;
+    EnterCriticalSection(&r->lock);r->received++;if(r->pending)r->overwritten++;free(r->pending);r->pending=copy;r->pending_len=length;r->pending_id=id;LeaveCriticalSection(&r->lock);SetEvent(r->packet);return 1;
 }
 extern "C" int ss_receiver_presented(void *handle,uint64_t *id) {
     Receiver *r=(Receiver*)handle;if(!r||!id)return 0;
