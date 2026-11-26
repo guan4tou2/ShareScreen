@@ -1,0 +1,359 @@
+import AppKit
+import SwiftUI
+
+/// 連線：開啟／輪詢／中斷 session、探索、路徑檢查與有界復原。
+extension AppState {
+    func connect() {
+        guard !remoteAddress.trimmingCharacters(in: .whitespaces).isEmpty else {
+            connectionMessage = "請輸入 Windows IP:port"
+            return
+        }
+        disconnect()
+        connectionRetries = 2
+        if expectedFingerprint.count == 64 { routeFingerprint = expectedFingerprint }
+        openConnection(address: remoteAddress.trimmingCharacters(in: .whitespaces))
+        if automaticConnection { findWindows() }
+    }
+    private func openConnection(address: String) {
+        attemptedAddress = address
+        session.connect(address: address)
+        connectionState = "connecting"
+        connectionMessage = "正在驗證 Windows 身分…"
+        if statusTimer == nil {
+            let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.pollConnection() }
+            RunLoop.main.add(timer, forMode: .common)
+            statusTimer = timer
+        }
+    }
+    func pollConnection() {
+        input.validateAvailability()
+        if recoveryActive && Date() > recoveryDeadline {
+            disconnect()
+            connectionMessage = "重新連線已逾時，請確認 Windows Agent 與線路"
+            linkMessage = connectionMessage
+            return
+        }
+        if Date().timeIntervalSince(lastNetworkRead) > 5 { refreshNetwork() }
+        if recoveryActive && connectionState != "connecting" && connectionState != "connected" {
+            if Date() > recoveryDeadline || recoveryCandidates.isEmpty {
+                recoveryActive = false
+                statusTimer?.invalidate()
+                statusTimer = nil
+                linkMessage = "未找到可用連線；請確認線路與 Windows Agent，再手動連線"
+                return
+            }
+            if Date() >= nextAttempt {
+                let candidate = recoveryCandidates.removeFirst()
+                openConnection(address: candidate.address)
+            }
+            return
+        }
+        pollLinkProbe()
+        if recoveryActive && connectionState == "reconnecting" { return }
+        guard let snapshot = session.status() else {
+            disconnect()
+            connectionState = "error"
+            connectionMessage = "連線狀態讀取失敗"
+            return
+        }
+        updateConnection(snapshot)
+    }
+    func updateConnection(_ snapshot: SessionSnapshot) {
+        let previousState = connectionState
+        if snapshot.state == "connected", let expected = routeFingerprint, snapshot.peer_fingerprint != expected {
+            disconnect()
+            recoveryBlocked = true
+            connectionMessage = "新路徑的電腦身分不同，已停止連線"
+            linkMessage = connectionMessage
+            return
+        }
+        if connectionState != snapshot.state { connectionState = snapshot.state }
+        if videoSupported != (snapshot.video_supported ?? false) { videoSupported = snapshot.video_supported ?? false }
+        updateVideo(snapshot.video)
+        if previousState != snapshot.state || Date().timeIntervalSince(lastNetworkPublication) >= 1 {
+            networkSnapshot = snapshot.network
+            let performance = displayStream.performance
+            if pointerRoutingStats != input.routingStats { pointerRoutingStats = input.routingStats }
+            if streamPerformance != performance { streamPerformance = performance }
+            lastNetworkPublication = Date()
+        }
+        if snapshot.state == "connected" {
+            connectionRetries = 0
+            if previousState != "connected" && !recoveryActive { linkMessage = "已建立安全連線；下方會標示目前使用的網路介面" }
+            if peerAppVersion != snapshot.peer_app_version { peerAppVersion = snapshot.peer_app_version }
+            routeFingerprint = snapshot.peer_fingerprint
+            if let saved = receiverStableID, let match = snapshot.monitors.first(where: { $0.stable_id == saved }),
+                snapshot.monitors.filter({ $0.stable_id == saved }).count == 1, receiverMonitor != match.id
+            {
+                receiverMonitor = match.id
+            }
+            let external = snapshot.monitors.filter { $0.is_internal == false }
+            if external.count == 1 && !snapshot.monitors.contains(where: { $0.id == receiverMonitor }) {
+                receiverMonitor = external[0].id
+            }
+            if let report = snapshot.network?.remote { knownNetwork = report }
+            if recoveryActive {
+                recoveryActive = false
+                recoveryCandidates = []
+                resumeAvailable = true
+                remoteAddress = attemptedAddress
+                saveConnectionSettings()
+                linkMessage = "已重新建立加密連線。鍵鼠與 Mac 延伸模式已停止，請確認後重新啟用"
+            }
+            if previousState != "connected" || remoteMonitors != snapshot.monitors {
+                connectionMessage = "已建立加密連線；Windows 回報 \(snapshot.monitors.count) 台螢幕"
+            }
+            if remoteMonitors != snapshot.monitors {
+                stopControl()
+                remoteMonitors = snapshot.monitors
+                if layout.working == layout.baseline {
+                    let previous = blocks.sorted { $0.id < $1.id }
+                    loadRemoteLayout()
+                    let current = blocks.sorted { $0.id < $1.id }
+                    if previous.count == current.count
+                        && zip(previous, current).allSatisfy({ a, b in
+                            a.id == b.id && a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height
+                                && a.ppi == b.ppi && a.dell == b.dell
+                        }) && Self.validationError(layout.working) == nil
+                    {
+                        layout.commit()
+                        statusMessage = "已恢復原本的螢幕排列"
+                        resumeAvailable = true
+                    }
+                }
+            }
+        } else {
+            stopControl()
+            remoteMonitors = []
+            connectionMessage = snapshot.error ?? (snapshot.state == "connecting" ? "正在連線…" : "連線已中斷")
+            if snapshot.state == "error" || snapshot.state == "disconnected" {
+                stopMacMode(resumeControl: false)
+                displayStream.stop()
+                displayStream.onFrame = nil
+                streamRequest = nil
+                streamStarting = false
+                resumeWindowsControl = false
+                videoPhase = "off"
+                videoMessage = "Windows 模式"
+                deniedUntil[attemptedAddress] = Date().addingTimeInterval(30)
+                if !RecoveryPolicy.retryable(snapshot.error) {
+                    recoveryBlocked = true
+                    recoveryActive = false
+                    recoveryCandidates = []
+                    connectionRetries = 0
+                    statusTimer?.invalidate()
+                    statusTimer = nil
+                    linkMessage = "自動恢復已停止；請核對電腦身分與安全狀態，再手動連線"
+                } else if recoveryActive {
+                    nextAttempt = Date().addingTimeInterval(1)
+                } else if connectionRetries > 0, RecoveryPolicy.retryable(snapshot.error),
+                    NetworkEndpoint(attemptedAddress) != nil
+                {
+                    let count = connectionRetries
+                    connectionRetries = 0
+                    let candidate = LinkCandidate(
+                        address: attemptedAddress,
+                        adapter: NetworkAdapter(
+                            id: "remembered", name: "已配對 Windows", kind: "other", up: true, addresses: [],
+                            link_speed_bps: nil))
+                    scheduleReconnect(Array(repeating: candidate, count: count), automatic: false)
+                } else if automaticConnection && previousState == "connected", let knownNetwork,
+                    routeFingerprint != nil, RecoveryPolicy.retryable(snapshot.error)
+                {
+                    let candidates = LinkCandidate.available(knownNetwork)
+                    scheduleReconnect(candidates, automatic: true)
+                } else {
+                    statusTimer?.invalidate()
+                    statusTimer = nil
+                }
+            }
+        }
+        if snapshot.state == "connected", automaticConnection, !checkingLink, Date().timeIntervalSince(lastProbe) > 30,
+            let report = snapshot.network?.remote, snapshot.network?.report_age_ms ?? UInt64.max < 15_000
+        {
+            let current = report.adapter(endpoint: snapshot.network?.peer_endpoint)
+            let currentWired =
+                current.map { ["ethernet", "thunderbolt"].contains($0.kind) } == true
+                && localNetwork.adapter(endpoint: snapshot.network?.local_endpoint).map {
+                    ["ethernet", "thunderbolt"].contains($0.kind)
+                } == true
+            if !currentWired,
+                let candidate = LinkCandidate.available(report).first(where: {
+                    $0.priority == 0 && $0.address != snapshot.network?.peer_endpoint
+                        && deniedUntil[$0.address, default: .distantPast] < Date()
+                })
+            {
+                checkLink(candidate, automatic: true)
+            }
+        }
+    }
+    func disconnect() {
+        resumeAfterWake = false
+        resumeAvailable = false
+        connectionRetries = 0
+        peerAppVersion = nil
+        recoveryBlocked = false
+        cancelQuickPair()
+        discovery.stop()
+        discoveryTimer?.invalidate()
+        discoveryTimer = nil
+        probeFromDiscovery = false
+        probe = nil
+        probeCandidate = nil
+        checkingLink = false
+        recoveryActive = false
+        recoveryCandidates = []
+        knownNetwork = nil
+        routeFingerprint = nil
+        networkSnapshot = nil
+        linkMessage = "已停止連線；自動重連也已取消"
+        stopMacMode(resumeControl: false)
+        stopControl()
+        statusTimer?.invalidate()
+        statusTimer = nil
+        session.disconnect()
+        connectionState = "disconnected"
+        remoteMonitors = []
+        connectionMessage = "尚未連線"
+        videoSupported = false
+        streamRequest = nil
+        streamStarting = false
+        resumeWindowsControl = false
+        videoPhase = "off"
+        videoMessage = "Windows 模式"
+    }
+
+    func findWindows() {
+        refreshNetwork()
+        discovery.start()
+        guard discoveryTimer == nil else { return }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if self.checkingLink && self.probeFromDiscovery {
+                self.pollLinkProbe()
+            } else if self.automaticConnection && !self.recoveryBlocked && !self.recoveryActive && !self.checkingLink
+                && ["disconnected", "error"].contains(self.connectionState)
+                && Date().timeIntervalSince(self.lastProbe) > 5
+            {
+                self.tryDiscoveredRecovery()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        discoveryTimer = timer
+    }
+    func chooseDiscovered(_ device: DiscoveredWindows) {
+        peerDisplayName = String(device.name.prefix(64))
+        if let address = device.preferredAddress(local: localNetwork) { remoteAddress = address }
+        discoveryMessage = "已選擇 Windows；首次請輸入它顯示的一次性配對碼，已配對可直接連線"
+    }
+    private func tryDiscoveredRecovery() {
+        let expected = routeFingerprint ?? expectedFingerprint
+        guard !recoveryBlocked, expected.count == 64,
+            let device = discoveredWindows.first(where: { $0.fingerprint == expected }),
+            let address = device.preferredAddresses(local: localNetwork).first(where: {
+                deniedUntil[$0, default: .distantPast] < Date()
+            })
+        else { return }
+        routeFingerprint = expected
+        lastProbe = Date()
+        probe = session.discoveryProbe(address: address, fingerprint: expected)
+        guard probe != nil else {
+            linkMessage = "請先完成雙端配對，才能自動核對探索到的 Windows"
+            return
+        }
+        probeCandidate = LinkCandidate(
+            address: address,
+            adapter: NetworkAdapter(
+                id: device.id, name: device.name, kind: "other", up: true, addresses: [], link_speed_bps: nil))
+        automaticProbe = true
+        probeFromDiscovery = true
+        checkingLink = true
+        linkMessage = "正在驗證探索到的 Windows 身分…"
+    }
+    func refreshNetwork() {
+        localNetwork = LocalNetworkInventory.read()
+        lastNetworkRead = Date()
+    }
+    var linkCandidates: [LinkCandidate] { networkSnapshot?.remote.map(LinkCandidate.available) ?? [] }
+    func cancelAutomaticRouting() {
+        discovery.stop()
+        discoveryTimer?.invalidate()
+        discoveryTimer = nil
+        saveConnectionSettings()
+        if checkingLink && automaticProbe {
+            probe = nil
+            probeCandidate = nil
+            checkingLink = false
+        }
+        if recoveryActive && recoveryAutomatic { disconnect() }
+    }
+    func checkLink(_ candidate: LinkCandidate, automatic: Bool = false) {
+        guard connectionState == "connected", !checkingLink, linkCandidates.contains(candidate) else { return }
+        probeFromDiscovery = false
+        probe = session.probe(address: candidate.address)
+        guard probe != nil else {
+            linkMessage = "無法開始連線檢查"
+            return
+        }
+        probeCandidate = candidate
+        automaticProbe = automatic
+        checkingLink = true
+        lastProbe = Date()
+        linkMessage = "正在核對此路徑的 Windows 身分：\(candidate.address)"
+    }
+    private func pollLinkProbe() {
+        guard let probe, let candidate = probeCandidate, let result = probe.status(), result.state != "checking" else {
+            return
+        }
+        self.probe = nil
+        probeCandidate = nil
+        checkingLink = false
+        guard result.ok == true, result.peer_fingerprint == routeFingerprint else {
+            deniedUntil[candidate.address] = Date().addingTimeInterval(30)
+            linkMessage = "此路徑尚不可用或身分不符；保留目前連線"
+            return
+        }
+        let observed = result.network?.adapter(endpoint: result.address)
+        let verifiedCandidate = observed.map { LinkCandidate(address: candidate.address, adapter: $0) } ?? candidate
+        if automaticProbe && !probeFromDiscovery
+            && !verifiedCandidate.verifiedWired(localEndpoint: result.local_endpoint, inventory: localNetwork)
+        {
+            deniedUntil[candidate.address] = Date().addingTimeInterval(30)
+            linkMessage = "此路徑可達，但未確認兩端皆走有線；保留目前連線"
+            return
+        }
+        if let report = result.network { knownNetwork = report }
+        probeFromDiscovery = false
+        scheduleReconnect(
+            [verifiedCandidate] + linkCandidates.filter { $0.address != candidate.address }, automatic: automaticProbe)
+    }
+    private func scheduleReconnect(_ candidates: [LinkCandidate], automatic: Bool) {
+        probe = nil
+        probeCandidate = nil
+        checkingLink = false
+        stopMacMode(resumeControl: false)
+        stopControl()
+        session.disconnect()
+        remoteMonitors = []
+        networkSnapshot = nil
+        videoSupported = false
+        streamRequest = nil
+        streamStarting = false
+        resumeWindowsControl = false
+        videoPhase = "off"
+        videoMessage = "Windows 模式"
+        recoveryCandidates = Array(candidates.prefix(8))
+        recoveryDeadline = Date().addingTimeInterval(30)
+        nextAttempt = Date().addingTimeInterval(0.5)
+        recoveryActive = true
+        recoveryAutomatic = automatic
+        if statusTimer == nil {
+            let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.pollConnection() }
+            RunLoop.main.add(timer, forMode: .common)
+            statusTimer = timer
+        }
+        connectionState = "reconnecting"
+        connectionMessage = "鍵鼠與串流已停止，正在重新選擇連線…"
+        linkMessage = "只連向同一台已配對電腦；不重送之前的按鍵或自動恢復 Mac 模式"
+    }
+}

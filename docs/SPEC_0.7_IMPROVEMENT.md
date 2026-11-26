@@ -232,7 +232,7 @@ R3 之前不再新增功能。依下列順序執行並記錄到 `hardware-runs/`
 | R6.6 `PROTOCOL.md`、crate 說明 | 完成；協定版本常數確實是 0.1，改為明寫它和 App 版本分開 |
 | R8.1 swift-format | 完成；`verify.sh` 與 CI 執行 lint。18 行長字串常值仍超過 120 字元 |
 | R8.2 拆分 `process` | 完成；事件分派、tap 生命週期、指標、鍵盤、捲動 |
-| R8.3 拆分 `AppState` | 未做；6 個 view 直接綁定它，目前無法操作介面驗證，等 R3 實機通過後再做 |
+| R8.3 拆分 `AppState` | 部分完成；1,339 行依領域拆成 7 個檔案（核心 314 行，加上排列、配對、連線、設定、控制、串流六個 extension）。狀態仍在同一個物件；各領域互相呼叫太多，拆成獨立物件需要先定義領域之間的介面並能操作介面驗證 |
 | R8.4 FFI panic 防護 | 完成盤點；決策見 `decisions/0004-ffi-panic-policy.md`，不改程式 |
 | R8.5 量測 `moveMeanMS` | 待實機 |
 | 單一函式不超過 60 行 | 未達成；格式化後仍有 12 個函式超過，主要是 SwiftUI `body` 與 `AppState` |
