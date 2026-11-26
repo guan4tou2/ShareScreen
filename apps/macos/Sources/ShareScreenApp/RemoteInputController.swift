@@ -328,6 +328,10 @@ final class RemoteInputController {
         localKeys.removeAll()
         localButtons.removeAll()
     }
+    // MARK: - Event dispatch
+
+    /// Entry point of the event tap. Order matters: tap health, our own injected
+    /// events, secure input and the emergency key are checked before any routing.
     private func process(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
         let measuresMotion = [CGEventType.mouseMoved, .leftMouseDragged, .rightMouseDragged].contains(type)
         let started = measuresMotion ? DispatchTime.now().uptimeNanoseconds : 0
@@ -335,20 +339,8 @@ final class RemoteInputController {
             if measuresMotion { routingStats.recordMove(nanoseconds: DispatchTime.now().uptimeNanoseconds - started) }
         }
         let pass = Unmanaged.passUnretained(event)
-        if type == .tapDisabledByTimeout {
-            if IsSecureEventInputEnabled() || !AXIsProcessTrusted() {
-                stop(reason: "安全輸入已啟用或控制權限已撤銷，已恢復本機操作")
-                return pass
-            }
-            if !recoverTap() { stop(reason: "輸入擷取連續逾時；連線保留，請重新啟用鍵鼠控制", disposition: .pause) }
-            return pass
-        }
-        if type == .tapDisabledByUserInput {
-            if IsSecureEventInputEnabled() || !AXIsProcessTrusted() {
-                stop(reason: "安全輸入已啟用或控制權限已撤銷，已恢復本機操作")
-                return pass
-            }
-            stop(reason: "系統已停用輸入擷取；連線保留，請重新啟用鍵鼠控制", disposition: .pause)
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            handleTapDisabled(type)
             return pass
         }
         if event.getIntegerValueField(.eventSourceUserData) == injectionTag { return pass }
@@ -382,105 +374,163 @@ final class RemoteInputController {
             stop(reason: "此滑鼠按鈕未支援，已恢復本機操作")
             return pass
         }
-        if measuresMotion {
-            routingStats.moves &+= 1
-            guard let geometry else {
-                stop(reason: "Mac 螢幕來源已失效，已恢復本機操作")
-                return pass
-            }
-            let sample = sample(type, event)
-            let before = routerState
-            var state = before
-            let outcome = PointerRouter.step(
-                sample, state: &state, geometry: geometry, scale: &motionScale, gain: tuning.pointer
-            ) { [router] x, y, dx, dy in
-                router?.step(x: x, y: y, dx: dx, dy: dy)
-            }
-            point = state.point
-            nativeSurfaceID = state.surfaceID
-            if outcome.edge { routingStats.edges &+= 1 }
-            if outcome.macDrag { routingStats.macDrags &+= 1 }
-            // Appended before the effects so a failing effect is still on record.
-            let traceIndex = trace.flatMap { recorder -> Int? in
-                guard !recorder.isFull else { return nil }
-                recorder.append(
-                    PointerTraceEntry(event: .motion, sample: sample, state: before, decision: outcome.decision))
-                return recorder.entries.count - 1
-            }
-            switch outcome.decision {
-            case .pass:
-                return pass
-            case .missingSource:
-                routingStats.missingSource &+= 1
-                return pass
-            case .sourceLost:
-                stop(reason: "Mac 螢幕來源已失效，已恢復本機操作")
-                return pass
-            case .routeFailed:
-                stop(reason: "游標路由失敗，已恢復本機操作")
-                return pass
-            case .windows(let monitor, let x, let y, let entering):
-                if entering {
-                    if let error = cursorCapture.enter() {
-                        stop(reason: error + "；已停止遠端控制")
-                        return pass
-                    }
-                    releaseLocalHeldInputs()
-                    remote = true
-                    motionScale.reset()
-                    routingStats.windowsEntries &+= 1
-                    inputMethodGesture.reset(flags: event.flags)
-                    onOwnership?(true)
-                }
-                _ = transmit(["kind": "move", "monitor": monitor, "x": x, "y": y])
-                return nil
-            case .mac(_, let warp, let returning, let consume):
-                if returning {
-                    guard transmit(["kind": "release_all", "returning_to_mac": true]) else { return nil }
-                    remote = false
-                    remoteModifiers.removeAll()
-                    remoteKeys.removeAll()
-                    inputMethodGesture.reset()
-                    motionScale.reset()
-                    scrollDelivery.reset()
-                    if let error = cursorCapture.restore() {
-                        stop(reason: error)
-                        return nil
-                    }
-                    routingStats.macReturns &+= 1
-                    onOwnership?(false)
-                }
-                guard let warp else { return pass }
-                guard CGWarpMouseCursorPosition(warp) == .success else {
-                    stop(reason: "Mac 游標定位失敗，已恢復本機操作")
-                    return nil
-                }
-                event.location = warp
-                // Both Mac -> Mac and Windows -> Mac positioning must reject
-                // queued positions from before this handoff. Fresh native
-                // positions pass immediately; no timed lockout.
-                let positioned = DispatchTime.now().uptimeNanoseconds
-                handoffBarrier.positioned(at: positioned)
-                if let traceIndex { trace?.setPositioned(positioned, at: traceIndex) }
-                return consume ? nil : pass
-            }
-        }
+        if measuresMotion { return routePointer(type, event) }
         if !remote {
-            if type == .keyDown { localKeys.insert(code) }
-            if type == .keyUp { localKeys.remove(code) }
-            if type == .flagsChanged, let flag = KeyMapping.modifierFlag(code) {
-                if event.flags.contains(flag) && !localKeys.contains(code) {
-                    localKeys.insert(code)
-                } else {
-                    localKeys.remove(code)
-                }
-            }
-            if type == .leftMouseDown { localButtons.insert("left") }
-            if type == .rightMouseDown { localButtons.insert("right") }
-            if type == .leftMouseUp { localButtons.remove("left") }
-            if type == .rightMouseUp { localButtons.remove("right") }
+            trackLocalInput(type, code: code, flags: event.flags)
             return pass
         }
+        if handleInputMethodGesture(type, code: code, event: event) { return nil }
+        switch type {
+        case .keyDown, .keyUp:
+            sendKey(code, down: type == .keyDown)
+            return nil
+        case .flagsChanged:
+            sendModifier(code, flags: event.flags)
+            return nil
+        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp:
+            let left = type == .leftMouseDown || type == .leftMouseUp
+            let down = type == .leftMouseDown || type == .rightMouseDown
+            _ = transmit(["kind": "button", "button": left ? "left" : "right", "down": down])
+            return nil
+        case .scrollWheel:
+            sendScroll(event)
+            return nil
+        default: return pass
+        }
+    }
+
+    // MARK: - Tap lifecycle
+
+    private func handleTapDisabled(_ type: CGEventType) {
+        if IsSecureEventInputEnabled() || !AXIsProcessTrusted() {
+            stop(reason: "安全輸入已啟用或控制權限已撤銷，已恢復本機操作")
+            return
+        }
+        if type == .tapDisabledByUserInput {
+            stop(reason: "系統已停用輸入擷取；連線保留，請重新啟用鍵鼠控制", disposition: .pause)
+            return
+        }
+        if !recoverTap() { stop(reason: "輸入擷取連續逾時；連線保留，請重新啟用鍵鼠控制", disposition: .pause) }
+    }
+
+    // MARK: - Pointer routing
+
+    /// Asks the pure router for a decision, records it, then performs its effects.
+    private func routePointer(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
+        let pass = Unmanaged.passUnretained(event)
+        routingStats.moves &+= 1
+        guard let geometry else {
+            stop(reason: "Mac 螢幕來源已失效，已恢復本機操作")
+            return pass
+        }
+        let sample = sample(type, event)
+        let before = routerState
+        var state = before
+        let outcome = PointerRouter.step(
+            sample, state: &state, geometry: geometry, scale: &motionScale, gain: tuning.pointer
+        ) { [router] x, y, dx, dy in
+            router?.step(x: x, y: y, dx: dx, dy: dy)
+        }
+        point = state.point
+        nativeSurfaceID = state.surfaceID
+        if outcome.edge { routingStats.edges &+= 1 }
+        if outcome.macDrag { routingStats.macDrags &+= 1 }
+        // Appended before the effects so a failing effect is still on record.
+        let traceIndex = trace.flatMap { recorder -> Int? in
+            guard !recorder.isFull else { return nil }
+            recorder.append(
+                PointerTraceEntry(event: .motion, sample: sample, state: before, decision: outcome.decision))
+            return recorder.entries.count - 1
+        }
+        switch outcome.decision {
+        case .pass:
+            return pass
+        case .missingSource:
+            routingStats.missingSource &+= 1
+            return pass
+        case .sourceLost:
+            stop(reason: "Mac 螢幕來源已失效，已恢復本機操作")
+            return pass
+        case .routeFailed:
+            stop(reason: "游標路由失敗，已恢復本機操作")
+            return pass
+        case .windows(let monitor, let x, let y, let entering):
+            if entering && !enterWindows(flags: event.flags) { return pass }
+            _ = transmit(["kind": "move", "monitor": monitor, "x": x, "y": y])
+            return nil
+        case .mac(_, let warp, let returning, let consume):
+            if returning && !returnToMac() { return nil }
+            guard let warp else { return pass }
+            guard CGWarpMouseCursorPosition(warp) == .success else {
+                stop(reason: "Mac 游標定位失敗，已恢復本機操作")
+                return nil
+            }
+            event.location = warp
+            // Both Mac -> Mac and Windows -> Mac positioning must reject
+            // queued positions from before this handoff. Fresh native
+            // positions pass immediately; no timed lockout.
+            let positioned = DispatchTime.now().uptimeNanoseconds
+            handoffBarrier.positioned(at: positioned)
+            if let traceIndex { trace?.setPositioned(positioned, at: traceIndex) }
+            return consume ? nil : pass
+        }
+    }
+
+    /// Mac -> Windows handoff. Returns false after stopping when the cursor cannot be captured.
+    private func enterWindows(flags: CGEventFlags) -> Bool {
+        if let error = cursorCapture.enter() {
+            stop(reason: error + "；已停止遠端控制")
+            return false
+        }
+        releaseLocalHeldInputs()
+        remote = true
+        motionScale.reset()
+        routingStats.windowsEntries &+= 1
+        inputMethodGesture.reset(flags: flags)
+        onOwnership?(true)
+        return true
+    }
+
+    /// Windows -> Mac handoff. Returns false when the release could not be sent
+    /// or the cursor could not be restored; control is already stopped then.
+    private func returnToMac() -> Bool {
+        guard transmit(["kind": "release_all", "returning_to_mac": true]) else { return false }
+        remote = false
+        remoteModifiers.removeAll()
+        remoteKeys.removeAll()
+        inputMethodGesture.reset()
+        motionScale.reset()
+        scrollDelivery.reset()
+        if let error = cursorCapture.restore() {
+            stop(reason: error)
+            return false
+        }
+        routingStats.macReturns &+= 1
+        onOwnership?(false)
+        return true
+    }
+
+    // MARK: - Keyboard and buttons
+
+    /// While the Mac owns input, remember what is held so a handoff can release it locally.
+    private func trackLocalInput(_ type: CGEventType, code: UInt16, flags: CGEventFlags) {
+        if type == .keyDown { localKeys.insert(code) }
+        if type == .keyUp { localKeys.remove(code) }
+        if type == .flagsChanged, let flag = KeyMapping.modifierFlag(code) {
+            if flags.contains(flag) && !localKeys.contains(code) {
+                localKeys.insert(code)
+            } else {
+                localKeys.remove(code)
+            }
+        }
+        if type == .leftMouseDown { localButtons.insert("left") }
+        if type == .rightMouseDown { localButtons.insert("right") }
+        if type == .leftMouseUp { localButtons.remove("left") }
+        if type == .rightMouseUp { localButtons.remove("right") }
+    }
+
+    /// Returns true when the input-method gesture consumed the event.
+    private func handleInputMethodGesture(_ type: CGEventType, code: UInt16, event: CGEvent) -> Bool {
         let gesture = inputMethodGesture.handle(
             type: type, code: code, flags: event.flags,
             repeated: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
@@ -489,64 +539,61 @@ final class RemoteInputController {
         switch gesture {
         case .switchMethod:
             _ = sendKeyChord(inputMethodShortcut.virtualKeys)
-            return nil
+            return true
         case .capsLock:
             _ = sendKeyChord([20])
-            return nil
-        case .consume: return nil
-        case .unhandled: break
-        }
-        switch type {
-        case .keyDown, .keyUp:
-            guard let vk = KeyMapping.virtualKey(code) else {
-                stop(reason: "此按鍵尚未支援（鍵碼 \(code)），已切回本機")
-                return nil
-            }
-            if type == .keyDown { remoteKeys.insert(code) } else { remoteKeys.remove(code) }
-            _ = transmit(["kind": "key", "vk": vk, "down": type == .keyDown])
-            return nil
-        case .flagsChanged:
-            if let flag = KeyMapping.modifierFlag(code), let vk = KeyMapping.virtualKey(code) {
-                let down = event.flags.contains(flag) && !remoteModifiers.contains(code)
-                if down { remoteModifiers.insert(code) } else { remoteModifiers.remove(code) }
-                guard transmit(["kind": "key", "vk": vk, "down": down]) else { return nil }
-            } else {
-                stop(reason: "此修飾鍵未支援，已切回本機")
-                return nil
-            }
-            return nil
-        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp:
-            let left = type == .leftMouseDown || type == .leftMouseUp
-            let down = type == .leftMouseDown || type == .rightMouseDown
-            _ = transmit(["kind": "button", "button": left ? "left" : "right", "down": down])
-            return nil
-        case .scrollWheel:
-            let continuous = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
-            if !continuous {
-                flushScroll(completing: true)
-                if tap == nil { return nil }
-            }
-            var x: Int64 = 0
-            var y: Int64 = 0
-            for (lineField, pointField, horizontal) in [
-                (CGEventField.scrollWheelEventDeltaAxis1, CGEventField.scrollWheelEventPointDeltaAxis1, false),
-                (.scrollWheelEventDeltaAxis2, .scrollWheelEventPointDeltaAxis2, true),
-            ] {
-                let delta = motionScale.scroll(
-                    horizontal: horizontal, continuous: continuous,
-                    points: Double(event.getIntegerValueField(pointField)),
-                    lines: event.getIntegerValueField(lineField), gain: tuning.scroll)
-                if continuous {
-                    if horizontal { x = delta } else { y = delta }
-                } else if delta != 0 && !transmit(["kind": "scroll", "horizontal": horizontal, "delta": delta]) {
-                    return nil
-                }
-            }
-            if continuous { scrollDelivery.append(x: x, y: y, at: ProcessInfo.processInfo.systemUptime) }
-            return nil
-        default: return pass
+            return true
+        case .consume: return true
+        case .unhandled: return false
         }
     }
+
+    private func sendKey(_ code: UInt16, down: Bool) {
+        guard let vk = KeyMapping.virtualKey(code) else {
+            stop(reason: "此按鍵尚未支援（鍵碼 \(code)），已切回本機")
+            return
+        }
+        if down { remoteKeys.insert(code) } else { remoteKeys.remove(code) }
+        _ = transmit(["kind": "key", "vk": vk, "down": down])
+    }
+
+    private func sendModifier(_ code: UInt16, flags: CGEventFlags) {
+        guard let flag = KeyMapping.modifierFlag(code), let vk = KeyMapping.virtualKey(code) else {
+            stop(reason: "此修飾鍵未支援，已切回本機")
+            return
+        }
+        let down = flags.contains(flag) && !remoteModifiers.contains(code)
+        if down { remoteModifiers.insert(code) } else { remoteModifiers.remove(code) }
+        _ = transmit(["kind": "key", "vk": vk, "down": down])
+    }
+
+    // MARK: - Scroll
+
+    private func sendScroll(_ event: CGEvent) {
+        let continuous = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
+        if !continuous {
+            flushScroll(completing: true)
+            if tap == nil { return }
+        }
+        var x: Int64 = 0
+        var y: Int64 = 0
+        for (lineField, pointField, horizontal) in [
+            (CGEventField.scrollWheelEventDeltaAxis1, CGEventField.scrollWheelEventPointDeltaAxis1, false),
+            (.scrollWheelEventDeltaAxis2, .scrollWheelEventPointDeltaAxis2, true),
+        ] {
+            let delta = motionScale.scroll(
+                horizontal: horizontal, continuous: continuous,
+                points: Double(event.getIntegerValueField(pointField)),
+                lines: event.getIntegerValueField(lineField), gain: tuning.scroll)
+            if continuous {
+                if horizontal { x = delta } else { y = delta }
+            } else if delta != 0 && !transmit(["kind": "scroll", "horizontal": horizontal, "delta": delta]) {
+                return
+            }
+        }
+        if continuous { scrollDelivery.append(x: x, y: y, at: ProcessInfo.processInfo.systemUptime) }
+    }
+
     private func flushScroll(completing: Bool = false) {
         guard remote, tap != nil else {
             scrollDelivery.reset()
