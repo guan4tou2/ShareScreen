@@ -3,7 +3,6 @@
 //! 契約：整合測試「注入 backend 用 recorder，不能實際操控系統」；
 //! 平台真實後端由 sharescreen-windows 實作此 trait。
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use sharescreen_protocol::MonitorInfo;
@@ -41,7 +40,7 @@ pub enum MouseButton {
 pub struct RecorderBackend {
     monitors: Vec<MonitorInfo>,
     events: Mutex<Vec<String>>,
-    release_failures_left: AtomicU64,
+    release_failures_left: Mutex<u64>,
 }
 
 impl RecorderBackend {
@@ -50,7 +49,7 @@ impl RecorderBackend {
         RecorderBackend {
             monitors,
             events: Mutex::new(Vec::new()),
-            release_failures_left: AtomicU64::new(0),
+            release_failures_left: Mutex::new(0),
         }
     }
 
@@ -69,7 +68,7 @@ impl RecorderBackend {
 
     /// 讓接下來 `n` 次 `release_all` 失敗（測 pending 重試）。
     pub fn fail_next_releases(&self, n: u64) {
-        self.release_failures_left.store(n, Ordering::SeqCst);
+        *self.release_failures_left.lock().unwrap() = n;
     }
 }
 
@@ -105,16 +104,12 @@ impl InputBackend for RecorderBackend {
         Ok(())
     }
     fn release_all(&self) -> Result<(), String> {
-        let should_fail = self
-            .release_failures_left
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| {
-                if v == 0 {
-                    None
-                } else {
-                    Some(v - 1)
-                }
-            })
-            .is_ok();
+        let should_fail = {
+            let mut remaining = self.release_failures_left.lock().unwrap();
+            let fail = *remaining > 0;
+            *remaining = remaining.saturating_sub(1);
+            fail
+        };
         if should_fail {
             self.record("release_failed");
             return Err("release-blocked".into());

@@ -100,6 +100,8 @@ fn main() {
         }
         native
             .cpp(true)
+            .std("c++17")
+            .flag_if_supported("/utf-8")
             .define(
                 "SHARESCREEN_APP_VERSION",
                 Some(format!("\"{app_version}-dev\"").as_str()),
@@ -139,4 +141,6 @@ fn main() {
     println!("cargo:rerun-if-changed=native/aspect_fit.hpp");
     println!("cargo:rerun-if-changed=native/cursor_overlay.hpp");
     println!("cargo:rerun-if-changed=native/manager.cpp");
+    println!("cargo:rerun-if-changed=native/edge_route.hpp");
+    println!("cargo:rerun-if-changed=native/role_switch.hpp");
 }
