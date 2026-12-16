@@ -327,12 +327,12 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_TIMER){
         refresh();
         if(checking_update){
-            auto message=field(call("{\\"op\\":\\"update_result\\"}"),"message");
+            auto message=field(call("{\"op\":\"update_result\"}"),"message");
             if(!message.empty()){
                 checking_update=false;
                 EnableWindow(check_update,TRUE);
                 SetWindowTextW(check_update,L"檢查更新…");
-                if(MessageBoxW(h,(wide(message)+L"\\n要開啟 GitHub 下載頁嗎？").c_str(),L"ShareScreen",MB_YESNO|MB_DEFBUTTON2)==IDYES)
+                if(MessageBoxW(h,(wide(message)+L"\n要開啟 GitHub 下載頁嗎？").c_str(),L"ShareScreen",MB_YESNO|MB_DEFBUTTON2)==IDYES)
                     ShellExecuteW(h,L"open",L"https://github.com/guan4tou2/ShareScreen/releases",nullptr,nullptr,SW_SHOWNORMAL);
             }
         }
@@ -361,7 +361,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             checking_update=true;
             EnableWindow(check_update,FALSE);
             SetWindowTextW(check_update,L"檢查中…");
-            call("{\\"op\\":\\"check_update\\"}");
+            call("{\"op\":\"check_update\"}");
             return 0;
         }
         if(!setup&&id>=40&&id<45){page=id-40;apply_view();refresh();return 0;}

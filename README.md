@@ -4,14 +4,14 @@ ShareScreen 讓 Mac 與 Windows 11 電腦共用鍵鼠。兩台電腦可使用相
 
 ## 目前能做什麼
 
-目前開發版本為 0.14.2。各項實機結果依下方驗收紀錄為準。
+目前開發版本見 [VERSION](VERSION)。各項實機結果依下方驗收紀錄為準。
 
 - **Windows 模式**：Mac 游標跨過螢幕邊界後，鍵盤與觸控板直接操作 Windows。已實機確認移動、點擊、打字、捲動、方向鍵與微軟注音切換。
 - **Mac 延伸模式**：所選的 Windows 螢幕顯示獨立的 Mac 桌面（預設 1920×1080／30 fps，保持比例置中）。已實機確認首幀、視窗拖曳、鍵鼠與持續捲動的清晰度。
 - **螢幕排列**：拖曳、吸附、縮放、命名、套用與保存。邏輯排列不修改 Windows 原生顯示設定。
 - **配對與安全**：六位一次性配對碼、mutual TLS 1.3、固定憑證；私鑰由 Keychain／DPAPI 保護。
 - **游標交接**：0.7.9 已錄製確認 Mac 主畫面與延伸畫面往返。0.9.2 新增 Windows → Mac 交接耗時，等待最新雙機複測。
-- **剪貼簿**：連線期間 Mac 與 Windows 共用純文字剪貼簿，兩端需 0.9.1 以上。建議兩端更新至 0.14.2。Windows 在同步停用時不讀文字，開啟時從目前序號開始，忙碌時會重試。
+- **剪貼簿**：連線期間 Mac 與 Windows 共用純文字剪貼簿，兩端需 0.9.1 以上。建議兩端更新至相同版本。Windows 在同步停用時不讀文字，開啟時從目前序號開始，忙碌時會重試。
 - **尚未支援**：非 PNG 圖片自動同步、音訊、大檔續傳、UAC／鎖定畫面控制。
 
 支援兩台電腦的連線，合計最多 8 個活動螢幕（Windows 最多 7 個）。Mac 的 Ctrl＋Option＋Escape 可緊急停止。
@@ -47,7 +47,9 @@ Windows 主控使用前景控制視窗或 F8 右側邊界。Mac 接收僅開放�
 
 ## 如何安裝
 
-兩端各下載一個對應的安裝檔。Mac 開啟 DMG，Windows x64 開啟 EXE。詳見 [雙端說明](docs/INSTALL_BOTH.txt)。
+從 [GitHub Releases](https://github.com/guan4tou2/ShareScreen/releases) 下載同版的兩份安裝檔。Mac 開啟 DMG，Windows x64 開啟 EXE。詳見 [雙端說明](docs/INSTALL_BOTH.txt)。
+
+可從 Mac 選單列或 Windows「設定」按「檢查更新」。私人版本查詢、安裝與回退方式見[更新指南](docs/RELEASE.md)。
 
 ## Windows 控制 Mac（0.11.0 實驗功能）
 
@@ -101,7 +103,7 @@ bash scripts/build_all.sh
 
 沿用 Cargo.lock、Rust、Xcode／Swift。verify 包含格式、clippy、Rust 與 Swift 測試；TLS 測試只使用 loopback 和 recorder，不注入系統鍵鼠。Mac 顯示偵測測試需要活動桌面；鎖定工作階段不可當成平台驗收成功。
 
-Windows 原生 MSVC 的建置與安裝包流程見 .github/workflows/ci.yml，CI 尚未推送或執行。Mac 交叉建置使用官方 LLVM-MinGW 與 x86_64-pc-windows-gnullvm，工具鏈預設放在 ~/Library/Caches/ShareScreen/toolchains/，可用 SHARESCREEN_LLVM_MINGW 指定其他位置。scripts/make_dev_identity.sh 建立本機自簽簽章身分，搭配 SHARESCREEN_MAC_SIGN_IDENTITY 與 SHARESCREEN_MAC_SIGN_LOCAL=1 讓新版保留 macOS 權限授權；這不是可散布的正式簽章。詳細證據見 [VALIDATION.md](docs/VALIDATION.md)。
+Windows 原生 MSVC 與 macOS 自動封裝流程見 [CI/CD](.github/workflows/ci.yml) 與[發版指南](docs/RELEASE.md)。Mac 交叉建置使用官方 LLVM-MinGW 與 x86_64-pc-windows-gnullvm，工具鏈預設放在 ~/Library/Caches/ShareScreen/toolchains/，可用 SHARESCREEN_LLVM_MINGW 指定其他位置。scripts/make_dev_identity.sh 建立本機自簽簽章身分，搭配 SHARESCREEN_MAC_SIGN_IDENTITY 與 SHARESCREEN_MAC_SIGN_LOCAL=1 讓新版保留 macOS 權限授權；這不是可散布的正式簽章。詳細證據見 [VALIDATION.md](docs/VALIDATION.md)。
 
 check_distribution 以唯讀方式掛載 DMG，核對整份 App、拖曳安裝捷徑、安裝說明、三處 Windows installer 與嵌入 payload 一致性，成功後產生 dist/verification.json 與 dist/SHA256SUMS。這不會安裝、啟動程式或授予權限，也不能替代 Windows 原生安裝與雙機驗收。
 
