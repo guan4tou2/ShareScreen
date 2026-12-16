@@ -41,7 +41,7 @@ mod native {
                 let uninstall = UNINSTALL_MODE.get().copied().unwrap_or(false);
                 Ok(
                     json!({"state_label":if uninstall {"解除安裝 ShareScreen"} else if installed {"更新 ShareScreen"} else {"安裝 ShareScreen"},
-                    "details":format!("版本：{}-dev\n安裝位置：{}\n{}更新保留配對與排列；不需管理員權限。",
+                    "details":format!("版本：{}\n安裝位置：{}\n{}更新保留配對與排列；不需管理員權限。",
                         env!("SHARESCREEN_APP_VERSION"),root.display(),
                         if uninstall {"--uninstall 模式：只移除程式與解除安裝登記，配對資料與其他檔案保留。\n"} else if installed {"偵測到已安裝，可更新。\n"} else {""}),
                     "installed":installed,"uninstall_mode":uninstall,"busy":busy()}),

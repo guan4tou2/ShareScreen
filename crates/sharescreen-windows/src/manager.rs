@@ -196,7 +196,16 @@ fn start(clipboard_only: bool, images: bool) -> Result<(), String> {
 fn action(value: Value) -> Result<Value, String> {
     let state = STATE.get().ok_or("controller not ready")?;
     let text = |key: &str| value[key].as_str().ok_or_else(|| format!("missing {key}"));
+    static UPDATE: Mutex<Option<String>> = Mutex::new(None);
     match text("op")? {
+        "check_update" => {
+            std::thread::spawn(|| {
+                let result = sharescreen_session::updates::check();
+                *UPDATE.lock().unwrap() = Some(result);
+            });
+            Ok(json!({}))
+        }
+        "update_result" => Ok(json!({"message":UPDATE.lock().unwrap().take()})),
         "file_send" | "file_save" => {
             let worker = state.worker.lock().map_err(|_| "無法確認共享狀態")?;
             let mut child = worker
@@ -278,7 +287,7 @@ fn action(value: Value) -> Result<Value, String> {
                 output["out_peer"] = json!(out.selected);
             }
             output["details"] = json!(format!(
-                "版本：{}-dev\n{}",
+                "版本：{}\n{}",
                 env!("SHARESCREEN_APP_VERSION"),
                 output["details"].as_str().unwrap_or("")
             ));

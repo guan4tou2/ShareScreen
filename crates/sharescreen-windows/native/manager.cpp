@@ -81,6 +81,8 @@ static void change_role(const std::string& command){
     pending_role=command;switching.begin(GetTickCount64());
     set(notice,"正在釋放目前控制，完成後自動切換。按停止可取消。");
 }
+static HWND check_update;
+static bool checking_update=false;
 static HWND pages[5],image_opt,transfer_state,screen_info,home_help,settings_help;
 static bool contains(const std::vector<HWND>& group, HWND c){
     return std::find(group.begin(),group.end(),c)!=group.end();
@@ -111,7 +113,7 @@ static void apply_view(){
     show(screen_info,page==1);
     show(home_help,page==0);
     show(diag_edit,diag);
-    show(startup,page==3);show(image_opt,page==3);show(settings_help,page==3);
+    show(startup,page==3);show(image_opt,page==3);show(settings_help,page==3);show(check_update,page==3);
     show(transfer_state,page==3||page==0);
     SetWindowTextW(view_toggle,advanced?L"收起憑證與撤銷信任":L"憑證與撤銷信任");
     relayout();InvalidateRect(window,nullptr,TRUE);
@@ -258,6 +260,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         home_help=control(L"STATIC",L"主控其他電腦  ·  輸入對方位址。首次配對請先在接收端顯示配對碼。",0,20,174,720,26,0,SS_NOPREFIX);
         screen_info=control(L"EDIT",L"",0,20,190,720,220,0,ES_READONLY|ES_MULTILINE|WS_VSCROLL|WS_TABSTOP);
         image_opt=control(L"BUTTON",L"本次共享允許自動同步 PNG（需 Mac 同意，最多 4 MiB）",32,20,225,690,32,0,WS_TABSTOP|BS_AUTOCHECKBOX);
+        check_update=control(L"BUTTON",L"檢查更新…",33,20,366,175,34,0,WS_TABSTOP);
         settings_help=control(L"STATIC",L"請在開始共享前選擇圖片同步。只有新複製的 PNG 會傳送。\r\nWindows 主控時可在控制視窗按 F8 切換右側邊界模式，Esc 立即返回。",0,20,282,720,85,0,SS_NOPREFIX);
         transfer_state=control(L"STATIC",L"",0,20,416,720,42,0,SS_NOPREFIX);
         // 主要動作
@@ -321,7 +324,20 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     }
     if(msg==WM_SIZE){if(wp!=SIZE_MINIMIZED)relayout();DefWindowProcW(h,msg,wp,lp);return 0;}
     if(msg==WM_DPICHANGED){UINT nd=HIWORD(wp);if(nd){dpi=nd;update_fonts();relayout();if(lp){auto rect=(RECT*)lp;SetWindowPos(h,nullptr,rect->left,rect->top,rect->right-rect->left,rect->bottom-rect->top,SWP_NOZORDER|SWP_NOACTIVATE);}}return 0;}
-    if(msg==WM_TIMER){refresh();return 0;}
+    if(msg==WM_TIMER){
+        refresh();
+        if(checking_update){
+            auto message=field(call("{\\"op\\":\\"update_result\\"}"),"message");
+            if(!message.empty()){
+                checking_update=false;
+                EnableWindow(check_update,TRUE);
+                SetWindowTextW(check_update,L"檢查更新…");
+                if(MessageBoxW(h,(wide(message)+L"\\n要開啟 GitHub 下載頁嗎？").c_str(),L"ShareScreen",MB_YESNO|MB_DEFBUTTON2)==IDYES)
+                    ShellExecuteW(h,L"open",L"https://github.com/guan4tou2/ShareScreen/releases",nullptr,nullptr,SW_SHOWNORMAL);
+            }
+        }
+        return 0;
+    }
     if(msg==WM_APP+1){if(lp==WM_LBUTTONDBLCLK||lp==WM_LBUTTONUP){ShowWindow(h,SW_RESTORE);SetForegroundWindow(h);}if(lp==WM_RBUTTONUP){POINT p;GetCursorPos(&p);auto menu=CreatePopupMenu();AppendMenuW(menu,MF_STRING,20,L"開啟 ShareScreen");AppendMenuW(menu,MF_STRING,2,L"停止並釋放輸入");AppendMenuW(menu,MF_STRING,11,L"離開");SetForegroundWindow(h);int selected=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,h,nullptr);DestroyMenu(menu);if(selected==20){ShowWindow(h,SW_RESTORE);SetForegroundWindow(h);}else if(selected)SendMessageW(h,WM_COMMAND,selected,0);}return 0;}
     if(msg==WM_APP+2){ // 背景安裝／解除安裝／開啟完成（或失敗）；指標由此唯一接收點釋放
         auto* p=(Pending*)lp;std::string reply=p?p->result:std::string();delete p;
@@ -341,6 +357,13 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         return 0;
     }
     if(msg==WM_COMMAND){int id=LOWORD(wp);if(HIWORD(wp)!=BN_CLICKED&&id!=11&&id!=2)return 0;
+        if(!setup&&id==33&&!checking_update){
+            checking_update=true;
+            EnableWindow(check_update,FALSE);
+            SetWindowTextW(check_update,L"檢查中…");
+            call("{\\"op\\":\\"check_update\\"}");
+            return 0;
+        }
         if(!setup&&id>=40&&id<45){page=id-40;apply_view();refresh();return 0;}
         if(!setup&&(id==1||id==24)){
             std::string operation=id==1?"start":"start_text";

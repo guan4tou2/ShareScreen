@@ -11,6 +11,13 @@ fn main() {
         "invalid app version"
     );
     println!("cargo:rerun-if-changed={}", version_file.display());
+    println!("cargo:rerun-if-env-changed=SHARESCREEN_STABLE");
+    let suffix = if std::env::var("SHARESCREEN_STABLE").as_deref() == Ok("1") {
+        ""
+    } else {
+        "-dev"
+    };
+    let app_version = format!("{app_version}{suffix}");
     println!("cargo:rustc-env=SHARESCREEN_APP_VERSION={app_version}");
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let mut source = String::from("const PAYLOAD:&[(&str,&[u8])]=&[\n");
@@ -104,7 +111,7 @@ fn main() {
             .flag_if_supported("/utf-8")
             .define(
                 "SHARESCREEN_APP_VERSION",
-                Some(format!("\"{app_version}-dev\"").as_str()),
+                Some(format!("\"{app_version}\"").as_str()),
             )
             .static_crt(true)
             .file("native/controller.cpp")

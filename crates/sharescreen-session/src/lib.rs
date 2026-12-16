@@ -45,3 +45,4 @@ pub mod diagnostics;
 pub mod link_probe;
 pub mod pairing;
 pub mod pairing_ffi;
+pub mod updates;

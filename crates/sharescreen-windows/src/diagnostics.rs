@@ -23,7 +23,7 @@ pub struct Context<'a> {
 pub fn summary(context: Context<'_>) -> String {
     let mut lines = vec![
         "ShareScreen Windows 診斷摘要".into(),
-        format!("版本：{}-dev", env!("SHARESCREEN_APP_VERSION")),
+        format!("版本：{}", env!("SHARESCREEN_APP_VERSION")),
         format!(
             "配對：{}",
             if context.paired {

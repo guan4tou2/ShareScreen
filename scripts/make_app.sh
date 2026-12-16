@@ -4,6 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export MACOSX_DEPLOYMENT_TARGET=13.0
+if [[ "${SHARESCREEN_STABLE:-0}" == 1 ]]; then
+  [[ "${SHARESCREEN_MAC_SIGN_IDENTITY:-}" == "Developer ID Application:"* && "${SHARESCREEN_MAC_SIGN_LOCAL:-0}" != 1 ]] || exit 1
+fi
 # Do not silently replace a signed development build with an ad-hoc build.
 if [[ -z "${SHARESCREEN_MAC_SIGN_IDENTITY:-}" && -d dist/ShareScreen.app ]]; then
   prior="$(codesign -dv --verbose=4 dist/ShareScreen.app 2>&1 || true)"
@@ -60,14 +63,14 @@ PLIST
 
 python3 - "$APP/Contents/Info.plist" <<'PY'
 from pathlib import Path
-import plistlib, re, sys
+import os, plistlib, re, sys
 version = Path('../../VERSION').read_text().strip()
 if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
     raise SystemExit('Invalid VERSION')
 path = Path(sys.argv[1])
 info = plistlib.loads(path.read_bytes())
 info['CFBundleShortVersionString'] = version
-info['CFBundleVersion'] = version + '-dev'
+info['CFBundleVersion'] = version if os.environ.get('SHARESCREEN_STABLE') == '1' else version + '-dev'
 path.write_bytes(plistlib.dumps(info))
 PY
 

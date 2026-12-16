@@ -54,7 +54,7 @@ def main():
         info = plistlib.load(source)
     expected_version = (ROOT / "VERSION").read_text().strip()
     require(info["CFBundleShortVersionString"] == expected_version
-            and info["CFBundleVersion"] == expected_version + "-dev",
+            and info["CFBundleVersion"] == expected_version + ("" if os.getenv("SHARESCREEN_STABLE") == "1" else "-dev"),
             "Mac app does not match VERSION; rebuild both packages")
     require(info["CFBundleVersion"].startswith(info["CFBundleShortVersionString"]),
             "Inconsistent Mac version metadata")
@@ -63,17 +63,19 @@ def main():
 
     payload_root = DIST / "windows"
     payload = manifest(payload_root)
-    require({"ShareScreenAgent.exe", "libunwind.dll", "VERSION.txt"} | GUIDES <= payload.keys(),
+    msvc = os.getenv("SHARESCREEN_WINDOWS_TOOLCHAIN") == "msvc"
+    runtimes = set() if msvc else {"libunwind.dll"}
+    notices = set() if msvc else {"licenses/LLVM-MinGW-LICENSE.txt", "licenses/MinGW-runtime-COPYING.txt"}
+    require(runtimes | {"ShareScreenAgent.exe", "VERSION.txt"} | GUIDES <= payload.keys(),
             "Windows payload is missing an executable, runtime or guide")
     require((payload_root / "VERSION.txt").read_text().strip() == expected_version,
             "Windows payload does not match VERSION")
     require((app / "Contents/Resources/Windows/VERSION.txt").read_text().strip() == expected_version,
             "Bundled Windows version does not match the app")
-    require({"licenses/LLVM-MinGW-LICENSE.txt", "licenses/MinGW-runtime-COPYING.txt",
-             "licenses/RUST-DEPENDENCIES.md"} <= payload.keys(),
+    require(notices | {"licenses/RUST-DEPENDENCIES.md"} <= payload.keys(),
             "Windows payload is missing required dependency notices")
     for name in payload:
-        require(name in {"ShareScreenAgent.exe", "libunwind.dll", "VERSION.txt"} | GUIDES
+        require(name in runtimes | {"ShareScreenAgent.exe", "VERSION.txt"} | GUIDES
                 or name.startswith("licenses/"), f"Unexpected Windows payload: {name}")
         require("symlink" not in payload[name], f"Payload symlink: {name}")
     for name in GUIDES:

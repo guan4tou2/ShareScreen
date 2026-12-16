@@ -91,13 +91,5 @@ pub extern "C" fn ss_demo_displayset() -> *mut c_char {
     to_c(payload.to_string())
 }
 
-/// 釋放 FFI 字串。
-///
-/// # Safety
-/// `ptr` 必須由本 crate 的 FFI 以 `into_raw` 返回（或 null）。
-#[no_mangle]
-pub unsafe extern "C" fn ss_string_free(ptr: *mut c_char) {
-    if !ptr.is_null() {
-        drop(std::ffi::CString::from_raw(ptr));
-    }
-}
+// The Swift app links both archives. Export a single CString destructor.
+pub use sharescreen_core::ffi::ss_string_free;

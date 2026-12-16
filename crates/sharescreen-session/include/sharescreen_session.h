@@ -88,6 +88,7 @@ void ss_session_stop(ss_session_handle_t* handle);
 void ss_session_free(ss_session_handle_t* handle);
 
 /* 釋放本 crate 回傳之字串。NULL 安全。 */
+char* ss_check_updates(void);
 void ss_session_string_free(char* pointer);
 
 #ifdef __cplusplus
