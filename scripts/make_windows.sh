@@ -25,9 +25,6 @@ python3 scripts/collect_licenses.py dist/windows/licenses x86_64-pc-windows-gnul
 cp docs/QUICK_START.md docs/CONNECTION_DETECTION.md docs/HARDWARE_ACCEPTANCE.md docs/PAIRING.md docs/INSTALLATION.md dist/windows/
 cp VERSION dist/windows/VERSION.txt
 python3 scripts/check_windows_imports.py "$toolchain/bin/llvm-objdump" dist/windows/ShareScreenAgent.exe
-rm -f dist/ShareScreenAgent-Windows-x64.zip
-(cd dist/windows && zip -qr ../ShareScreenAgent-Windows-x64.zip ShareScreenAgent.exe libunwind.dll VERSION.txt licenses QUICK_START.md CONNECTION_DETECTION.md HARDWARE_ACCEPTANCE.md PAIRING.md INSTALLATION.md)
-echo "Produced dist/ShareScreenAgent-Windows-x64.zip (EXE + required runtime + notices). Windows execution remains a hardware acceptance step."
 # Embed only the packaged public program files, and link the installer runtime statically.
 export SHARESCREEN_SETUP_PAYLOAD="$(pwd)/dist/windows"
 cargo rustc --locked --release -p sharescreen-windows --bin sharescreen-setup --target x86_64-pc-windows-gnullvm -- -C link-arg=-static

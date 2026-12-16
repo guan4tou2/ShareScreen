@@ -35,7 +35,7 @@ pub extern "C" fn ss_session_clear_cached_secrets() {
 }
 
 /// 回傳字串一律由呼叫方以 `ss_session_string_free` 釋放。
-fn to_c(json: String) -> *mut c_char {
+pub(crate) fn to_c(json: String) -> *mut c_char {
     match CString::new(json) {
         Ok(c) => c.into_raw(),
         Err(_) => std::ptr::null_mut(),
@@ -156,6 +156,57 @@ pub unsafe extern "C" fn ss_session_connect(
     directory: *const c_char,
     address: *const c_char,
 ) -> *mut SessionInner {
+    unsafe { ss_session_connect_mode(directory, address, 0) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_connect_mode(
+    directory: *const c_char,
+    address: *const c_char,
+    clipboard_only: i32,
+) -> *mut SessionInner {
+    unsafe { connect_mode(directory, address, clipboard_only != 0, None) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ss_receive_input(
+    directory: *const c_char,
+    address: *const c_char,
+    peer: *const c_char,
+    width: u32,
+    height: u32,
+) -> *mut SessionInner {
+    let Some(fp) = opt_str(peer).and_then(crate::trust::hex_to_32) else {
+        return std::ptr::null_mut();
+    };
+    unsafe { connect_mode(directory, address, false, Some((fp, width, height))) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ss_receive_events(handle: *mut SessionInner) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let inner = inner_of(handle);
+    if inner.is_breaking_down() {
+        return std::ptr::null_mut();
+    }
+    let Some(queue) = inner.reverse_queue.get() else {
+        return std::ptr::null_mut();
+    };
+    let events = queue.drain();
+    if events.is_empty() {
+        return std::ptr::null_mut();
+    }
+    to_c(serde_json::to_string(&events).unwrap())
+}
+
+unsafe fn connect_mode(
+    directory: *const c_char,
+    address: *const c_char,
+    clipboard_only: bool,
+    target: Option<([u8; 32], u32, u32)>,
+) -> *mut SessionInner {
     let Some(dir) = (unsafe { opt_str(directory) }) else {
         return std::ptr::null_mut();
     };
@@ -174,8 +225,31 @@ pub unsafe extern "C" fn ss_session_connect(
     if pins.is_empty() {
         return std::ptr::null_mut();
     }
-    match crate::client::connect(identity, pins, address, SessionLimits::default()) {
+    let mut limits = SessionLimits {
+        clipboard_only,
+        ..Default::default()
+    };
+    let mut pins = pins;
+    let queue = Arc::new(crate::reverse::Queue::default());
+    if let Some((fp, w, h)) = target {
+        pins.retain(|p| p == &fp);
+        if pins.is_empty() {
+            return std::ptr::null_mut();
+        }
+        limits.receive_target = Some((w, h, queue.clone()));
+        let path = PathBuf::from(dir);
+        limits.environment_check = Some(Arc::new(move || {
+            let valid = TrustStore::open(&path)
+                .and_then(|s| s.pinned_leaf_fingerprints())
+                .is_ok_and(|p| p.contains(&fp));
+            (!valid).then(|| crate::session::EnvironmentIssue::Other("peer-revoked".into()))
+        }));
+    }
+    match crate::client::connect(identity, pins, address, limits) {
         Ok(inner) => {
+            if target.is_some() {
+                let _ = inner.reverse_queue.set(queue);
+            }
             *inner.local_poll.lock().unwrap() = Some(std::time::Instant::now());
             Arc::into_raw(inner) as *mut SessionInner
         }
@@ -256,6 +330,30 @@ pub unsafe extern "C" fn ss_session_string_free(pointer: *mut c_char) {
     }
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn ss_prepare_profile(
+    handle: *mut SessionInner,
+    monitor: *const c_char,
+    width: u32,
+    height: u32,
+    fps: u32,
+    hevc: i32,
+) -> *mut c_char {
+    if handle.is_null() {
+        return fail("null-handle");
+    }
+    let Some(id) = opt_str(monitor) else {
+        return fail("null-monitor");
+    };
+    match crate::video::prepare_profile(
+        &inner_of(handle),
+        id.into(),
+        (width, height, fps, hevc != 0),
+    ) {
+        Ok(id) => to_c(json!({"ok":true,"stream_id":id}).to_string()),
+        Err(e) => fail(&e.to_string()),
+    }
+}
 #[no_mangle]
 pub unsafe extern "C" fn ss_stream_prepare(
     handle: *mut SessionInner,
@@ -418,7 +516,11 @@ pub unsafe extern "C" fn ss_video_sender_frame(
     sender
         .inner
         .video
-        .submit(frame, std::slice::from_raw_parts(data, length).to_vec())
+        .submit_for(
+            sender.stream,
+            frame,
+            std::slice::from_raw_parts(data, length).to_vec(),
+        )
         .is_ok()
         .into()
 }
@@ -518,4 +620,46 @@ pub unsafe extern "C" fn ss_discovery_probe_start(
         *output.lock().unwrap() = Some(reply);
     });
     Box::into_raw(Box::new(LinkProbeHandle { result, task })).cast()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ss_attachment_offer(
+    handle: *mut SessionInner,
+    wire: *const c_char,
+) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    let Some(value) = opt_str(wire) else { return 0 };
+    let inner = inner_of(handle);
+    (inner.clipboard.active(false)
+        && crate::clipboard::modern(&inner)
+        && inner.clipboard.attachments.offer(value.to_owned()))
+    .into()
+}
+#[no_mangle]
+pub unsafe extern "C" fn ss_attachment_take(handle: *mut SessionInner) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    inner_of(handle)
+        .clipboard
+        .attachments
+        .take()
+        .map_or(std::ptr::null_mut(), to_c)
+}
+#[no_mangle]
+pub unsafe extern "C" fn ss_image_sync(handle: *mut SessionInner, enabled: i32) -> i32 {
+    if handle.is_null() {
+        return 0;
+    }
+    let inner = inner_of(handle);
+    (inner.clipboard.active(false)
+        && crate::clipboard::modern(&inner)
+        && inner
+            .try_enqueue(sharescreen_protocol::ControlMsg::AttachmentMode {
+                images: enabled != 0,
+            })
+            .is_ok())
+    .into()
 }

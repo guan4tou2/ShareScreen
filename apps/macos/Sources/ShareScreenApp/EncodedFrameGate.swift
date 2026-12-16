@@ -24,6 +24,11 @@ final class EncodedFrameGate {
     private var events: [Event] = []
     init(clock: @escaping () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }) { self.clock = clock }
     static func isFresh(_ ageMS: Double) -> Bool { ageMS.isFinite && ageMS >= 0 && ageMS <= 150 }
+    // A static desktop may only yield one complete buffer. A cold encoder
+    // may take longer than the steady-state latency budget on that one IDR.
+    static func accepts(_ ageMS: Double, first: Bool) -> Bool {
+        isFresh(ageMS) || (first && ageMS.isFinite && ageMS >= 0 && ageMS <= 2000)
+    }
     private func record(_ kind: Int, delay: Double = 0) {
         let now = clock()
         events.removeAll { now >= $0.time && now - $0.time > 2_000_000_000 }

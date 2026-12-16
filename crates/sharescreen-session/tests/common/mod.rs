@@ -173,6 +173,8 @@ pub async fn raw_tls_handshaken(
         generation: nonce,
         seq: 1,
         payload: ControlMsg::Hello {
+            roles: None,
+            input_target: None,
             network_diagnostics: false,
             public_id: mac.fp_hex.clone(),
             app_version: "test".into(),

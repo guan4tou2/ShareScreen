@@ -96,6 +96,8 @@ mod runtime {
     async fn auto_service(
         dir: PathBuf,
         supervised: bool,
+        clipboard_only: bool,
+        images: bool,
     ) -> Result<(), Box<dyn std::error::Error>> {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::time::Duration;
@@ -107,12 +109,23 @@ mod runtime {
             Identity::load(&dir, sharescreen_session::store::default_store())?.fingerprint_hex;
         let broker = Arc::new(Broker::start()?);
         let quitting = Arc::new(AtomicBool::new(false));
+        let board = Arc::new(sharescreen_windows::clipboard::WindowsClipboard::new(
+            images,
+        ));
         if supervised {
+            let commands = board.clone();
             let stop = quitting.clone();
             std::thread::spawn(move || {
-                use std::io::Read;
-                let mut byte = [0u8; 1];
-                let _ = std::io::stdin().read(&mut byte);
+                use std::io::BufRead;
+                for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                    if line == "stop" {
+                        break;
+                    }
+                    if let Ok(request) = serde_json::from_str::<serde_json::Value>(&line) {
+                        let message = commands.command(&request).unwrap_or_else(|e| e);
+                        println!("{}", serde_json::json!({"file_notice":message}));
+                    }
+                }
                 stop.store(true, Ordering::SeqCst);
             });
         }
@@ -148,6 +161,8 @@ mod runtime {
             let connected = Arc::new(std::sync::Mutex::new(None::<String>));
             let observed = connected.clone();
             let limits = SessionLimits {
+                clipboard_only,
+                open_controller: Some(Arc::new(sharescreen_windows::controller::open)),
                 status_observer: Some(Arc::new(move |status| {
                     *observed.lock().unwrap() = Some(status);
                 })),
@@ -155,9 +170,7 @@ mod runtime {
                     sharescreen_windows::network::inventory(&net_binds)
                 })),
                 environment_check: Some(Arc::new(move || environment_inventory(&watched))),
-                clipboard: Some(Arc::new(
-                    sharescreen_windows::clipboard::WindowsClipboard::default(),
-                )),
+                clipboard: Some(board.clone()),
                 ..Default::default()
             };
             let server = AgentServer {
@@ -210,6 +223,7 @@ mod runtime {
             let pulse_broker = broker.clone();
             let stop = quitting.clone();
             let monitor_snapshot = monitors.clone();
+            let mailbox = board.clone();
             let pulse = tokio::spawn(async move {
                 let mut timer = tokio::time::interval(Duration::from_millis(500));
                 loop {
@@ -233,13 +247,20 @@ mod runtime {
                         .unwrap()
                         .clone()
                         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+                    let (session, receipt, png) = mailbox.status();
                     let paired = status.as_ref().is_some_and(|s| s["state"] == "connected");
+                    let reverse = status
+                        .as_ref()
+                        .is_some_and(|s| s["roles"]["send_input"] == true);
+                    let text_only = status.as_ref().is_some_and(|s| {
+                        s["roles"]["receive_input"] == false && s["roles"]["text"] == true
+                    });
                     let mac_mode = status
                         .as_ref()
                         .is_some_and(|s| s["video"]["phase"] == "active");
                     println!(
                         "{}",
-                        serde_json::json!({"state_label":if paired {if mac_mode{"已連線 · 所選螢幕顯示 Mac 延伸桌面"}else{"已連線 · Windows 模式"}}else{"已啟動 · 等待已配對 Mac"},"details":format!("可用位址：{}\nWindows 螢幕：{}\n{}",next.iter().map(ToString::to_string).collect::<Vec<_>>().join("、"),monitor_snapshot.iter().map(|m|format!("{} {}×{} · {}",m.name,m.width,m.height,m.connector.as_deref().unwrap_or("連接類型未確認"))).collect::<Vec<_>>().join("、"),if paired{"遠端輸入由獨立監視程序保護；本機可停止共享。"}else{"在 Mac 尋找 Windows，或使用上面的位址連線。"})})
+                        serde_json::json!({"session":session,"receipt":receipt,"png":png,"transfer":paired && status.as_ref().is_some_and(|s|s["clipboard_active"]==true && s["peer_app_version"].as_str().is_some_and(|v|v.starts_with("0.14."))),"state_label":if paired {if reverse{"已連線 · Windows 主控 Mac"}else if text_only{"已連線 · 僅剪貼簿"}else if mac_mode{"已連線 · 所選螢幕顯示 Mac 延伸桌面"}else{"已連線 · Windows 模式"}}else if clipboard_only{"僅剪貼簿 · 等待 Mac"}else{"已啟動 · 等待已配對 Mac"},"details":format!("可用位址：{}\nWindows 螢幕：{}\n{}",next.iter().map(ToString::to_string).collect::<Vec<_>>().join("、"),monitor_snapshot.iter().map(|m|format!("{} {}×{} · {}",m.name,m.width,m.height,m.connector.as_deref().unwrap_or("連接類型未確認"))).collect::<Vec<_>>().join("、"),if paired && reverse{"請在控制視窗按一下開始，Esc 暫停，關閉視窗結束。"}else if paired && text_only{"本次僅啟用剪貼簿模式，鍵鼠和畫面接收已停用。"}else if paired{"Mac 主控 · Windows 接收鍵鼠；本機可停止共享。"}else{"在 Mac 尋找 Windows，或使用上面的位址連線。"})})
                     );
                 }
             });
@@ -293,7 +314,7 @@ mod runtime {
         let command = args.first().map(String::as_str).unwrap_or("gui");
         match command {
             "gui" | "--background" => {sharescreen_windows::manager::run(dir,command=="--background")?;}
-            "serve-auto" => {auto_service(dir,args.iter().any(|v|v=="--supervised")).await?;}
+            "serve-auto" => {auto_service(dir,args.iter().any(|v|v=="--supervised"),args.iter().any(|v|v=="--clipboard-only"),args.iter().any(|v|v=="--images")).await?;}
 
             "init" => {
                 if args.len()!=1 {return Err("usage: ShareScreenAgent init".into());}

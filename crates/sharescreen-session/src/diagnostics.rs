@@ -253,6 +253,7 @@ mod tests {
             cursor_painted_hz_milli: 60_000,
             cursor_latency_us: 4000,
             cursor_latency_max_us: 21_000,
+            gpu_presenting: None,
         };
         let token = d.ping().unwrap();
         d.pong_with_video(token + 1, None, Some(sample.clone()))

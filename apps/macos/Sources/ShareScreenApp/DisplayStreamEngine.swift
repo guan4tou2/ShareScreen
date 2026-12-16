@@ -6,6 +6,27 @@ import VirtualDisplayBridge
 
 /// One native virtual display, one capture/encoder lifetime. Never captures the Mac main screen.
 final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
+    var profile = StreamProfile() {
+        didSet {
+            rateControl = RateControl()
+            targetRate = profile.bitrate
+        }
+    }
+    private var rateControl = RateControl()
+    private(set) var targetRate = StreamProfile().bitrate
+    func adapt(rtt: Double?, performance: EncodedFrameGate.Snapshot) {
+        guard profile.adaptive else { return }
+        let next = rateControl.target(
+            base: profile.bitrate, current: targetRate, rtt: rtt, sent: performance.sentFPS,
+            dropped: performance.droppedFPS)
+        guard next != targetRate else { return }
+        if let encoder,
+            VTSessionSetProperty(encoder, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: next))
+                == noErr
+        {
+            targetRate = next
+        }
+    }
     private var displayHandle: UnsafeMutableRawPointer?
     private(set) var displayID: CGDirectDisplayID = 0
     /// Native origin that matches the logical arrangement; set before `start()`.
@@ -69,7 +90,10 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         var id: UInt32 = 0
         var error = [CChar](repeating: 0, count: 256)
-        guard let handle = ss_virtual_create(1920, 1080, &id, &error, error.count) else {
+        guard
+            let handle = ss_virtual_create(
+                UInt32(profile.width), UInt32(profile.height), UInt32(profile.fps), &id, &error, error.count)
+        else {
             throw StreamError.message("無法建立虛擬螢幕：" + String(cString: error))
         }
         displayHandle = handle
@@ -115,7 +139,7 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         placement = !honoured ? "system" : (alignedOrigin != nil ? "aligned" : "detached")
         CGWarpMouseCursorPosition(CGPoint(x: main.midX, y: main.midY))
     }
-    func start() async throws {
+    @MainActor func start() async throws {
         guard displayID != 0 else { throw StreamError.message("虛擬螢幕尚未建立") }
         let generation = currentEpoch()
         let identifier = displayID
@@ -139,9 +163,14 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             )
         }
         try placeVirtualDisplay()
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        guard generation == currentEpoch(), identifier == displayID else { throw StreamError.message("已取消舊串流請求") }
-        guard let display = content.displays.first(where: { $0.displayID == identifier }) else {
+        // CoreGraphics and ScreenCaptureKit publish the new display independently.
+        let found = try await VirtualDisplayRegistration.lookup(
+            current: { self.currentEpoch() == generation && self.displayID == identifier },
+            read: {
+                let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+                return content.displays.first { $0.displayID == identifier }
+            }, delay: { try await Task.sleep(nanoseconds: 100_000_000) })
+        guard let display = found else {
             throw StreamError.message("系統未回報新虛擬螢幕，已取消切換")
         }
         guard generation == currentEpoch(), identifier == displayID,
@@ -151,9 +180,9 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         else { throw StreamError.message("延伸螢幕狀態已改變，已拒絕擷取") }
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let config = SCStreamConfiguration()
-        config.width = 1920
-        config.height = 1080
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+        config.width = profile.width
+        config.height = profile.height
+        config.minimumFrameInterval = CMTime(value: 1, timescale: Int32(profile.fps))
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.colorMatrix = kCVImageBufferYCbCrMatrix_ITU_R_709_2
         config.queueDepth = 3
@@ -162,10 +191,12 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         var session: VTCompressionSession?
         let result = VTCompressionSessionCreate(
-            allocator: kCFAllocatorDefault, width: 1920, height: 1080, codecType: kCMVideoCodecType_H264,
+            allocator: kCFAllocatorDefault, width: Int32(profile.width), height: Int32(profile.height),
+            codecType: profile.hevc ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264,
             encoderSpecification: [
                 kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: true,
-                kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true,
+                kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: profile.hevc,
+                kVTVideoEncoderSpecification_EnableLowLatencyRateControl: !profile.hevc,
             ] as CFDictionary,
             imageBufferAttributes: nil, compressedDataAllocator: nil,
             outputCallback: { ref, frameRef, status, flags, sample in
@@ -175,17 +206,19 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
                     finished.ticket.generation == engine.currentEpoch()
                 else { return }
                 let generation = finished.ticket.generation
-                if status == noErr && (flags.contains(.frameDropped) || !EncodedFrameGate.isFresh(finished.ageMS)) {
+                if status == noErr
+                    && (flags.contains(.frameDropped) || !engine.acceptsFrame(generation, ageMS: finished.ageMS))
+                {
                     engine.frameGate.recordResult(sent: false, ageMS: finished.ageMS)
                     return
                 }
                 guard status == noErr, let sample else {
-                    engine.fail("H.264 編碼失敗")
+                    engine.fail("視訊編碼失敗", generation: generation)
                     return
                 }
                 engine.encoded(sample, generation: generation, ageMS: finished.ageMS)
             }, refcon: Unmanaged.passUnretained(self).toOpaque(), compressionSessionOut: &session)
-        guard result == noErr, let session else { throw StreamError.message("無法建立 H.264 編碼器") }
+        guard result == noErr, let session else { throw StreamError.message("無法建立 視訊編碼器") }
         encoder = session
         for (key, value) in [
             (kVTCompressionPropertyKey_RealTime, kCFBooleanTrue as CFTypeRef),
@@ -193,19 +226,22 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: 1)),
             // Every packet is an independent IDR. Preserve desktop text during
             // motion rather than applying a video-oriented 12 Mbps budget.
-            (kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: 48_000_000)),
-            (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: 30)),
+            (kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: profile.bitrate)),
+            (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: profile.fps)),
             (kVTCompressionPropertyKey_ColorPrimaries, kCMFormatDescriptionColorPrimaries_ITU_R_709_2 as CFTypeRef),
             (kVTCompressionPropertyKey_TransferFunction, kCMFormatDescriptionTransferFunction_ITU_R_709_2 as CFTypeRef),
             (kVTCompressionPropertyKey_YCbCrMatrix, kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2 as CFTypeRef),
-            (kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel as CFTypeRef),
+            (
+                kVTCompressionPropertyKey_ProfileLevel,
+                (profile.hevc ? kVTProfileLevel_HEVC_Main_AutoLevel : kVTProfileLevel_H264_High_AutoLevel) as CFTypeRef
+            ),
         ] {
             guard VTSessionSetProperty(session, key: key, value: value) == noErr else {
-                throw StreamError.message("無法設定 H.264 編碼參數")
+                throw StreamError.message("無法設定 視訊編碼參數")
             }
         }
         guard VTCompressionSessionPrepareToEncodeFrames(session) == noErr else {
-            throw StreamError.message("無法準備 H.264 編碼器")
+            throw StreamError.message("無法準備 視訊編碼器")
         }
         enable()
         setCapture(stream)
@@ -214,6 +250,11 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             try? await stream.stopCapture()
             throw StreamError.message("已取消舊串流請求")
         }
+    }
+    private func acceptsFrame(_ generation: UInt, ageMS: Double) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return running && generation == epoch && EncodedFrameGate.accepts(ageMS, first: nextFrame == 0)
     }
     private func currentEpoch() -> UInt {
         lock.lock()
@@ -259,7 +300,7 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     deinit { stop() }
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         guard matches(stream) else { return }
-        fail("畫面擷取已停止：" + error.localizedDescription)
+        fail("畫面擷取已停止：" + error.localizedDescription, source: stream)
     }
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard matches(stream), type == .screen, CMSampleBufferIsValid(sampleBuffer),
@@ -268,8 +309,8 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             let raw = attachment.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
             let buffer = CMSampleBufferGetImageBuffer(sampleBuffer), let encoder
         else { return }
-        guard CVPixelBufferGetWidth(buffer) == 1920, CVPixelBufferGetHeight(buffer) == 1080 else {
-            fail("擷取影像尺寸與延伸桌面不符，已停止以避免縮放模糊")
+        guard CVPixelBufferGetWidth(buffer) == profile.width, CVPixelBufferGetHeight(buffer) == profile.height else {
+            fail("擷取影像尺寸與延伸桌面不符，已停止以避免縮放模糊", source: stream)
             return
         }
         lock.lock()
@@ -280,33 +321,34 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let token = frameGate.acquire(generation: generation) else { return }
         let result = VTCompressionSessionEncodeFrame(
             encoder, imageBuffer: buffer, presentationTimeStamp: CMSampleBufferGetPresentationTimeStamp(sampleBuffer),
-            duration: CMTime(value: 1, timescale: 30),
+            duration: CMTime(value: 1, timescale: Int32(profile.fps)),
             frameProperties: [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary,
             sourceFrameRefcon: UnsafeMutableRawPointer(bitPattern: token), infoFlagsOut: nil)
         if result != noErr {
             _ = frameGate.complete(token)
-            fail("H.264 影格編碼失敗")
+            fail("視訊影格編碼失敗", generation: generation)
         }
     }
     private func encoded(_ sample: CMSampleBuffer, generation: UInt, ageMS: Double) {
         guard let format = CMSampleBufferGetFormatDescription(sample), let buffer = CMSampleBufferGetDataBuffer(sample)
         else {
-            fail("編碼影格缺少資料")
+            fail("編碼影格缺少資料", generation: generation)
             return
         }
         var annex = Data()
-        for index in 0..<2 {
+        let parameterSet =
+            profile.hevc
+            ? CMVideoFormatDescriptionGetHEVCParameterSetAtIndex : CMVideoFormatDescriptionGetH264ParameterSetAtIndex
+        for index in 0..<(profile.hevc ? 3 : 2) {
             var ptr: UnsafePointer<UInt8>?
             var size = 0
             var count = 0
             var header: Int32 = 0
             guard
-                CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-                    format, parameterSetIndex: index, parameterSetPointerOut: &ptr, parameterSetSizeOut: &size,
-                    parameterSetCountOut: &count, nalUnitHeaderLengthOut: &header) == noErr, header == 4, let ptr,
+                parameterSet(format, index, &ptr, &size, &count, &header) == noErr, header == 4, let ptr,
                 size > 0
             else {
-                fail("缺少 H.264 SPS/PPS")
+                fail("缺少 視訊SPS/PPS", generation: generation)
                 return
             }
             annex.append(contentsOf: [0, 0, 0, 1])
@@ -314,7 +356,7 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         let length = CMBlockBufferGetDataLength(buffer)
         guard length > 0, length <= 6 * 1024 * 1024 else {
-            fail("H.264 影格過大")
+            fail("視訊影格過大", generation: generation)
             return
         }
         var avcc = Data(count: length)
@@ -322,21 +364,23 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             CMBlockBufferCopyDataBytes(buffer, atOffset: 0, dataLength: length, destination: $0.baseAddress!)
         }
         guard result == noErr, let converted = Self.annexB(avcc) else {
-            fail("H.264 影格格式無效")
+            fail("視訊影格格式無效", generation: generation)
             return
         }
         annex.append(converted)
         lock.lock()
-        let enabled = running && epoch == generation
+        guard running && epoch == generation else {
+            lock.unlock()
+            return
+        }
         nextFrame += 1
         let frame = nextFrame
         let callback = frameCallback
         lock.unlock()
-        if enabled {
-            let sent = callback?(annex, frame) == true
-            frameGate.recordResult(sent: sent, ageMS: ageMS)
-            if !sent { fail("影像傳輸已中斷") }
-        }
+        let sent = callback?(annex, frame) == true
+        guard currentEpoch() == generation else { return }
+        frameGate.recordResult(sent: sent, ageMS: ageMS)
+        if !sent { fail("影像傳輸已中斷", generation: generation) }
     }
     static func annexB(_ avcc: Data) -> Data? {
         let bytes = [UInt8](avcc)
@@ -355,12 +399,16 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         return result.isEmpty ? nil : result
     }
-    private func fail(_ message: String) {
+    private func fail(_ message: String, generation expected: UInt? = nil, source: SCStream? = nil) {
         lock.lock()
+        guard (expected == nil || expected == epoch), (source == nil || source === capture) else {
+            lock.unlock()
+            return
+        }
         let enabled = running
+        let generation = epoch
         running = false
         lock.unlock()
-        let generation = currentEpoch()
         if enabled {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.currentEpoch() == generation else { return }

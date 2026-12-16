@@ -2,7 +2,8 @@ import SwiftUI
 
 struct ConnectionStatusView: View {
     @ObservedObject var app: AppState
-    @State private var timer: Timer?
+    @State private var refreshID: UInt = 0
+    @State private var panel = DiagnosticsWindow.Reference()
     @ViewBuilder private func adapters(_ inventory: NetworkInventory, endpoint: String?) -> some View {
         if let error = inventory.error { Text(error).foregroundStyle(.secondary) }
         if inventory.adapters.isEmpty { Text("尚無介面資訊").foregroundStyle(.secondary) }
@@ -24,6 +25,7 @@ struct ConnectionStatusView: View {
         }
     }
     var body: some View {
+        let _ = refreshID
         Form {
             Section("診斷摘要") { DiagnosticCopyView(app: app) }
             Section("目前連線") {
@@ -32,6 +34,7 @@ struct ConnectionStatusView: View {
                         ? "已配對並建立加密連線" : (WorkspaceIssue.explain(app.connectionMessage)?.title ?? app.connectionMessage)
                 )
                 Text(app.peerVersionMessage)
+                if let roles = app.sessionRoles { Text(roles.summary) }
                 DisclosureGroup("原始狀態與錯誤代碼") {
                     Text(app.connectionMessage).textSelection(.enabled)
                     Text(app.videoMessage).textSelection(.enabled)
@@ -61,8 +64,12 @@ struct ConnectionStatusView: View {
             }
             Section("Mac 延伸畫面") {
                 if app.videoPhase == "active" {
+                    if let elapsed = app.startupElapsedMS {
+                        Text("延伸就緒：\(elapsed) ms · \(app.startupRetried ? "自動重試一次" : "首次成功")")
+                    }
                     Text(app.virtualDisplayPlacementMessage)
                     Text(app.cursorOverlayMessage)
+                    Text("\(app.displayStream.profile.label) · 目標 \(app.displayStream.targetRate/1_000_000) Mbps")
                     Text(
                         "Mac 擷取：\(app.streamPerformance.capturedFPS,specifier:"%.1f") fps · 送出：\(app.streamPerformance.sentFPS,specifier:"%.1f") fps"
                     )
@@ -70,12 +77,22 @@ struct ConnectionStatusView: View {
                         "編碼平均耗時：\(app.streamPerformance.averageEncodeMS,specifier:"%.1f") ms · 捨棄過期／忙碌影格：\(app.streamPerformance.droppedFPS,specifier:"%.1f") fps"
                     )
                     if let receiver = app.networkSnapshot?.receiver, receiver.stream_id == app.activeStreamID {
+                        if let gpu = receiver.gpu_presenting {
+                            Text(gpu ? "Windows 使用 D3D11 影像路徑" : "Windows 使用 CPU 解碼與相容顯示")
+                        }
+                        let output = receiver.gpu_presenting == true ? "提交呈現" : "顯示"
                         Text(
-                            "Windows 收到：\(Double(receiver.received_fps_milli)/1000,specifier:"%.1f") fps · 顯示：\(Double(receiver.painted_fps_milli)/1000,specifier:"%.1f") fps"
+                            "Windows 收到：\(Double(receiver.received_fps_milli)/1000,specifier:"%.1f") fps · \(output)：\(Double(receiver.painted_fps_milli)/1000,specifier:"%.1f") fps"
                         )
-                        Text(
-                            "接收畫布：\(receiver.width)×\(receiver.height) · 解碼：\(Double(receiver.decode_us)/1000,specifier:"%.1f") ms · 色彩轉換：\(Double(receiver.convert_us)/1000,specifier:"%.1f") ms · 顯示：\(Double(receiver.paint_us)/1000,specifier:"%.1f") ms"
-                        )
+                        if receiver.gpu_presenting == true {
+                            Text(
+                                "接收畫布：\(receiver.width)×\(receiver.height) · 解碼呼叫：\(Double(receiver.decode_us)/1000,specifier:"%.1f") ms · GPU 提交：\(Double(receiver.paint_us)/1000,specifier:"%.1f") ms"
+                            )
+                        } else {
+                            Text(
+                                "接收畫布：\(receiver.width)×\(receiver.height) · 解碼：\(Double(receiver.decode_us)/1000,specifier:"%.1f") ms · 色彩轉換：\(Double(receiver.convert_us)/1000,specifier:"%.1f") ms · 顯示：\(Double(receiver.paint_us)/1000,specifier:"%.1f") ms"
+                            )
+                        }
                         if let received = receiver.cursor_received_hz_milli,
                             let painted = receiver.cursor_painted_hz_milli,
                             let wait = receiver.cursor_latency_us, let longest = receiver.cursor_latency_max_us,
@@ -98,9 +115,24 @@ struct ConnectionStatusView: View {
                     Text(
                         "Mac 移動處理：平均 \(app.pointerRoutingStats.moveMeanMS,specifier:"%.2f") ms · 最長 \(Double(app.pointerRoutingStats.moveMaxUS)/1000,specifier:"%.2f") ms"
                     )
+                    Text(app.pointerRoutingStats.waitSummary)
                     Text(
-                        "事件等待處理：最長 \(Double(app.pointerRoutingStats.waitMaxUS)/1000,specifier:"%.0f") ms · 超過 20 ms：\(app.pointerRoutingStats.waitsOver20MS) 次 · 超過 50 ms：\(app.pointerRoutingStats.waitsOver50MS) 次"
+                        "超過 20 ms：\(app.pointerRoutingStats.waitsOver20MS) 次 · 超過 50 ms：\(app.pointerRoutingStats.waitsOver50MS) 次"
                     )
+                    if app.pointerRoutingStats.entrySamples > 0 {
+                        let stats = app.pointerRoutingStats
+                        Text(
+                            "進入 Windows：平均 \(stats.entryMeanMS,specifier:"%.1f") ms · 最長 \(Double(stats.entryMaxUS)/1000,specifier:"%.1f") ms（接管至首筆移動入列）"
+                        )
+                        Text(
+                            "各階段最長：事件等待 \(Double(stats.entryWaitMaxUS)/1000,specifier:"%.1f") ms · 接管 \(Double(stats.entryCaptureMaxUS)/1000,specifier:"%.1f") ms · 入列 \(Double(stats.entrySendMaxUS)/1000,specifier:"%.1f") ms"
+                        )
+                    }
+                    if app.pointerRoutingStats.returnSamples > 0 {
+                        Text(
+                            "Windows → Mac 交接：平均 \(app.pointerRoutingStats.returnMeanMS,specifier:"%.1f") ms · 最長 \(Double(app.pointerRoutingStats.returnMaxUS)/1000,specifier:"%.1f") ms"
+                        )
+                    }
                     if let input = app.networkSnapshot?.input, app.connectionState == "connected" {
                         Text(
                             "Windows 移動處理：平均 \(Double(input.mean_us)/1000,specifier:"%.2f") ms · 最長 \(Double(input.max_us)/1000,specifier:"%.2f") ms（\(input.samples) 次）"
@@ -177,17 +209,33 @@ struct ConnectionStatusView: View {
             }
             Button("重新偵測本機介面") { app.refreshNetwork() }
         }.formStyle(.grouped).padding(16).frame(minWidth: 740, minHeight: 600)
+            .background(DiagnosticsWindow(reference: panel))
+            .onReceive(app.telemetry) { _ in
+                if let window = panel.window, window.isVisible && !window.isMiniaturized && window.alphaValue != 0 {
+                    refreshID &+= 1
+                }
+            }
             .onAppear {
                 app.refreshNetwork()
                 app.refreshHardware()
-                timer?.invalidate()
-                timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak state = app] _ in
-                    state?.refreshNetwork()
-                }
-            }
-            .onDisappear {
-                timer?.invalidate()
-                timer = nil
             }
     }
+}
+
+private struct DiagnosticsWindow: NSViewRepresentable {
+    final class Reference { weak var window: NSWindow? }
+    final class Probe: NSView {
+        var reference: Reference?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            reference?.window = window
+        }
+    }
+    let reference: Reference
+    func makeNSView(context: Context) -> Probe {
+        let view = Probe()
+        view.reference = reference
+        return view
+    }
+    func updateNSView(_ nsView: Probe, context: Context) {}
 }

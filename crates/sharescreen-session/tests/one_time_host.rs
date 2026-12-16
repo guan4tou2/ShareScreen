@@ -1,0 +1,78 @@
+mod common;
+use common::*;
+use sharescreen_session::{host::Grant, server::AgentServer, session::SessionLimits};
+use std::{sync::Arc, time::Duration};
+#[tokio::test]
+async fn receiver_only_accepts_selected_peer_once() {
+    let host = setup_identity("host");
+    let peer = setup_identity("selected");
+    let other = setup_identity("other");
+    let trust = trust_peer(&host, &peer);
+    trust_peer(&host, &other);
+    let backend = Arc::new(RecorderBackend::default());
+    let server = AgentServer {
+        identity: host.identity.clone(),
+        trust: Arc::new(trust),
+        backend: backend.clone(),
+        monitors: vec![sharescreen_session::reverse::target(1440, 900).unwrap()],
+        video: None,
+        limits: SessionLimits {
+            receiver_grant: Some(Arc::new(Grant::new(peer.fp_hex.clone()))),
+            ..default_limits()
+        },
+    };
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap().to_string();
+    let (stop, rx) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn(server.run_at(l, rx));
+    let connect = |e: &Endpoint| connect_client(e, &host.fp_hex, &addr, default_limits()).unwrap();
+    let deadline = Duration::from_secs(3);
+    let wrong = connect(&other);
+    assert!(wait_state(&wrong, "error", deadline).await.is_some());
+    let session = connect(&peer);
+    wait_state(&session, "connected", deadline).await.unwrap();
+    assert!(session.roles.get().unwrap().send_input);
+    assert!(!session.roles.get().unwrap().send_video);
+    send_json(
+        &session,
+        serde_json::json!({"kind":"move","monitor":"primary","x":1439,"y":899}),
+    )
+    .unwrap();
+    send_json(
+        &session,
+        serde_json::json!({"kind":"key","vk":65,"down":true}),
+    )
+    .unwrap();
+    assert!(wait_for_event(&backend, "key vk=65 down", deadline).await);
+    let before = release_count(&backend);
+    session.teardown(Phase::Disconnected { reason: None });
+    assert!(wait_release_after(&backend, before, deadline).await);
+    let replay = connect(&peer);
+    assert!(wait_state(&replay, "error", deadline).await.is_some());
+    stop.send(true).unwrap();
+    task.await.unwrap().unwrap();
+}
+#[tokio::test]
+async fn stalled_tls_is_not_reported_as_an_unreachable_port() {
+    let host = setup_identity("stall");
+    let peer = setup_identity("caller");
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let s = connect_client(
+        &peer,
+        &host.fp_hex,
+        &l.local_addr().unwrap().to_string(),
+        SessionLimits {
+            handshake_timeout: Duration::from_millis(500),
+            ..default_limits()
+        },
+    )
+    .unwrap();
+    let _accepted = tokio::time::timeout(Duration::from_secs(2), l.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let status = wait_state(&s, "error", Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert!(status.contains("handshake-timeout:tls"), "{status}");
+}

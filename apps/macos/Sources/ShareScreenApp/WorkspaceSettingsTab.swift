@@ -7,6 +7,8 @@ struct SettingsTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             dailyCard
+            FileTransferView(app: app)
+            QualitySettings(app: app)
             permissionsCard
             installationCard
         }
@@ -15,6 +17,16 @@ struct SettingsTab: View {
     private var dailyCard: some View {
         DashboardCard {
             Text("日常設定").font(.headline)
+            Picker("連線用途", selection: $app.clipboardOnly) {
+                Text("自動協商").tag(false)
+                Text("僅剪貼簿").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .disabled(
+                !["disconnected", "error"].contains(app.connectionState) || app.recoveryActive || app.checkingLink
+            )
+            .onChange(of: app.clipboardOnly) { _ in app.saveConnectionSettings() }
+            Hint("自動協商會選擇雙方支援的功能。僅剪貼簿要求兩端 0.10.0 以上，仍可單獨暫停同步。請先中斷連線再切換用途。")
             LabeledContent("Windows 名稱") {
                 TextField("這台 Windows 的名稱", text: $app.peerDisplayName)
                     .onChange(of: app.peerDisplayName) { value in
@@ -31,6 +43,13 @@ struct SettingsTab: View {
             Hint("微軟注音使用 Shift。Fn 組合鍵與 Mac 本機輸入法維持原功能。")
             Divider()
             SpeedControls(app: app)
+            Toggle("反轉 Windows 捲動方向", isOn: $app.invertScroll).onChange(of: app.invertScroll) { _ in
+                app.updateInputTuning()
+            }
+            Toggle("快速移動時加速游標", isOn: $app.acceleration).onChange(of: app.acceleration) { _ in app.updateInputTuning() }
+            Toggle("交換 Command 與 Control（Windows）", isOn: $app.swapCommand).disabled(app.controlling).onChange(
+                of: app.swapCommand
+            ) { _ in app.updateInputTuning() }
             Divider()
             Toggle("自動尋找已配對的 Windows（有線優先）", isOn: $app.automaticConnection)
                 .onChange(of: app.automaticConnection) { enabled in
@@ -48,7 +67,7 @@ struct SettingsTab: View {
             Hint(
                 app.connectionState == "connected" && !app.clipboardSupported
                     ? "目前的 Windows 版本不支援共用剪貼簿，請更新 Windows 上的 ShareScreen。"
-                    : "連線期間，在一台電腦複製的文字可以在另一台貼上。只傳送文字，上限 256 KB；密碼管理工具標記為機密的內容不會傳送。"
+                    : "連線期間，在一台電腦複製的文字可以在另一台貼上。自動同步純文字，上限 256 KiB；另可傳檔與選擇同步 PNG；密碼管理工具標記為機密的內容不會傳送。"
             )
         }
     }

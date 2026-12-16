@@ -10,6 +10,7 @@ name = "sharescreen_windows"
 path = "src/lib.rs"
 
 [dependencies]
+base64 = "0.22.1"
 sharescreen-core = { path = "../sharescreen-core" }
 sharescreen-protocol = { path = "../sharescreen-protocol" }
 

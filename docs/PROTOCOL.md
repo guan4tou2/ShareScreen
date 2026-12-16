@@ -81,7 +81,7 @@ Capabilities.fullscreen_receiver + codecs.h264 表示支援 M3；monitors 可帶
 
 只有在接收端宣告支援之後，傳送端才送出下列兩種訊息（Mac → Windows）：
 
-- `stream-cursor(stream_id, x, y, visible)`：游標熱點在影像中的像素位置。影像固定 1920×1080；位置可超出畫面邊緣最多 48 像素。
+- `stream-cursor(stream_id, x, y, visible)`：游標熱點在 1920×1080 基準平面的位置；位置可超出畫面邊緣最多 48 像素。
 - `stream-cursor-image(stream_id, width, height, hot_x, hot_y, bgra)`：游標圖案，預乘 alpha 的 BGRA，由上而下逐列，base64。寬高各 1–48，熱點必須在圖內，位元組數必須等於 width×height×4。最大的 48×48 圖案編碼後約 12.3 KiB，在 16 KiB 的控制訊框內。
 
 接收端只在 stream_id 等於目前的串流、且串流處於 ready／presented／active 時採用；過期串流的訊息直接忽略。位置或圖案不合法視為協定錯誤。游標訊息可以遺失：傳送端的控制佇列滿載時直接丟棄該筆，不會像輸入事件那樣撤銷 session。接收端在收到圖案之前顯示內建箭頭。
@@ -93,7 +93,7 @@ Capabilities.fullscreen_receiver + codecs.h264 表示支援 M3；monitors 可帶
 8 bytes  stream_id (LE u64)
 8 bytes  frame_id  (LE u64)
 4 bytes  body_length (LE u32)
-N bytes  H.264 Annex B (SPS + PPS + IDR)
+N bytes  H.264 Annex B (SPS + PPS + IDR) or HEVC Annex B (VPS + SPS + PPS + IDR)
 ```
 
 影格最多 6MiB，frame ID 嚴格增加，限制到 i64::MAX/333333 以安全映射 Windows sample time。frame_id=0/body_length=0 為影像 keepalive，其他空 body 不接受。Header 3 秒、body 與 write 2 秒固定期限；prepare 後 8 秒未繪製首幀回滾。靜態桌面可持續 keepalive，不累積重複畫面。
@@ -138,3 +138,25 @@ Agent（Windows）能共用剪貼簿時，在 Capabilities 加上 `clipboard_tex
 接收端在 `index` 為 0 時開始新的組合；順序不對、`transfer` 或 `count` 與進行中的不同時，放棄這筆。全部收齊後整體必須是合法的 UTF-8，否則丟棄。`count` 為 0 或超過 32、`index` 不小於 `count`、`data` 為空或超過 8,192 位元組，視為協定錯誤。
 
 兩端都不把剛收到的文字再送回去。文字由寫入迴圈每 250 ms 檢查一次並直接寫出，不經過輸入事件使用的有界佇列。
+
+## 0.10.0 連線用途與能力
+
+通過雙向 TLS 身分檢查後，兩端在 Hello 的可選 roles 欄位提供 send_input、receive_input、send_video、receive_video、text。對端宣告接收且本端宣告傳送，才允許該方向。若兩個方向同時成立，該項預設關閉。文字需要雙方支援，另由 ClipboardState 明確啟用。
+
+協商結果以本端為準保存在本次 session 的 OnceLock，重新連線才會變更。0.10.0 的正式後端僅提供 Mac 傳送及 Windows 接收鍵鼠與影像，不能直接透過修改握手變更權限。只允許文字時不回傳螢幕清單，不啟動畫面，拒絕輸入。舊端沒有 roles 時，一般模式採既有控制端與接收端方向；若本機要求僅剪貼簿，舊端不得降級為完整共享。
+
+Windows 的「僅剪貼簿」限制由本機啟動參數設定，背景啟動沿用最近一次手動啟動的選項。Mac 的設定保存在 clipboard_only，與是否啟用同步的 clipboard_sync 分開。
+
+## 0.11.0 反向輸入
+
+只有主動授權的 Mac 才在 Hello 送出 input_target 雙整數陣列，表示主螢幕邏輯寬與高，單邊 1 至 32768。此時 roles 只允許 receive_input。Windows 一般共享程序需有控制視窗後端，才同意 send_input。雙方以 primary 當作工作階段內唯一目標，不套用 Windows 的原生螢幕清單。文字模式或未支援的舊端不能開啟反向控制。交換方向以斷開舊連線並重新驗證完成。
+
+## 0.13.0 相容欄位與小檔
+
+StreamPrepare 與 StreamReady 可帶 profile 四元組 [寬, 高, fps, hevc]。預設省略，等同 [1920,1080,30,false]。只接受 1920×1080、2560×1440、3840×2160 和 30/60 fps，回覆必須一致。HEVC Annex B 每包須含 VPS、SPS、PPS、IDR。獨立游標位置沿用 1920×1080 正規化座標。
+
+手動小檔使用文字通道，格式為 ShareScreen-File/1:標準Base64檔名:標準Base64內容，檔名 UTF-8 最多 1024 bytes，資料最多 184320 bytes。名稱只供顯示，接收方決定新路徑。符合此格式的文字亦視為待另存資料。沿用剪貼簿最新值語意，無送達回執或續傳。
+
+## 0.14.1 分離附件
+
+僅在雙端 0.14.x 且共用剪貼簿已啟用時傳送 AttachmentChunk。每塊最多 8192 bytes，非末塊必須剛好 8192 bytes，依 transfer、index、count 順序重組。資料為 ShareScreen-File/1 的 UTF-8 檔名與資料 Base64 封裝，或 ShareScreen-PNG/1: 加 Base64。檔案最多 16 MiB，PNG 自動同步最多 4 MiB。文字沿用 ClipboardChunk 及 256 KiB 上限。AttachmentMode 請求和回覆雙向協商 PNG。停用時清除待送、接收與未完成的組合。未提供送達回執。

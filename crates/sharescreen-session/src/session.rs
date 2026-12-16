@@ -39,8 +39,13 @@ pub type TrustCheck = Arc<dyn Fn(&[u8; 32]) -> bool + Send + Sync>;
 pub type EnvironmentCheck = Arc<dyn Fn() -> Option<EnvironmentIssue> + Send + Sync>;
 
 /// session 限制（測試可調整；預設值符合契約）。
+pub type ControllerOpen = Arc<dyn Fn(std::sync::Weak<SessionInner>, u32, u32) + Send + Sync>;
 #[derive(Clone)]
 pub struct SessionLimits {
+    pub receiver_grant: Option<Arc<crate::host::Grant>>,
+    pub open_controller: Option<ControllerOpen>,
+    pub receive_target: Option<(u32, u32, Arc<dyn InputBackend>)>,
+    pub clipboard_only: bool,
     /// TCP + TLS + 應用握手總時限。
     pub handshake_timeout: Duration,
     /// 心跳間隔。
@@ -83,6 +88,10 @@ impl std::fmt::Debug for SessionLimits {
 impl Default for SessionLimits {
     fn default() -> Self {
         SessionLimits {
+            receiver_grant: None,
+            open_controller: None,
+            receive_target: None,
+            clipboard_only: false,
             handshake_timeout: Duration::from_secs(5),
             heartbeat_interval: Duration::from_secs(1),
             heartbeat_timeout: Duration::from_secs(3),
@@ -122,7 +131,9 @@ pub struct SessionInner {
     pub diagnostics: crate::diagnostics::Diagnostics,
     pub video: crate::video::VideoHub,
     pub clipboard: crate::clipboard::Clipboard,
+    pub reverse_queue: OnceLock<Arc<crate::reverse::Queue>>,
     pub peer_video: AtomicBool,
+    pub roles: OnceLock<sharescreen_protocol::roles::Offer>,
     pub fingerprint_hex: String,
     /// session nonce。client 產生；server 以首幀 session_id 鎖定。
     pub nonce: RwLock<u64>,
@@ -147,7 +158,7 @@ pub struct SessionInner {
     pub last_inbound: Mutex<Instant>,
     /// FFI controller's main loop lease; None for Rust-only clients/server.
     pub local_poll: Mutex<Option<Instant>>,
-    /// server 為 Some；client 為 None（client 不得收 Input）。
+    /// Only a receiver has a local injection backend.
     pub backend: Option<Arc<dyn InputBackend>>,
     /// server 每 inbound frame 之動態 trust 檢查（None = 跳過）。
     pub trust_check: Option<TrustCheck>,
@@ -178,6 +189,8 @@ impl SessionInner {
                     .store(limits.clipboard.is_some(), Ordering::SeqCst);
                 clipboard
             },
+            roles: OnceLock::new(),
+            reverse_queue: OnceLock::new(),
             peer_video: AtomicBool::new(false),
             fingerprint_hex,
             nonce: RwLock::new(nonce),
@@ -274,12 +287,15 @@ impl SessionInner {
         };
         serde_json::json!({
             "state": phase.state_str(),
+            "roles":self.roles.get(),
             "error": error,
             "peer_fingerprint": self.peer_fingerprint.read().unwrap().clone(),
             "peer_app_version": self.peer_app_version.read().unwrap().clone(),
             "monitors": self.monitors.read().unwrap().clone(),
             "network": self.diagnostics.snapshot(),
             "video": self.video.status(), "video_supported":self.peer_video.load(Ordering::SeqCst),
+            "images_enabled":self.clipboard.images_enabled.load(Ordering::SeqCst),
+            "clipboard_active": self.clipboard.active(self.limits.clipboard.is_some()),
             "clipboard_supported": self.clipboard.peer_supported.load(Ordering::SeqCst),
         })
         .to_string()
@@ -308,6 +324,11 @@ impl SessionInner {
                     let _ = backend.release_all();
                 }
             }
+            if let Some(backend) = &self.limits.clipboard {
+                self.clipboard.peer_enabled.store(false, Ordering::SeqCst);
+                backend.reset(false);
+            }
+            self.clipboard.clear();
             let _ = self.video.stop(None);
         }
     }
@@ -417,7 +438,7 @@ pub(crate) fn dispatch_body(
             }
         }
     }
-    let pointer_move = !role_client
+    let pointer_move = inner.roles.get().is_some_and(|r| r.receive_input)
         && matches!(
             &env.payload,
             ControlMsg::Input(InputEvent {
@@ -462,7 +483,7 @@ fn apply_payload(
             }
         }
         ControlMsg::Capabilities(caps) => {
-            if !role_client {
+            if !role_client || inner.roles.get().is_some_and(|r| r.receive_input) {
                 return Err("unexpected-capabilities".into());
             }
             inner
@@ -525,8 +546,8 @@ fn apply_payload(
         }
         ControlMsg::Heartbeat { .. } => Ok(()),
         ControlMsg::Input(event) => {
-            if role_client {
-                return Err("client-never-receives-input".into());
+            if !inner.roles.get().is_some_and(|r| r.receive_input) {
+                return Err("input-role-disabled".into());
             }
             handle_inbound_input(inner, event)
         }
@@ -534,8 +555,8 @@ fn apply_payload(
             generation,
             returning_to_mac,
         } => {
-            if role_client {
-                return Err("client-never-receives-release-all".into());
+            if !inner.roles.get().is_some_and(|r| r.receive_input) {
+                return Err("release-role-disabled".into());
             }
             if generation != inner.nonce_get() {
                 return Err("release-generation-mismatch".into());
@@ -572,12 +593,64 @@ fn apply_payload(
             if role_client {
                 return Err("unexpected-clipboard-state".into());
             }
-            inner
-                .clipboard
-                .peer_enabled
-                .store(enabled, Ordering::SeqCst);
-            if !enabled {
+            if enabled && !inner.roles.get().is_some_and(|r| r.text) {
+                return Err("clipboard-role-disabled".into());
+            }
+            if enabled != inner.clipboard.peer_enabled.load(Ordering::SeqCst) {
+                inner.clipboard.peer_enabled.store(false, Ordering::SeqCst);
                 inner.clipboard.clear();
+                if let Some(backend) = &inner.limits.clipboard {
+                    backend.reset(enabled);
+                }
+                inner
+                    .clipboard
+                    .peer_enabled
+                    .store(enabled, Ordering::SeqCst);
+            }
+            Ok(())
+        }
+        ControlMsg::AttachmentMode { images } => {
+            if role_client {
+                if inner.clipboard.active(false) {
+                    inner
+                        .clipboard
+                        .images_enabled
+                        .store(images, Ordering::SeqCst);
+                }
+                return Ok(());
+            }
+            if !inner.clipboard.active(true) || !crate::clipboard::modern(inner) {
+                return Err("unexpected attachment mode".into());
+            }
+            if let Some(backend) = &inner.limits.clipboard {
+                backend.allow_images(images);
+                inner
+                    .try_enqueue(ControlMsg::AttachmentMode {
+                        images: backend.images_enabled(),
+                    })
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        }
+        ControlMsg::AttachmentChunk {
+            transfer,
+            index,
+            count,
+            data,
+        } => {
+            if !inner.clipboard.active(!role_client) || !crate::clipboard::modern(inner) {
+                return Ok(());
+            }
+            if let Some(wire) = inner
+                .clipboard
+                .attachments
+                .accept(transfer, index, count, data)?
+            {
+                if let Some(backend) = &inner.limits.clipboard {
+                    backend.set_attachment(wire)
+                } else {
+                    inner.clipboard.attachments.deliver(wire)
+                }
             }
             Ok(())
         }
@@ -627,6 +700,11 @@ fn apply_payload(
                     .unwrap()
                     .validate_release()
                     .map_err(|e| e.to_string())?;
+            }
+            if matches!(msg, ControlMsg::StreamPrepare { .. })
+                && !inner.roles.get().is_some_and(|r| r.receive_video)
+            {
+                return Err("video-role-disabled".into());
             }
             crate::video::control(inner, msg, role_client)
         }
@@ -720,6 +798,9 @@ pub fn encode_client_send(
     payload: &crate::input::InputPayload,
 ) -> Result<(), Error> {
     let nonce = inner.nonce_get();
+    if !inner.roles.get().is_some_and(|r| r.send_input) {
+        return Err(Error::State("input-role-disabled".into()));
+    }
     let control = {
         let mut guard = inner.guard.lock().unwrap();
         match crate::input::to_wire(payload, &mut guard, nonce)? {

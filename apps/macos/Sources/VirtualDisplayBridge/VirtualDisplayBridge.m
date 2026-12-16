@@ -1,9 +1,9 @@
 #import "VirtualDisplayBridge.h"
 #import "../../../../vendor/VirtualDisplayKit/CGVirtualDisplayPrivate.h"
 #include <stdio.h>
-void *ss_virtual_create(uint32_t width,uint32_t height,uint32_t *display_id,char *error,size_t capacity) {
+void *ss_virtual_create(uint32_t width,uint32_t height,uint32_t fps,uint32_t *display_id,char *error,size_t capacity) {
     if(display_id) *display_id=0;
-    if(width!=1920 || height!=1080 || !display_id) {snprintf(error,capacity,"Unsupported virtual display size");return NULL;}
+    if(!((width==1920&&height==1080)||(width==2560&&height==1440)||(width==3840&&height==2160)) || (fps!=30&&fps!=60) || !display_id) {snprintf(error,capacity,"Unsupported virtual display size");return NULL;}
     @try {
         Class descClass=NSClassFromString(@"CGVirtualDisplayDescriptor");
         Class displayClass=NSClassFromString(@"CGVirtualDisplay");
@@ -17,7 +17,7 @@ void *ss_virtual_create(uint32_t width,uint32_t height,uint32_t *display_id,char
         CGVirtualDisplay *display=[[displayClass alloc] initWithDescriptor:desc];
         CGVirtualDisplaySettings *settings=[[settingsClass alloc] init];
         settings.hiDPI=0;
-        settings.modes=@[[[modeClass alloc] initWithWidth:width height:height refreshRate:30]];
+        settings.modes=@[[[modeClass alloc] initWithWidth:width height:height refreshRate:fps]];
         if(!display || ![display applySettings:settings] || display.displayID==0) {snprintf(error,capacity,"Virtual display creation/settings failed");return NULL;}
         *display_id=display.displayID;
         return (__bridge_retained void *)display;

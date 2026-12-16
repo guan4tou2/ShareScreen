@@ -94,23 +94,18 @@ final class ForegroundLease {
                     let windows = NSApp.windows.filter {
                         $0.isVisible && !$0.isMiniaturized && $0.styleMask.contains(.titled) && $0.level == .normal
                     }
-                    var closed = Set<ObjectIdentifier>()
-                    let observers = windows.map { window in
-                        NotificationCenter.default.addObserver(
-                            forName: NSWindow.willCloseNotification, object: window, queue: nil
-                        ) { _ in
-                            closed.insert(ObjectIdentifier(window))
-                        }
+                    // Ordering a SwiftUI window out synchronously changes scene phase
+                    // inside the event tap. Keep it ordered but invisible and click-through.
+                    let saved = windows.map { ($0, $0.alphaValue, $0.ignoresMouseEvents) }
+                    for window in windows {
+                        window.ignoresMouseEvents = true
+                        window.alphaValue = 0
                     }
-                    windows.forEach { $0.orderOut(nil) }
                     return {
-                        observers.forEach { NotificationCenter.default.removeObserver($0) }
-                        for window in windows
-                        where !closed.contains(ObjectIdentifier(window))
-                            && NSApp.windows.contains(where: { $0 === window }) && !window.isVisible
-                            && !window.isMiniaturized
-                        {
-                            window.orderBack(nil)
+                        for (window, alpha, ignored) in saved {
+                            if window.isVisible && !window.isMiniaturized { window.orderBack(nil) }
+                            window.alphaValue = alpha
+                            window.ignoresMouseEvents = ignored
                         }
                     }
                 },

@@ -3,6 +3,7 @@
 pub mod codec;
 pub mod error;
 pub mod frames;
+pub mod roles;
 pub mod seq;
 
 pub use codec::{decode, encode, encode_with_limit, LEN_PREFIX, MAX_FRAME};

@@ -17,7 +17,7 @@ final class WorkspacePresentationTests: XCTestCase {
 
     func testFirstLaunchPointsAtPairingAndNothingElse() {
         let view = present(paired: false, connection: "disconnected", arranged: false, accessibility: false)
-        XCTAssertEqual(view.headline, "尚未配對 Windows")
+        XCTAssertEqual(view.headline, "尚未配對裝置")
         XCTAssertEqual(view.tone, .neutral)
         XCTAssertFalse(view.setupComplete)
         XCTAssertEqual(view.steps.map(\.state), [.current, .pending, .pending, .pending])
@@ -61,7 +61,7 @@ final class WorkspacePresentationTests: XCTestCase {
     func testMenuSymbolDistinguishesWhoOwnsThePointer() {
         XCTAssertEqual(present(controlling: true, remote: false).menuSymbol, "cursorarrow")
         XCTAssertEqual(present(controlling: true, remote: true).menuSymbol, "cursorarrow.motionlines")
-        XCTAssertEqual(present(controlling: true, remote: true).headline, "正在操作 Windows")
+        XCTAssertEqual(present(controlling: true, remote: true).headline, "正在操作對方電腦")
         XCTAssertNotEqual(present().menuSymbol, present(controlling: true).menuSymbol)
     }
 

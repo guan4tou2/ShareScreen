@@ -150,11 +150,38 @@ struct PointerRoutingStats: Equatable {
         moveMaxUS = max(moveMaxUS, us)
     }
     var moveMeanMS: Double { moveSamples == 0 ? 0 : Double(moveTotalUS) / Double(moveSamples) / 1000 }
+    var entrySamples: UInt64 = 0, entryTotalUS: UInt64 = 0, entryMaxUS: UInt64 = 0
+    var entryWaitMaxUS: UInt64 = 0, entryCaptureMaxUS: UInt64 = 0, entrySendMaxUS: UInt64 = 0
+    mutating func recordEntry(wait: UInt64, capture: UInt64, send: UInt64) {
+        let elapsed = capture / 1000 + send / 1000
+        entrySamples &+= 1
+        entryTotalUS &+= elapsed
+        entryMaxUS = max(entryMaxUS, elapsed)
+        entryWaitMaxUS = max(entryWaitMaxUS, wait / 1000)
+        entryCaptureMaxUS = max(entryCaptureMaxUS, capture / 1000)
+        entrySendMaxUS = max(entrySendMaxUS, send / 1000)
+    }
+    var entryMeanMS: Double { entrySamples == 0 ? 0 : Double(entryTotalUS) / Double(entrySamples) / 1000 }
+    var returnSamples: UInt64 = 0, returnTotalUS: UInt64 = 0, returnMaxUS: UInt64 = 0
+    mutating func recordReturn(nanoseconds: UInt64) {
+        let us = nanoseconds / 1000
+        returnSamples &+= 1
+        returnTotalUS &+= us
+        returnMaxUS = max(returnMaxUS, us)
+    }
+    var returnMeanMS: Double { returnSamples == 0 ? 0 : Double(returnTotalUS) / Double(returnSamples) / 1000 }
     /// How long motion events waited before the event tap callback ran. The tap
     /// shares the main thread with the interface, so a long wait means something
     /// else was running there. Counts only; no positions.
     var waitMaxUS: UInt64 = 0, waitsOver20MS: UInt64 = 0, waitsOver50MS: UInt64 = 0
+    var waitSamples: UInt64 = 0
+    var waitSummary: String {
+        let percent = waitSamples == 0 ? 0 : 100 * Double(waitsOver50MS) / Double(waitSamples)
+        return String(
+            format: "事件等待：%llu 筆，超過 50 ms 占 %.2f%%，最長 %.1f ms", waitSamples, percent, Double(waitMaxUS) / 1000)
+    }
     mutating func recordWait(nanoseconds: UInt64) {
+        waitSamples &+= 1
         let us = nanoseconds / 1000
         waitMaxUS = max(waitMaxUS, us)
         if us > 20_000 { waitsOver20MS &+= 1 }

@@ -3,6 +3,7 @@ import SwiftUI
 /// Shown once setup is complete: start or stop control and choose the mode.
 struct SessionCard: View {
     @ObservedObject var app: AppState
+    @State private var confirmReverse = false
     let performNextStep: () -> Void
     let openArrangement: () -> Void
     private var readiness: SetupReadiness { app.setupReadiness }
@@ -19,6 +20,7 @@ struct SessionCard: View {
                 Spacer()
                 Label(peerName, systemImage: "laptopcomputer").font(.callout).foregroundStyle(.secondary)
             }
+            if let roles = app.sessionRoles { Hint(roles.summary) }
             Text(readiness.explanation).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button(readiness.button, action: performNextStep)
@@ -30,56 +32,76 @@ struct SessionCard: View {
                             !app.accessibilityGranted || (app.preferredMode == "mac" && !app.screenCaptureGranted))
                 }
                 Spacer()
+                if app.videoSupported && app.sessionRoles?.send_input == true && !app.controlling && idle
+                    && !app.checkingLink
+                    && app.expectedFingerprint.count == 64
+                {
+                    Button("讓 Windows 控制 Mac") { confirmReverse = true }
+                        .disabled(!app.accessibilityGranted)
+                        .confirmationDialog(
+                            "允許已配對的 Windows 操作這台 Mac？", isPresented: $confirmReverse, titleVisibility: .visible
+                        ) {
+                            Button("僅允許本次") { app.allowWindowsControl() }
+                            Button("取消", role: .cancel) {}
+                        } message: {
+                            Text("將中斷目前連線並交換鍵鼠方向。對方可操作 Mac 主螢幕，請勿在控制期間開啟敏感資料。按 Ctrl＋Option＋Escape 結束。")
+                        }
+                }
                 Button("中斷連線") { app.disconnect() }
             }
             if app.workspaceIssue == nil { Hint(app.connectionMessage) }
-            Divider()
-            HStack {
-                Text("顯示模式").font(.headline)
-                if app.switchingMode { ProgressView().controlSize(.small) }
-                Spacer()
+            if app.videoSupported {
+                Divider()
+                HStack {
+                    Text("顯示模式").font(.headline)
+                    if app.switchingMode { ProgressView().controlSize(.small) }
+                    Spacer()
+                }
+                HStack(spacing: 10) {
+                    ModeOption(
+                        title: "Windows 模式", detail: "所有 Windows 螢幕顯示 Windows", symbol: "pc",
+                        selected: !macActive && !app.switchingMode,
+                        enabled: !app.switchingMode && !(app.preferredMode == "windows" && idle)
+                    ) { app.chooseWindowsMode() }
+                    ModeOption(
+                        title: "Mac 延伸模式", detail: "一個螢幕變成 Mac 的延伸桌面", symbol: "macwindow.on.rectangle",
+                        selected: macActive, enabled: canStartMac
+                    ) { app.startMacMode() }
+                }
+                if app.connectionState == "connected" {
+                    Picker(
+                        "延伸到哪個螢幕", selection: Binding(get: { app.receiverMonitor }, set: { app.selectReceiver($0) })
+                    ) {
+                        Text("選擇接收螢幕").tag("")
+                        ForEach(app.remoteMonitors) { monitor in
+                            Text("\(app.monitorName(monitor)) · \(monitor.width)×\(monitor.height)").tag(monitor.id)
+                        }
+                    }.disabled(app.switchingMode || macActive)
+                }
+                macModeHint
+                if macActive {
+                    // What the extension is doing right now, without opening the details window.
+                    Label(app.cursorOverlayMessage, systemImage: "cursorarrow").font(.caption).foregroundStyle(
+                        .secondary)
+                    Label(app.virtualDisplayPlacementMessage, systemImage: "rectangle.on.rectangle")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if app.videoPhase != "off" {
+                    // The selected option already says "Windows 模式"; only progress and errors add information.
+                    Hint(WorkspaceIssue.explain(app.videoMessage)?.title ?? app.videoMessage)
+                }
+                DisclosureGroup("模式說明與限制") {
+                    Hint("Mac 延伸模式一次使用一個螢幕，影像為 \(app.streamProfile.label)，保持比例置中，必要時留黑邊。其餘螢幕維持 Windows。")
+                    Hint("不限定螢幕品牌或筆電／桌機；合計最多 8 個螢幕。")
+                }.font(.callout)
+            } else {
+                Hint("對方支援鍵鼠控制，未提供延伸畫面。")
             }
-            HStack(spacing: 10) {
-                ModeOption(
-                    title: "Windows 模式", detail: "所有 Windows 螢幕顯示 Windows", symbol: "pc",
-                    selected: !macActive && !app.switchingMode,
-                    enabled: !app.switchingMode && !(app.preferredMode == "windows" && idle)
-                ) { app.chooseWindowsMode() }
-                ModeOption(
-                    title: "Mac 延伸模式", detail: "一個螢幕變成 Mac 的延伸桌面", symbol: "macwindow.on.rectangle",
-                    selected: macActive, enabled: canStartMac
-                ) { app.startMacMode() }
-            }
-            if app.connectionState == "connected" {
-                Picker(
-                    "延伸到哪個螢幕", selection: Binding(get: { app.receiverMonitor }, set: { app.selectReceiver($0) })
-                ) {
-                    Text("選擇接收螢幕").tag("")
-                    ForEach(app.remoteMonitors) { monitor in
-                        Text("\(app.monitorName(monitor)) · \(monitor.width)×\(monitor.height)").tag(monitor.id)
-                    }
-                }.disabled(app.switchingMode || macActive)
-            }
-            macModeHint
-            if macActive {
-                // What the extension is doing right now, without opening the details window.
-                Label(app.cursorOverlayMessage, systemImage: "cursorarrow").font(.caption).foregroundStyle(.secondary)
-                Label(app.virtualDisplayPlacementMessage, systemImage: "rectangle.on.rectangle")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if app.videoPhase != "off" {
-                // The selected option already says "Windows 模式"; only progress and errors add information.
-                Hint(WorkspaceIssue.explain(app.videoMessage)?.title ?? app.videoMessage)
-            }
-            DisclosureGroup("模式說明與限制") {
-                Hint("Mac 延伸模式一次使用一個螢幕，影像為 1080p／30 fps，保持比例置中，必要時留黑邊。其餘螢幕維持 Windows。")
-                Hint("不限定螢幕品牌或筆電／桌機；合計最多 8 個螢幕。")
-            }.font(.callout)
             DisclosureGroup("游標與捲動速度") { SpeedControls(app: app) }.font(.callout)
         }
     }
 
-    private var peerName: String { app.peerDisplayName.isEmpty ? "已配對的 Windows" : app.peerDisplayName }
+    private var peerName: String { app.peerDisplayName.isEmpty ? "已配對裝置" : app.peerDisplayName }
 
     /// Says why Mac mode cannot start, with the one action that fixes it.
     @ViewBuilder private var macModeHint: some View {

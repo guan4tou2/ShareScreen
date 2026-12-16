@@ -25,13 +25,33 @@ struct WorkspacePresentation: Equatable {
     /// Pairing, connection, arrangement and the control permission are all in place.
     let setupComplete: Bool
 
-    init(readiness: SetupReadiness, remoteOwnership: Bool, hasIssue: Bool) {
+    init(
+        readiness: SetupReadiness, remoteOwnership: Bool, hasIssue: Bool, textOnly: Bool = false, reverse: Bool = false
+    ) {
+        if reverse {
+            headline = readiness.connection == "connected" ? "已允許 Windows 控制 Mac" : "正在交換鍵鼠方向"
+            badge = readiness.connection == "connected" ? "已允許" : "連線中"
+            tone = .active
+            menuSymbol = "keyboard"
+            steps = []
+            setupComplete = true
+            return
+        }
+        if textOnly && readiness.connection == "connected" {
+            headline = "僅剪貼簿連線"
+            badge = "已連線"
+            tone = .ready
+            menuSymbol = "doc.on.clipboard"
+            steps = []
+            setupComplete = true
+            return
+        }
         let step = readiness.step
         let connected = readiness.connection == "connected"
         let macMode = readiness.videoPhase == "active"
         switch step {
         case .controlling:
-            headline = remoteOwnership ? "正在操作 Windows" : (macMode ? "Mac 延伸桌面使用中" : "鍵鼠控制已啟用")
+            headline = remoteOwnership ? "正在操作對方電腦" : (macMode ? "Mac 延伸桌面使用中" : "鍵鼠控制已啟用")
             badge = "控制中"
             tone = .active
             menuSymbol = remoteOwnership ? "cursorarrow.motionlines" : "cursorarrow"
@@ -41,23 +61,23 @@ struct WorkspacePresentation: Equatable {
             tone = .busy
             menuSymbol = "display.2"
         case .pairing:
-            headline = "正在與 Windows 配對"
+            headline = "正在與裝置配對"
             badge = "配對中"
             tone = .busy
             menuSymbol = "display"
         case .pair:
-            headline = "尚未配對 Windows"
+            headline = "尚未配對裝置"
             badge = "未配對"
             tone = .neutral
             menuSymbol = "display"
         case .connecting:
-            headline = "正在連線到 Windows"
+            headline = "正在連線到裝置"
             badge = "連線中"
             tone = .busy
             menuSymbol = "display"
         case .connect:
             let failed = hasIssue || readiness.connection == "error"
-            headline = failed ? "與 Windows 的連線中斷" : "尚未連線到 Windows"
+            headline = failed ? "與對方的連線中斷" : "尚未連線到裝置"
             badge = failed ? "已中斷" : "未連線"
             tone = failed ? .warning : .neutral
             menuSymbol = failed ? "display.trianglebadge.exclamationmark" : "display"
@@ -86,7 +106,7 @@ struct WorkspacePresentation: Equatable {
         }
         steps = [
             Step(
-                kind: .pair, title: "配對 Windows",
+                kind: .pair, title: "配對裝置",
                 state: state(done: readiness.paired, busy: step == .pairing, current: step == .pair)),
             Step(
                 kind: .connect, title: "連線",
@@ -104,7 +124,8 @@ struct WorkspacePresentation: Equatable {
 extension AppState {
     var workspacePresentation: WorkspacePresentation {
         WorkspacePresentation(
-            readiness: setupReadiness, remoteOwnership: remoteOwnership, hasIssue: workspaceIssue != nil)
+            readiness: setupReadiness, remoteOwnership: remoteOwnership, hasIssue: workspaceIssue != nil,
+            textOnly: textSession, reverse: reverseRequested)
     }
     /// A display-mode transaction is in flight; mode and arrangement controls wait for it.
     var switchingMode: Bool { !["off", "error", "active"].contains(videoPhase) }

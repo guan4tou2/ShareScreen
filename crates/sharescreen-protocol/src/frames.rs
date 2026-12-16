@@ -51,6 +51,10 @@ pub struct Envelope {
 pub enum ControlMsg {
     /// 開場：雙端交換公開指紋 ID 與能力。
     Hello {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        roles: Option<crate::roles::Offer>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_target: Option<(u32, u32)>,
         #[serde(default)]
         network_diagnostics: bool,
         /// 對端公開 ID（可顯示給使用者確認固定憑證指紋）。
@@ -109,10 +113,14 @@ pub enum ControlMsg {
         returning_to_mac: bool,
     },
     StreamPrepare {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<(u32, u32, u32, bool)>,
         stream_id: u64,
         monitor: String,
     },
     StreamReady {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<(u32, u32, u32, bool)>,
         stream_id: u64,
         grant: String,
         /// The receiver draws the Mac cursor itself from `StreamCursor` messages.
@@ -176,6 +184,16 @@ pub enum ControlMsg {
         #[serde(with = "serde_bytes_base64")]
         data: Vec<u8>,
     },
+    AttachmentMode {
+        images: bool,
+    },
+    AttachmentChunk {
+        transfer: u64,
+        index: u16,
+        count: u16,
+        #[serde(with = "serde_bytes_base64")]
+        data: Vec<u8>,
+    },
     /// 錯誤報告。
     Error {
         /// 英文 token（限制含機密）。
@@ -207,6 +225,9 @@ pub struct VideoStats {
     pub cursor_latency_us: u32,
     #[serde(default)]
     pub cursor_latency_max_us: u32,
+    /// True only after the receiver has presented a decoded GPU surface.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_presenting: Option<bool>,
 }
 impl VideoStats {
     pub fn valid(&self) -> bool {
@@ -556,6 +577,7 @@ mod video_stats_tests {
             cursor_painted_hz_milli: 60_000,
             cursor_latency_us: 3000,
             cursor_latency_max_us: 20_000,
+            gpu_presenting: Some(true),
         };
         assert!(sample.valid());
         sample.cursor_latency_max_us = u32::MAX;
@@ -567,6 +589,7 @@ mod video_stats_tests {
         )
         .unwrap();
         assert_eq!(old.cursor_received_hz_milli, 0);
+        assert_eq!(old.gpu_presenting, None);
         assert!(old.valid());
         sample.painted_fps_milli = u32::MAX;
         assert!(!sample.valid());

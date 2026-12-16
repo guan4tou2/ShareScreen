@@ -43,6 +43,7 @@ pub struct OfferSnapshot {
     pub message: String,
     pub request_id: String,
     pub peer_name: String,
+    pub peer_fingerprint: Option<String>,
     pub attempts_left: u8,
     pub listeners: Vec<SocketAddr>,
 }
@@ -115,7 +116,7 @@ impl PairingServer {
             snapshot: OfferSnapshot {
                 phase: "offering".into(),
                 code: code.clone(),
-                message: "在 Mac 輸入此配對碼；兩分鐘內有效".into(),
+                message: "在主控端輸入此配對碼；兩分鐘內有效".into(),
                 attempts_left: policy.max_attempts,
                 listeners: bound,
                 ..Default::default()
@@ -440,24 +441,24 @@ async fn server_attempt(
     )
     .await
     .map_err(|_| "裝置驗證逾時")?
-    .map_err(|_| "Mac 憑證與私鑰驗證失敗")?;
+    .map_err(|_| "主控端憑證與私鑰驗證失敗")?;
     let (sender, decision) = oneshot::channel();
     {
         let mut state = state.lock().unwrap();
         state.snapshot.phase = "pending".into();
         state.snapshot.request_id = token(&nonce);
         state.snapshot.peer_name = format!("{} · {}", name(&public.name), address.ip());
-        state.snapshot.message = "配對碼已驗證。請按允許或拒絕此 Mac".into();
+        state.snapshot.message = "配對碼已驗證。請按允許或拒絕此裝置".into();
         state.decision = Some(sender);
     }
     send_json(&mut tls, &"waiting_approval").await?;
     let allowed = tokio::select! {
         result=decision => result.map_err(|_| "配對要求已取消")?,
-        _=read_frame(&mut tls,Duration::from_secs(120)) => return Err("Mac 已取消或中斷配對，請重新產生配對碼".into()),
+        _=read_frame(&mut tls,Duration::from_secs(120)) => return Err("對方已取消或中斷配對，請重新產生配對碼".into()),
     };
     send_json(&mut tls, &Decision { allowed }).await?;
     if !allowed {
-        return Err("已拒絕此 Mac，配對碼已失效".into());
+        return Err("已拒絕此裝置，配對碼已失效".into());
     }
     // Require a live, TLS-authenticated client's commit before persisting Windows trust.
     let ready: String = read_json(&mut tls, IO_TIMEOUT).await?;
@@ -469,6 +470,7 @@ async fn server_attempt(
     }
     let mut added = NewPin::add(trust, &public.certificate)?;
     send_json(&mut tls, &"complete").await?;
+    state.lock().unwrap().snapshot.peer_fingerprint = Some(added.fingerprint.clone());
     added.committed = true;
     Ok(())
 }
@@ -510,14 +512,14 @@ impl PairingClient {
                 runtime.block_on(async { tokio::select! {
                     biased;
                     _ = cancelled.changed() => Err("配對已取消".into()),
-                    result = tokio::time::timeout(Duration::from_secs(125), pair_client(&identity, &trust, address, &code, &device_name, || {let mut s=worker_state.lock().unwrap();s.phase="waiting_approval".into();s.message="請在 Windows 按允許此 Mac".into();})) => result.unwrap_or_else(|_|Err("配對已逾時，請重新產生配對碼".into())),
+                    result = tokio::time::timeout(Duration::from_secs(125), pair_client(&identity, &trust, address, &code, &device_name, || {let mut s=worker_state.lock().unwrap();s.phase="waiting_approval".into();s.message="請在接收端 按允許此裝置".into();})) => result.unwrap_or_else(|_|Err("配對已逾時，請重新產生配對碼".into())),
                 }})
             })();
             let mut state = worker_state.lock().unwrap();
             match outcome {
                 Ok(fingerprint) => {
                     state.phase = "complete".into();
-                    state.message = "配對完成。請在 Windows 啟動共享，再連線".into();
+                    state.message = "配對完成。請在接收端 啟動共享，再連線".into();
                     state.peer_fingerprint = Some(fingerprint);
                 }
                 Err(error) => {
@@ -542,10 +544,10 @@ impl Drop for PairingClient {
 }
 fn validate_client(address: SocketAddr, code: &str) -> Result<(), String> {
     if !local_address(address) {
-        return Err("請使用同區網 Windows 的 IPv4 位址".into());
+        return Err("請使用同區網裝置的 IPv4 位址".into());
     }
     if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
-        return Err("請輸入 Windows 顯示的六位配對碼".into());
+        return Err("請輸入 接收端顯示的六位配對碼".into());
     }
     Ok(())
 }
@@ -561,8 +563,8 @@ pub async fn pair_client(
     validate_client(address, code)?;
     let mut stream = tokio::time::timeout(IO_TIMEOUT, TcpStream::connect(address))
         .await
-        .map_err(|_| "無法連到 Windows 配對入口")?
-        .map_err(|_| "無法連到 Windows，請確認已顯示配對碼與防火牆提示")?;
+        .map_err(|_| "無法連到接收端 配對入口")?
+        .map_err(|_| "無法連到接收端，請確認已顯示配對碼與防火牆提示")?;
     stream.set_nodelay(true).map_err(|_| "配對 socket 失敗")?;
     send_json(&mut stream, &VERSION).await?;
     let hello: Hello = read_json(&mut stream, IO_TIMEOUT).await?;
@@ -602,7 +604,7 @@ pub async fn pair_client(
     )
     .await
     .map_err(|_| "裝置驗證逾時")?
-    .map_err(|_| "Windows 憑證與私鑰驗證失敗")?;
+    .map_err(|_| "接收端憑證與私鑰驗證失敗")?;
     let phase: String = read_json(&mut tls, IO_TIMEOUT).await?;
     if phase != "waiting_approval" {
         return Err("配對狀態無效".into());
@@ -610,7 +612,7 @@ pub async fn pair_client(
     waiting();
     let decision: Decision = read_json(&mut tls, Duration::from_secs(120)).await?;
     if !decision.allowed {
-        return Err("Windows 已拒絕配對".into());
+        return Err("對方已拒絕配對".into());
     }
     let mut added = NewPin::add(trust, &public.certificate)?;
     send_json(&mut tls, &"commit").await?;

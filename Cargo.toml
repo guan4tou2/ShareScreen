@@ -11,7 +11,7 @@ members = [
 
 [workspace.package]
 # Must equal the root VERSION file; scripts/build_all.sh rejects a mismatch.
-version = "0.9.1"
+version = "0.14.2"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 

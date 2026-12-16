@@ -1,26 +1,62 @@
 # ShareScreen
 
-ShareScreen 讓一台 Mac 與一台 Windows 11 電腦共用 Mac 的鍵盤與觸控板，並可把一個 Windows 螢幕變成 Mac 的延伸桌面。它不限定筆電／桌機品牌或螢幕型號。
+ShareScreen 讓 Mac 與 Windows 11 電腦共用鍵鼠。兩台電腦可使用相同或不同的作業系統。由 Mac 主控 Windows 時，還能把一個 Windows 螢幕變成 Mac 的延伸桌面。它不限定筆電／桌機品牌或螢幕型號。
 
 ## 目前能做什麼
 
-目前版本：Mac 0.6.6-dev、Windows 0.6.5，都是開發包（未公證、未 Authenticode）。0.7 開發中。
+目前開發版本為 0.14.2。各項實機結果依下方驗收紀錄為準。
 
 - **Windows 模式**：Mac 游標跨過螢幕邊界後，鍵盤與觸控板直接操作 Windows。已實機確認移動、點擊、打字、捲動、方向鍵與微軟注音切換。
-- **Mac 延伸模式**：所選的 Windows 螢幕顯示獨立的 Mac 桌面（固定 1920×1080／30 fps，保持比例置中）。已實機確認首幀、視窗拖曳、鍵鼠與持續捲動的清晰度。
+- **Mac 延伸模式**：所選的 Windows 螢幕顯示獨立的 Mac 桌面（預設 1920×1080／30 fps，保持比例置中）。已實機確認首幀、視窗拖曳、鍵鼠與持續捲動的清晰度。
 - **螢幕排列**：拖曳、吸附、縮放、命名、套用與保存。邏輯排列不修改 Windows 原生顯示設定。
 - **配對與安全**：六位一次性配對碼、mutual TLS 1.3、固定憑證；私鑰由 Keychain／DPAPI 保護。
-- **已知問題**：Mac 主畫面與 Mac 延伸畫面之間跨越時，游標會跳回或卡住（0.6.3 起，0.6.6 修正待實機）。
-- **剪貼簿**：連線期間 Mac 與 Windows 共用純文字剪貼簿（0.9.1，兩端都需更新；實機驗收中）。
-- **尚未支援**：剪貼簿的圖片與檔案、音訊、檔案傳送、原生 4K、UAC／鎖定畫面控制。
+- **游標交接**：0.7.9 已錄製確認 Mac 主畫面與延伸畫面往返。0.9.2 新增 Windows → Mac 交接耗時，等待最新雙機複測。
+- **剪貼簿**：連線期間 Mac 與 Windows 共用純文字剪貼簿，兩端需 0.9.1 以上。建議兩端更新至 0.14.2。Windows 在同步停用時不讀文字，開啟時從目前序號開始，忙碌時會重試。
+- **尚未支援**：非 PNG 圖片自動同步、音訊、大檔續傳、UAC／鎖定畫面控制。
 
-支援一對 Mac／Windows，合計最多 8 個活動螢幕（Windows 最多 7 個）。Mac 的 Ctrl＋Option＋Escape 可緊急停止。
+支援兩台電腦的連線，合計最多 8 個活動螢幕（Windows 最多 7 個）。Mac 的 Ctrl＋Option＋Escape 可緊急停止。
+
+## 0.14.2 操作重點
+
+啟用延伸時，若首幀逾時，程式會在連線、接收螢幕與畫質仍相符時自動重試一次。在「連線詳情」查看延伸就緒耗時與重試結果。停止或斷線即取消。游標診斷新增等待超過 50 ms 的事件比例，方便比較不同測試長度。
+
+1. Windows「裝置」可顯示配對碼或撤銷信任。在「首頁」開始共享，或填對方 IPv4 連線控制。按「螢幕」查看活動螢幕與位址。「設定」提供登入啟動及 PNG 選項。「診斷」顯示連線摘要。
+2. Windows 主控端連線後，可在尚未啟用的控制視窗按 F8，視窗會縮成最右側螢幕的藍色邊條。移向藍邊進入對方主螢幕，從左側返回。Windows 若拒絕前景切換，請點擊藍邊。遠端操作時按 Esc 或在本機右鍵點藍邊可退出。仍可選用原本的前景控制視窗。
+3. Mac 主控、Windows 接收且兩端均為 0.14.x，開啟共用剪貼簿即可傳送 16 MiB 以內的單一檔案。拖入 Mac「設定」的檔案區或 Windows 主視窗，也可按選檔按鈕。接收端選「另存」並指定新檔名與副檔名。檔案不經系統剪貼簿，不會自動開啟。接收端只保留最新一份，請確認另存後再傳下一份。中斷後須重送。
+4. 自動同步圖片預設關閉。在 Windows「設定」勾選 PNG 後開始共享，連線後在 Mac「設定」開啟本次 PNG 同步。兩端同意後才同步新複製的原生 PNG，最多 4 MiB，單邊最多 8192 像素。僅提供 DIB 或 TIFF 的程式請改用傳檔。
+5. 畫面延伸仍由 Mac 傳至 Windows。Windows 主控的邊界功能僅處理鍵鼠。Windows 可直接選取另一個角色。確認後會自動停止目前角色並等待釋放，逾時八秒或按停止就取消。
+
+### 裝置與畫質設定
+
+- 在 Mac「裝置」新增或選取已配對電腦，再回「首頁」連線。切換前先中斷連線並套用或取消排列。各裝置分別記住排列、接收螢幕、畫質、鍵鼠與剪貼簿偏好。一次連一台。
+- 在「螢幕」按「識別 Mac 螢幕」顯示兩秒編號。需要更改位置時，拖曳排列並套用。
+- 在「設定」可反轉捲動、啟用加速，或在停止控制後交換 Windows 上的 Command 與 Control。Windows 主控視窗移出或失焦時暫停，按一下重新開始。
+- 停止延伸後，於「設定」選 1080p、1440p 或 4K，搭配 30 或 60 fps。預設 H.264 1080p30。高畫質須兩端更新。HEVC 需要 Mac 硬體編碼與 Windows 可用的 Media Foundation 解碼器。遇到解碼錯誤請按「恢復相容設定」再啟用。診斷數字以實際傳輸為準。
+
+## 0.12.0 雙向鍵鼠（開發版）
+
+兩台各安裝對應的版本。Windows x64 使用 ShareScreenSetup-Windows-x64.exe，Mac 使用 ShareScreen-Mac.dmg。每台選擇一個角色，請先停止舊的控制或共享。
+
+1. 接收端若是 Mac，選「接受控制」，選取可互通的本機位址；若是 Windows，在主視窗查看本機位址。首次使用按「顯示配對碼」。
+2. 主控端若是 Windows，選「控制其他電腦」，填入對方 IPv4 和配對碼，按「配對」。Mac 可從工作區尋找裝置或手動輸入。確認接收端看到的是預期裝置，再允許配對。
+3. Mac 接收端選取裝置、按「接受本次控制」並確認。授權僅允許該裝置連線一次，兩分鐘內需開始。Windows 接收端按「開始共享」。
+4. Windows 主控端選擇配對裝置並按「連線並控制主螢幕」，在控制視窗內按一下啟用。請看著對方的實體螢幕操作。Esc 或失焦暫停，關閉控制視窗結束。Mac 主控端連線後套用排列並啟動鍵鼠控制。
+5. Mac 接收端按 Ctrl＋Option＋Escape 或「停止並釋放輸入」結束。變更角色前先中斷。Windows 接收端可在管理視窗停止共享。
+
+Windows 主控使用前景控制視窗或 F8 右側邊界。Mac 接收僅開放主螢幕鍵鼠。延伸畫面維持 Mac 傳送至 Windows。舊版 Windows 反向控制流程仍可用。兩台 Windows 或兩台 Mac 的實體桌面操作仍待驗收。
 
 ## 如何安裝
 
+兩端各下載一個對應的安裝檔。Mac 開啟 DMG，Windows x64 開啟 EXE。詳見 [雙端說明](docs/INSTALL_BOTH.txt)。
+
+## Windows 控制 Mac（0.11.0 實驗功能）
+
+兩端更新後，Windows 按「開始共享」，Mac 以一般模式連線，完成排列與輔助使用授權。停止原本的鍵鼠控制與延伸，按「讓 Windows 控制 Mac」，確認「僅允許本次」。Windows 在新視窗內按一下啟用。請看實體 Mac 主螢幕操作，控制視窗沒有預覽。Esc 或失焦暫停，關閉視窗結束。Mac 可按 Ctrl＋Option＋Escape 結束或「切回 Mac 主控」。斷線及睡眠都會撤銷本次允許。
+
+## 各平台安裝
+
 - **Mac**：開啟 `dist/ShareScreen-Mac.dmg`，把 ShareScreen 拖入「應用程式」。
 - **Windows**：執行 `dist/ShareScreenSetup-Windows-x64.exe`，安裝後從開始功能表開啟 ShareScreen。
-- **Windows 免安裝**：完整解壓 `dist/ShareScreenAgent-Windows-x64.zip`，開啟 `ShareScreenAgent.exe`，保留隨附的 DLL 與 licenses。
 
 說明文件：[安裝](docs/INSTALLATION.md)、[雙機操作](docs/QUICK_START.md)、[配對碼](docs/PAIRING.md)、[連接偵測與限制](docs/CONNECTION_DETECTION.md)。
 
@@ -47,6 +83,14 @@ ShareScreen 讓一台 Mac 與一台 Windows 11 電腦共用 Mac 的鍵盤與觸�
 - Windows 安裝在目前使用者的 LocalAppData；登入後啟動預設關閉；移除時保留配對資料與額外檔案。
 - 同一台 Mac 的主畫面與 Mac 延伸畫面共用 Mac 本機剪貼簿。
 
+## 連線用途
+
+雙方在已驗證的連線中交換鍵鼠、影像與文字能力。一般模式由 Mac 主控，剪貼簿可雙向使用。Windows 可透過控制視窗操作 Mac 主螢幕，需 Mac 每次同意。自動協商不會自行開始控制，也不會把未配對的裝置加入信任。
+
+- Mac 在中斷連線後到「設定 → 連線用途」選擇「自動協商」或「僅剪貼簿」。
+- Windows 先停止共享，再按「開始共享」或「僅剪貼簿」。登入時若已設定自動啟動，沿用 Windows 上次手動選擇的用途。
+- 任一端限制為僅剪貼簿，兩端皆須 0.10.0 以上。Mac 可暫停同步。要恢復鍵鼠與畫面，請兩端都切回一般用途並重連。
+
 ## 建置與驗證
 
 ```sh
@@ -59,7 +103,7 @@ bash scripts/build_all.sh
 
 Windows 原生 MSVC 的建置與安裝包流程見 .github/workflows/ci.yml，CI 尚未推送或執行。Mac 交叉建置使用官方 LLVM-MinGW 與 x86_64-pc-windows-gnullvm，工具鏈預設放在 ~/Library/Caches/ShareScreen/toolchains/，可用 SHARESCREEN_LLVM_MINGW 指定其他位置。scripts/make_dev_identity.sh 建立本機自簽簽章身分，搭配 SHARESCREEN_MAC_SIGN_IDENTITY 與 SHARESCREEN_MAC_SIGN_LOCAL=1 讓新版保留 macOS 權限授權；這不是可散布的正式簽章。詳細證據見 [VALIDATION.md](docs/VALIDATION.md)。
 
-check_distribution 以唯讀方式掛載 DMG，核對整份 App、拖曳安裝捷徑、安裝說明、三處 Windows installer、ZIP 與嵌入 payload 一致性，成功後產生 dist/verification.json 與 dist/SHA256SUMS。這不會安裝、啟動程式或授予權限，也不能替代 Windows 原生安裝與雙機驗收。
+check_distribution 以唯讀方式掛載 DMG，核對整份 App、拖曳安裝捷徑、安裝說明、三處 Windows installer 與嵌入 payload 一致性，成功後產生 dist/verification.json 與 dist/SHA256SUMS。這不會安裝、啟動程式或授予權限，也不能替代 Windows 原生安裝與雙機驗收。
 
 ## 完成程度
 

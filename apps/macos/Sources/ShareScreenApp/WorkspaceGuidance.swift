@@ -4,6 +4,22 @@ struct WorkspaceIssue: Equatable {
     let title: String, detail: String, action: String
     static func explain(_ raw: String) -> Self? {
         let value = raw.lowercased()
+        if value.contains("clipboard-only-needs-updated-peer") {
+            return Self(title: "Windows 無法使用僅剪貼簿模式", detail: "請更新 Windows 至 0.10.0 以上，或在設定改用自動協商。", action: "重試連線")
+        }
+        if value.contains("handshake-timeout:tcp") || value.contains("tcp connect:") {
+            return Self(
+                title: "無法連到對方的共享服務", detail: "請確認對方已開始共享、位址正確，並確認系統允許 ShareScreen 接收連線。可改試另一個網路介面。", action: "重試連線")
+        }
+        if value.contains("handshake-timeout:tls") {
+            return Self(title: "裝置身分驗證逾時", detail: "已建立 TCP 連線，請確認對方已解鎖、版本相容，再重試。", action: "重試連線")
+        }
+        if value.contains("handshake-timeout:capabilities") {
+            return Self(title: "功能協商逾時", detail: "裝置已驗證，請確認對方程式仍有回應。", action: "重試連線")
+        }
+        if value.contains("handshake-timeout:resolve") {
+            return Self(title: "解析位址逾時", detail: "請改用對方列出的區網 IPv4 位址。", action: "重試連線")
+        }
         if value.contains("handshake-timeout") {
             return Self(
                 title: "Windows 尚未完成安全連線", detail: "請確認 Windows 已解鎖並啟動共享。可先重試；若持續失敗，再於 Windows 停止並重新啟動共享。",
@@ -53,8 +69,11 @@ enum RecoveryPolicy {
         {
             return false
         }
-        return ["heartbeat", "transport:", "write-failed", "handshake-timeout", "connect-timeout", "peer-closed"]
-            .contains(where: value.contains)
+        return [
+            "heartbeat", "tcp connect:", "transport:", "write-failed", "handshake-timeout", "connect-timeout",
+            "peer-closed",
+        ]
+        .contains(where: value.contains)
     }
 }
 

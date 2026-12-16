@@ -168,7 +168,7 @@ extension AppState {
             || block.name.contains("\\")
         return DisplayLabels.name(
             raw: block.name, windows: windows, internalDisplay: monitor?.is_internal,
-            external: monitor?.is_internal == false, hostName: Host.current().localizedName ?? "")
+            external: monitor?.is_internal == false, hostName: windows ? "" : localDisplayHostName)
     }
     func displayName(for block: Block) -> String {
         if let custom = displayNames[nameKey(id: block.id)], !custom.isEmpty { return custom }

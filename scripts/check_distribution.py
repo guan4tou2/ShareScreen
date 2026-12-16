@@ -7,7 +7,6 @@ import pathlib
 import plistlib
 import subprocess
 import tempfile
-import zipfile
 
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -47,9 +46,8 @@ def run(*args):
 def main():
     app = DIST / "ShareScreen.app"
     installer = DIST / "ShareScreenSetup-Windows-x64.exe"
-    archive = DIST / "ShareScreenAgent-Windows-x64.zip"
     image = DIST / "ShareScreen-Mac.dmg"
-    for path in [app, installer, archive, image]:
+    for path in [app, installer, image]:
         require(path.exists(), f"Missing package: {path.name}")
     run("codesign", "--verify", "--deep", "--strict", str(app))
     with (app / "Contents/Info.plist").open("rb") as source:
@@ -81,20 +79,12 @@ def main():
     for name in GUIDES:
         require(digest(payload_root / name) == digest(ROOT / "docs" / name),
                 f"Outdated installation guide: {name}")
-    with zipfile.ZipFile(archive) as package:
-        require(package.testzip() is None, "Corrupt Windows ZIP")
-        names = [entry.filename for entry in package.infolist() if not entry.is_dir()]
-        require(len(names) == len(set(names)), "Duplicate ZIP entries")
-        require(set(names) == set(payload), "ZIP files differ from the installer payload")
-        for name in names:
-            require(hashlib.sha256(package.read(name)).hexdigest() == payload[name]["sha256"],
-                    f"ZIP content differs: {name}")
     # The installer embeds these public payload files verbatim through include_bytes!.
     executable = installer.read_bytes()
     for name in payload:
         data = (payload_root / name).read_bytes()
         require(data and data in executable, f"Installer payload is absent or stale: {name}")
-    print("PASS Windows installer, portable ZIP, runtime, notices and current guides")
+    print("PASS Windows installer, runtime, notices and current guides")
 
     run("hdiutil", "verify", str(image))
     with tempfile.TemporaryDirectory(prefix="ShareScreen-package-check-") as temporary:
@@ -121,7 +111,7 @@ def main():
     print("PASS read-only DMG contents, app signature and Windows installer copies")
     report = {"version": info["CFBundleVersion"], "packages": {
         path.name: {"bytes": path.stat().st_size, "sha256": digest(path)}
-        for path in [image, installer, archive]
+        for path in [image, installer]
     }}
     # One checksum list, derived from the same digests as the receipt. A stray
     # hand-written list (e.g. SHA256SUMS.txt) could describe an older build.

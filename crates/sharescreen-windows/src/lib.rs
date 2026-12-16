@@ -2,6 +2,8 @@
 use sharescreen_core::topology::Display;
 use std::{collections::BTreeSet, fmt};
 pub mod clipboard;
+#[cfg(windows)]
+pub mod controller;
 pub mod diagnostics;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

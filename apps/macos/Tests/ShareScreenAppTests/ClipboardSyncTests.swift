@@ -88,3 +88,38 @@ final class ClipboardSyncTests: XCTestCase {
         XCTAssertNil(snapshot.clipboard_supported)
     }
 }
+
+extension ClipboardSyncTests {
+    private final class ImageBoard: PasteboardAccess {
+        var changeCount = 0
+        var typeIdentifiers = ["public.png"]
+        var payload = Data(
+            base64Encoded:
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
+        func png() -> Data? { payload }
+        func writePNG(_ data: Data) -> Int {
+            payload = data
+            changeCount += 1
+            return changeCount
+        }
+        func plainText() -> String? { nil }
+        func write(_ text: String) -> Int { changeCount }
+    }
+    func testPNGOnlyNewPublicCopiesNoEcho() throws {
+        let board = ImageBoard()
+        var sync = ClipboardSync(pasteboard: board)
+        XCTAssertNil(sync.localPNG())
+        board.changeCount += 1
+        board.typeIdentifiers.append("org.nspasteboard.ConcealedType")
+        XCTAssertNil(sync.localPNG())
+        board.changeCount += 1
+        board.typeIdentifiers = ["public.png"]
+        let wire = try XCTUnwrap(sync.localPNG())
+        sync.applyPNG(wire)
+        XCTAssertEqual(board.changeCount, 3)
+        XCTAssertNil(sync.localPNG())
+        sync.applyPNG("ShareScreen-PNG/1:AA==")
+        XCTAssertEqual(board.changeCount, 3)
+        XCTAssertFalse(ClipboardSync.validPNG(Data(count: 4194305)))
+    }
+}

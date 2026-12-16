@@ -5,12 +5,24 @@ import AppKit
 protocol PasteboardAccess {
     var changeCount: Int { get }
     var typeIdentifiers: [String] { get }
+    func png() -> Data?
+    func writePNG(_ data: Data) -> Int
     func plainText() -> String?
     /// Replaces the content with plain text and returns the new change count.
     func write(_ text: String) -> Int
 }
 
+extension PasteboardAccess {
+    func png() -> Data? { nil }
+    func writePNG(_ data: Data) -> Int { changeCount }
+}
 struct SystemPasteboard: PasteboardAccess {
+    func png() -> Data? { NSPasteboard.general.data(forType: .png) }
+    func writePNG(_ data: Data) -> Int {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setData(data, forType: .png)
+        return changeCount
+    }
     var changeCount: Int { NSPasteboard.general.changeCount }
     var typeIdentifiers: [String] { NSPasteboard.general.types?.map(\.rawValue) ?? [] }
     func plainText() -> String? { NSPasteboard.general.string(forType: .string) }
@@ -45,6 +57,31 @@ struct ClipboardSync {
     /// Start from now: whatever is on the clipboard already is not shared.
     mutating func reset() { handled = pasteboard.changeCount }
 
+    static func validPNG(_ data: Data) -> Bool {
+        guard (33...4194304).contains(data.count),
+            data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82])
+        else { return false }
+        return [16, 20].allSatisfy { start in
+            let size = data.dropFirst(start).prefix(4).reduce(0) { $0 * 256 + Int($1) }
+            return (1...8192).contains(size)
+        }
+    }
+    mutating func localPNG() -> String? {
+        let count = pasteboard.changeCount
+        guard count != handled, Self.privateTypes.isDisjoint(with: pasteboard.typeIdentifiers),
+            pasteboard.typeIdentifiers.contains("public.png"), let data = pasteboard.png(), Self.validPNG(data),
+            count == pasteboard.changeCount
+        else { return nil }
+        handled = count
+        return "ShareScreen-PNG/1:" + data.base64EncodedString()
+    }
+    mutating func applyPNG(_ wire: String) {
+        let prefix = "ShareScreen-PNG/1:"
+        guard wire.hasPrefix(prefix), wire.utf8.count <= 5600000,
+            let data = Data(base64Encoded: String(wire.dropFirst(prefix.count))), Self.validPNG(data)
+        else { return }
+        handled = pasteboard.writePNG(data)
+    }
     /// Text the user copied since the last call, if it may be shared.
     mutating func localChange() -> String? {
         let current = pasteboard.changeCount

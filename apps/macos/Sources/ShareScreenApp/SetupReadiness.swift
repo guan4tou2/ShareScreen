@@ -26,7 +26,7 @@ struct SetupReadiness {
         switch step {
         case .pair: return "開始配對"
         case .pairing: return "正在配對…"
-        case .connect: return connection == "error" ? "重新連線" : "連線到 Windows"
+        case .connect: return connection == "error" ? "重新連線" : "連線到裝置"
         case .connecting: return "正在連線…"
         case .arrange: return "確認螢幕排列"
         case .permission: return "設定鍵鼠控制權限"
@@ -37,13 +37,13 @@ struct SetupReadiness {
     }
     var explanation: String {
         switch step {
-        case .pair: return "在 Windows 開啟 ShareScreen 並顯示配對碼，只需配對一次。"
-        case .pairing: return "請留意 Windows 的允許要求；完成前不會接管鍵鼠。"
-        case .connect: return "先在 Windows 啟動共享，再連線到已記住的電腦。"
-        case .connecting: return "正在驗證已配對的 Windows，尚未接管鍵鼠。"
+        case .pair: return "在對方電腦開啟 ShareScreen 並顯示配對碼，只需配對一次。"
+        case .pairing: return "請在對方電腦確認配對要求；完成前不會接管鍵鼠。"
+        case .connect: return "先在對方電腦啟動共享或接受控制，再連線到已記住的電腦。"
+        case .connecting: return "正在驗證已配對的裝置，尚未接管鍵鼠。"
         case .arrange: return "載入實際螢幕，拖曳到你的排列並按「套用」。"
         case .permission: return "macOS 尚未允許 ShareScreen 控制鍵鼠；授權後回來重新檢查。"
-        case .ready: return "已準備好。開始後，游標跨到 Windows 即可操作。"
+        case .ready: return "已準備好。開始後，游標跨到對方螢幕即可操作。"
         case .controlling: return "Ctrl＋Option＋Escape 隨時停止。游標返回 Mac 後恢復本機操作。"
         case .switching: return "正在等待畫面準備或恢復完成，請稍候。"
         }

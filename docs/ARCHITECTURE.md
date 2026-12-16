@@ -1,6 +1,8 @@
 # ShareScreen 架構
 
-本文件描述目前的架構（基線 0.6.6，含 0.7.1 開發中的指標路由）。版本演進見 [CHANGELOG.md](../CHANGELOG.md)。已撤回或關於取捨的設計見 [decisions/](decisions/)：
+兩端共用 Rust 協定、連線、能力協商與事件驗證。Mac 採 SwiftUI，Windows 採 Win32，各自處理系統權限、選單列或通知區與原生輸入。介面沿用相同功能名稱，依協商結果呈現可用操作。一次執行 `bash scripts/build_all.sh` 產生同版 Mac DMG 與 Windows x64 EXE。
+
+版本演進見 [CHANGELOG.md](../CHANGELOG.md)。已撤回或關於取捨的設計見 [decisions/](decisions/)：
 
 - [0001 Mac 延伸獨立游標速度](decisions/0001-extension-pointer-motion.md)（已撤回）
 - [0002 定位與相對事件分離](decisions/0002-cursor-warp-compensation.md)（已撤回）
@@ -136,11 +138,11 @@ Windows 端：
 
 Mac 端：
 
-- `VirtualDisplayBridge` 使用固定 VirtualDisplayKit revision 的 private declarations，以 `NSClassFromString` 檢查可用性，建立獨立的 1920×1080 虛擬顯示器。
+- `VirtualDisplayBridge` 使用固定 VirtualDisplayKit revision 的 private declarations，以 `NSClassFromString` 檢查可用性，建立獨立的 16:9 虛擬顯示器。
 - 建立前保存 online display ID 集合與 primary ID。建立後在最多 40 次、每次 50 ms 內等待新螢幕成為 active、非 builtin、非 main。
 - 程式請求把新虛擬螢幕放在所有既有螢幕右側 4096 點之外（`DisplayStreamEngine`），只移動新虛擬螢幕。macOS 實際採用的原點由事件 tap 的 inventory 檢查讀回。
 - ScreenCaptureKit 只擷取新 display ID，格式 420v／BT.709。Mac 主畫面不作為擷取來源。
-- VideoToolbox 編成 H.264 High、30 fps、平均位元率目標 48 Mbps、低延遲 rate control。每一幀都是帶 SPS／PPS 的獨立 IDR。
+- VideoToolbox 預設編成 H.264 High、30 fps、平均位元率目標 48 Mbps、低延遲 rate control。每一幀都是帶 SPS／PPS 的獨立 IDR。
 - `EncodedFrameGate` 只允許兩張 pending 影格；超過 150 ms 的影格不傳送。
 - 擷取、編碼與傳送使用生命週期 generation；取消中的啟動與舊回呼不得建立新串流。
 
@@ -159,7 +161,7 @@ Windows 端：
 
 交易順序：prepare → ready/grant → video connect → first-paint → commit/ack。prepare 起禁止遠端 Windows 輸入送往被覆蓋的螢幕。只有影像故障時撤銷串流，控制連線可繼續。
 
-限制：固定 1080p30，非原生 4K。游標由 Mac 擷取進影像。60 fps 與效能數字尚未量測。
+協商不到游標圖層時由 Mac 擷取游標。60 fps 與效能數字尚未量測。
 
 ## 8. 連接診斷與路徑選擇
 
@@ -232,3 +234,43 @@ Mac 延伸模式的游標原本由 ScreenCaptureKit 錄進影像，所以游標�
 限制：應用程式主動隱藏游標（例如打字時）目前不會反映到延伸畫面；游標圖案最大 48×48，更大的會等比例縮小。Windows 端的實際繪製尚未實機驗收。
 
 0.8.3 起接收器有兩個執行緒：解碼執行緒取出最新封包，解碼並轉成 BGRA，在同一次鎖定內把像素與影格編號交出，再投遞一則訊息；視窗執行緒收到訊息後取得像素的所有權並重畫。游標重畫因此不會被解碼擋住。先前兩者都在視窗執行緒上，實測每張影格佔用約 73 ms。
+
+## 0.10.0 角色協商與後續雙向支援
+
+共用的角色運算位於 sharescreen-protocol/src/roles.rs。TCP 發起端只表示連線方向。鍵鼠、影像、文字分別決定，由 sharescreen-session 驗證並送給平台介面。自動恢復僅重建可信連線，不能自動重啟輸入或擷取。協商欄位與相容規則見 [PROTOCOL.md](PROTOCOL.md)。
+
+## 0.11.0 反向鍵鼠
+
+Mac 仍為網路發起端。一次性確認後關閉既有連線，綁定所選憑證指紋並建立只接收輸入的新工作階段。Windows 只有在一般共享程序下才會開啟前景控制視窗。視窗第一次點擊只啟用控制及定位，失焦或 Esc 時先釋放所有按鍵。移動座標映射至 Mac 主螢幕邏輯點，視窗不含影像預覽。
+
+Mac 端由 Rust 校驗工作階段及座標，再交由 Swift 主執行緒套用。連續游標移動可以合併，按鍵和點擊保序，釋放會清空待處理事件。佇列上限 256 筆，滿載中止連線。睡眠、斷線、螢幕尺寸改變、撤銷信任或權限時停止。反向連線不自動重啟。
+
+待開發部分包括反向螢幕畫面、Windows 獨立延伸顯示器、同平台探索和接收。這些功能尚未宣告為可用能力。
+
+## 0.12.0 同平台角色
+
+Windows manager 的 Outgoing 管理主動配對、信任指紋選取與連線，沿用已取得前景焦點的控制視窗。座標相對於接收端原點所在的螢幕，控制視窗和原接收程序互斥。Mac 的 ReceiverState 透過 ss_host_action 管理選定介面上的配對服務和 AgentServer，由 ReverseInput 在主執行緒消費事件。Grant 綁定指定的已信任身分，在保留工作階段時消耗一次，失敗後需重新允許。接收端不開啟串流或剪貼簿。原有 Mac 主控與 Windows 接收沿用既有協定。
+
+建置更新時以 scripts/build_update.sh 指向前版 App，比對指定簽章要求。此檢查不代表系統已授予權限。
+
+## 0.13.0 裝置與影像設定
+
+Mac 以配對指紋索引 DeviceProfile，保留舊版頂層設定。選取裝置不會建立信任。已連線後斷線時優先嘗試其他可用路徑，暫時排除近期失敗的替代位址，最後重試原位址。重新連線仍要驗證對方身分。
+
+StreamProfile 固定單次串流的大小、編碼和幀率。RateControl 每秒取樣，送出加捨棄不足五幀時重置計數。連續三次丟幀逾 12% 或 RTT 超過 80 ms 就降低目標至目前值的 75%，最低為初始值的 25%。連續八次丟幀低於 2.5% 且未觀察到 40 ms 以上延遲時增加初始值的 10%，最高回到初始值。這是編碼目標，無法保證網路峰值。
+
+## 0.14.1 控制與傳送
+
+Windows 主控按 F8 時，前景控制視窗收合為 4 像素邊條。進入後由同一視窗接收前景事件，以游標相對中心的位移更新 EdgeRoute。於本機接縫不啟用，按住按鈕時不跨邊界。失焦、停止或退出釋放按鍵。未安裝全域鍵盤鉤子。
+
+附件與文字分開排程，寫入每塊前先處理心跳和控制事件。Windows 管理視窗經子程序標準輸入提交本機選檔要求，子程序以當次共享識別碼和暫存檔識別碼確認要求。檔案僅暫存記憶體，需手動另存。PNG 另行取得兩端同意。
+
+本機建置前以 archive_release.py 驗證上版兩個安裝檔並保存於 dist/rollback/版本。這是開發環境的重裝備份，不提供網路更新。更新失敗時可手動用同一版的兩個安裝檔復原。
+
+## 0.14.2 啟動及事件處理
+
+Windows 在 backend.prepare_profile 成功並轉為 ready 後起算 8 秒。到期同一輪若已呈現則成功。Mac 只查找新建的虛擬螢幕 ID，最多查詢 6 次、間隔 100 ms。第一張有效獨立影格允許編碼耗時至 2 秒，之後為 150 ms。舊回呼須通過 Mac 的 epoch 與 Rust 的 stream_id 檢查，寫入最新影格與停止共用狀態鎖。
+
+首次逾時的重試預算由一次使用者啟用動作建立。僅對正在啟動的相同已配對端點、螢幕配置及畫質生效，切換、恢復連線或停止時取消。重試沿用加密控制連線，重建虛擬螢幕與串流。Windows 確認呈現後才進入 active。
+
+Mac 的 event tap 繼續使用主執行緒。網路列舉和定期權限檢查在背景執行。手動檢查優先於較早的背景結果。即時診斷改走獨立發布，工作區只因網路路徑、介面清單、報告有效狀態等變更更新。游標在 Windows 或延伸螢幕之外時略過 NSCursor 圖片擷取。慢事件指標只統計有可用時間戳的移動事件，單位為到達回呼前的等待時間。

@@ -62,6 +62,10 @@ char* ss_session_trust(const char* directory, const char* certificate, const cha
 char* ss_session_revoke(const char* directory, const char* fingerprint);
 
 /* 開始 mutual TLS 1.3 連線（非阻塞）。回 handle 或 NULL。 */
+char* ss_host_action(const char* directory, const char* request);
+ss_session_handle_t* ss_receive_input(const char* directory, const char* address, const char* fingerprint, unsigned int width, unsigned int height);
+char* ss_receive_events(ss_session_handle_t* handle);
+ss_session_handle_t* ss_session_connect_mode(const char* directory, const char* address, int clipboard_only);
 ss_session_handle_t* ss_session_connect(const char* directory, const char* address);
 
 /* Nonblocking authenticated read-only probe of a recently advertised endpoint.
@@ -96,6 +100,7 @@ void ss_session_string_free(char* pointer);
 #ifdef __cplusplus
 extern "C" {
 #endif
+char *ss_prepare_profile(ss_session_handle_t *handle,const char *monitor,unsigned width,unsigned height,unsigned fps,int hevc);
 char *ss_stream_prepare(ss_session_handle_t *handle, const char *monitor);
 char *ss_stream_stop(ss_session_handle_t *handle);
 /* Cursor overlay: only delivered after the receiver announced it (status video.cursor_overlay).
@@ -111,6 +116,9 @@ void ss_cursor_sender_free(void *sender);
    connecting and whenever the user changes the setting. offer hands over text the local
    user copied (1 when it will be sent). take returns text received from the agent or NULL;
    free it with ss_session_string_free. Main-loop only. */
+int32_t ss_attachment_offer(ss_session_handle_t *handle,const char *wire);
+char *ss_attachment_take(ss_session_handle_t *handle);
+int32_t ss_image_sync(ss_session_handle_t *handle,int32_t enabled);
 int32_t ss_clipboard_enable(ss_session_handle_t *handle,int32_t enabled);
 int32_t ss_clipboard_offer(ss_session_handle_t *handle,const char *text);
 char *ss_clipboard_take(ss_session_handle_t *handle);

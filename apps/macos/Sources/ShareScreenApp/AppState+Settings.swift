@@ -6,6 +6,15 @@ extension AppState {
     /// The settings every save writes, whether it comes from "apply" or a connection change.
     func fillConnectionSettings(_ config: inout StoredConfigV1) {
         config.pairedPeer = expectedFingerprint
+        config.inputOptions = inputOptions
+        config.streamProfile = streamProfile.normalized
+        if expectedFingerprint.count == 64 {
+            var profile = currentProfile
+            profile.layout = config.layout
+            profile.names = config.displayNames ?? [:]
+            deviceProfiles[expectedFingerprint] = profile
+        }
+        config.deviceProfiles = deviceProfiles
         config.lastAddress = remoteAddress
         config.automaticConnection = automaticConnection
         config.inputMethodShortcut = inputMethodShortcut.rawValue
@@ -14,11 +23,18 @@ extension AppState {
         config.preferredMode = preferredMode
         config.peerName = String(peerDisplayName.prefix(64))
         config.clipboardSync = clipboardSync
+        config.clipboardOnly = clipboardOnly
         config.displayBindings = displayBindings
         config.receiverStableID = receiverStableID
     }
     /// The user changed the clipboard setting: save it and tell the session at once.
     func updateClipboardSync() {
+        if !clipboardSync {
+            shareImages = false
+            imageAgreement = false
+            receivedFile = nil
+            transferNotice = ""
+        }
         saveConnectionSettings()
         guard connectionState == "connected", clipboardSupported else { return }
         _ = session.clipboardEnable(clipboardSync)
@@ -26,9 +42,15 @@ extension AppState {
     }
     /// Runs with every status poll (five times a second while a session exists).
     func syncClipboard(_ snapshot: SessionSnapshot) {
+        let agreed = shareImages && clipboardSync && snapshot.images_enabled == true && snapshot.state == "connected"
+        if imageAgreement != agreed {
+            imageAgreement = agreed
+            clipboard.reset()
+        }
         let supported = snapshot.state == "connected" && snapshot.clipboard_supported == true
         if clipboardSupported != supported { clipboardSupported = supported }
         guard supported else {
+            if shareImages { shareImages = false }
             clipboardAnnounced = false
             return
         }
@@ -39,15 +61,35 @@ extension AppState {
             clipboard.reset()
         }
         guard clipboardSync else { return }
+        if imageAgreement, let wire = clipboard.localPNG() { _ = session.sendAttachment(wire) }
+        if let wire = session.takeAttachment() {
+            if let file = SharedFile(wire: wire) {
+                receivedFile = file
+                transferNotice = "收到檔案，請確認來源再另存。"
+            } else if imageAgreement {
+                clipboard.applyPNG(wire)
+            }
+        }
         if let text = clipboard.localChange() { _ = session.clipboardOffer(text) }
-        if let text = session.clipboardTake() { clipboard.apply(text) }
+        if let text = session.clipboardTake() {
+            if peerAppVersion?.hasPrefix("0.13.") == true, let file = SharedFile(wire: text) {
+                receivedFile = file
+                transferNotice = "收到小檔案，請確認來源再另存。"
+            } else {
+                clipboard.apply(text)
+            }
+        }
     }
-    func saveConnectionSettings() {
+    func saveConnectionSettings(switching: Bool = false) {
         var config: StoredConfigV1
         switch store.load() {
         case .found(let found): config = found
         case .missing: config = StoredConfigV1()
         case .corrupt: return
+        }
+        if switching {
+            config.layout = deviceProfiles[expectedFingerprint]?.layout
+            config.displayNames = baselineDisplayNames
         }
         fillConnectionSettings(&config)
         do { try store.save(config) } catch { alertMessage = "連線設定保存失敗：\(error)" }
@@ -56,6 +98,7 @@ extension AppState {
         let tuning = InputTuning(pointer: pointerGain, scroll: scrollGain)
         pointerGain = tuning.pointer
         scrollGain = tuning.scroll
+        input.options = inputOptions
         input.setTuning(tuning)
         saveConnectionSettings()
     }

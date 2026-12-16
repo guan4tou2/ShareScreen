@@ -125,7 +125,7 @@ final class CursorOverlayTracker {
     /// Timer step: reads the cursor itself and also re-checks the picture.
     func poll() {
         guard isRunning else { return }
-        step(at: location(), checkPicture: polls % Self.picturePolls == 0)
+        step(at: suspended ? nil : location(), checkPicture: polls % Self.picturePolls == 0)
         polls &+= 1
     }
 
@@ -141,8 +141,12 @@ final class CursorOverlayTracker {
     private func step(at point: CGPoint?, checkPicture: Bool) {
         // Retry the hide if it could not be queued when ownership changed.
         let point = suspended ? nil : point
+        guard let point else {
+            if sentVisible, let last = sentPosition, sendPosition?(last, false) == true { sentVisible = false }
+            return
+        }
         let bounds = display()
-        guard let point, let position = CursorOverlay.position(location: point, display: bounds) else {
+        guard let position = CursorOverlay.position(location: point, display: bounds) else {
             if sentVisible, let last = sentPosition, sendPosition?(last, false) == true { sentVisible = false }
             return
         }
@@ -178,6 +182,8 @@ final class CursorOverlaySender {
     private let box = PictureBox()
     private let display: () -> CGRect
     private let currentPicture: (Double) -> CursorOverlay.Picture?
+    private let location: () -> CGPoint?
+    private var suspended = false
     private var timer: DispatchSourceTimer?
     private var pictureTimer: Timer?
 
@@ -190,6 +196,7 @@ final class CursorOverlaySender {
     ) {
         self.display = display
         self.currentPicture = currentPicture
+        self.location = location
         tracker = CursorOverlayTracker(location: location, display: display, picture: { [box] _ in box.value })
         tracker.sendPosition = sendPosition
         tracker.sendPicture = sendPicture
@@ -220,6 +227,7 @@ final class CursorOverlaySender {
 
     /// Call on the main thread. Returns after the hide has been handed to the channel.
     func stop() {
+        suspended = false
         pictureTimer?.invalidate()
         pictureTimer = nil
         timer?.cancel()
@@ -234,14 +242,17 @@ final class CursorOverlaySender {
 
     /// True while Windows owns the pointer.
     func setSuspended(_ suspended: Bool) {
+        self.suspended = suspended
         queue.async { [tracker] in tracker.suspended = suspended }
     }
 
     /// Waits until everything submitted so far has been processed. For tests.
     func flush() { queue.sync {} }
 
-    private func refreshPicture() {
+    func refreshPicture() {
+        guard !suspended, let point = location() else { return }
         let bounds = display()
+        guard bounds.contains(point) else { return }
         let scale = bounds.width > 0 ? Double(CursorOverlay.streamSize.width / bounds.width) : 1
         let picture = currentPicture(scale)
         queue.async { [box] in box.value = picture }

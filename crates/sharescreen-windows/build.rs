@@ -105,6 +105,7 @@ fn main() {
                 Some(format!("\"{app_version}-dev\"").as_str()),
             )
             .static_crt(true)
+            .file("native/controller.cpp")
             .file("native/receiver.cpp")
             .file("native/manager.cpp")
             .flag_if_supported("-fno-exceptions")
@@ -116,6 +117,9 @@ fn main() {
             "ole32",
             "user32",
             "gdi32",
+            "d3d11",
+            "d2d1",
+            "dxgi",
             "wmcodecdspuuid",
             "strmiids",
             "shell32",
@@ -126,7 +130,12 @@ fn main() {
             println!("cargo:rustc-link-lib={lib}");
         }
     }
+    println!("cargo:rerun-if-changed=native/controller.cpp");
+    println!("cargo:rerun-if-changed=native/edge_route.hpp");
+    println!("cargo:rerun-if-changed=native/role_switch.hpp");
     println!("cargo:rerun-if-changed=native/receiver.cpp");
+    println!("cargo:rerun-if-changed=native/receiver_policy.hpp");
+    println!("cargo:rerun-if-changed=native/gpu_presenter.hpp");
     println!("cargo:rerun-if-changed=native/aspect_fit.hpp");
     println!("cargo:rerun-if-changed=native/cursor_overlay.hpp");
     println!("cargo:rerun-if-changed=native/manager.cpp");

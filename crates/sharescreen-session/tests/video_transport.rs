@@ -18,6 +18,7 @@ use std::{
 type CursorPicture = (u32, u32, u32, u32, usize);
 #[derive(Default)]
 struct Receiver {
+    requested: Option<sharescreen_session::video::Profile>,
     prepared: Mutex<Option<String>>,
     submitted: Mutex<Option<u64>>,
     paint: AtomicBool,
@@ -27,6 +28,19 @@ struct Receiver {
     cursor_images: Mutex<Vec<CursorPicture>>,
 }
 impl VideoBackend for Receiver {
+    fn prepare_profile(
+        &self,
+        m: &MonitorInfo,
+        p: sharescreen_session::video::Profile,
+    ) -> Result<(), String> {
+        assert_eq!(
+            p,
+            self.requested
+                .unwrap_or(sharescreen_session::video::STANDARD)
+        );
+        self.prepare(m)
+    }
+
     fn prepare(&self, m: &MonitorInfo) -> Result<(), String> {
         *self.prepared.lock().unwrap() = Some(m.id.clone());
         self.paint.store(false, Ordering::SeqCst);
@@ -59,6 +73,7 @@ impl VideoBackend for Receiver {
             cursor_painted_hz_milli: 0,
             cursor_latency_us: 0,
             cursor_latency_max_us: 0,
+            gpu_presenting: None,
         })
     }
     fn stop(&self) -> Result<(), String> {
@@ -274,6 +289,7 @@ async fn video_grant_is_bound_to_control_peer_nonce_and_single_use() {
             nonce,
             2,
             sharescreen_protocol::ControlMsg::StreamPrepare {
+                profile: None,
                 stream_id: 42,
                 monitor: ID2.into(),
             },
@@ -458,6 +474,7 @@ async fn invalid_target_geometry_never_opens_a_receiver() {
         // Bypass the client convenience interface; the authoritative Agent must still reject it.
         session
             .try_enqueue(sharescreen_protocol::ControlMsg::StreamPrepare {
+                profile: None,
                 stream_id: 123,
                 monitor: target.into(),
             })
@@ -533,6 +550,9 @@ async fn open_stream(
     tokio::sync::watch::Sender<bool>,
     tokio::task::JoinHandle<()>,
 ) {
+    let requested = receiver
+        .requested
+        .unwrap_or(sharescreen_session::video::STANDARD);
     let mac = setup_identity(&format!("{name}-mac"));
     let win = setup_identity(&format!("{name}-win"));
     trust_peer(&win, &mac);
@@ -558,7 +578,7 @@ async fn open_stream(
     wait_state(&session, "connected", Duration::from_secs(5))
         .await
         .unwrap();
-    sharescreen_session::video::prepare(&session, ID2.into()).unwrap();
+    sharescreen_session::video::prepare_profile(&session, ID2.into(), requested).unwrap();
     wait_video(&session, "ready").await;
     (session, tx, task)
 }
@@ -635,6 +655,26 @@ async fn cursor_overlay_is_never_sent_to_a_receiver_that_did_not_announce_it() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(receiver.cursor.lock().unwrap().is_empty());
     assert!(!session.is_breaking_down());
+    stop.send(true).unwrap();
+    let _ = task.await;
+}
+
+#[tokio::test]
+async fn encrypted_hevc_profile_reaches_receiver() {
+    let receiver = Arc::new(Receiver {
+        requested: Some((3840, 2160, 60, true)),
+        ..Default::default()
+    });
+    let (session, stop, task) = open_stream("hevc-4k", receiver.clone()).await;
+    assert!(session.video.submit(1, idr()).is_err());
+    let data = [32u8, 33, 34, 19]
+        .into_iter()
+        .flat_map(|n| [0, 0, 0, 1, n << 1, 1])
+        .collect();
+    session.video.submit(2, data).unwrap();
+    eventually(|| *receiver.submitted.lock().unwrap() == Some(2)).await;
+    sharescreen_session::video::stop(&session).unwrap();
+    wait_video(&session, "off").await;
     stop.send(true).unwrap();
     let _ = task.await;
 }

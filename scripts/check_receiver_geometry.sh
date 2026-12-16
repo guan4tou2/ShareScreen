@@ -9,3 +9,6 @@ trap 'rm -rf "$task_geometry_dir"' EXIT
 "${SHARESCREEN_HOST_CXX:-c++}" -std=c++17 -Wall -Wextra -Werror \
   crates/sharescreen-windows/native/tests/cursor_overlay.cpp -o "$task_geometry_dir/cursor"
 "$task_geometry_dir/cursor"
+"${SHARESCREEN_HOST_CXX:-c++}" -std=c++17 -Wall -Wextra -Werror \
+  crates/sharescreen-windows/native/tests/edge_route.cpp -o "$task_geometry_dir/edge"
+"$task_geometry_dir/edge"

@@ -155,7 +155,13 @@ impl AgentServer {
         let Some(client_fp) = peer_fingerprint_hex(&tls) else {
             return Ok(());
         };
-        if !self.trust.is_trusted_hex(&client_fp)? {
+        if self
+            .limits
+            .receiver_grant
+            .as_ref()
+            .is_some_and(|g| g.peer != client_fp)
+            || !self.trust.is_trusted_hex(&client_fp)?
+        {
             return Ok(());
         }
         let mut frames = Accum::default();
@@ -229,6 +235,14 @@ impl AgentServer {
         if self.backend.release_all().is_err() {
             return Ok(());
         }
+        if self
+            .limits
+            .receiver_grant
+            .as_ref()
+            .is_some_and(|g| !g.take())
+        {
+            return Ok(());
+        }
         let inner = new_server_session(
             self.identity.fingerprint_hex.clone(),
             self.limits.clone(),
@@ -246,7 +260,14 @@ impl AgentServer {
         match tokio::time::timeout_at(handshake_end, handshake(&mut tls, &inner, first)).await {
             Ok(Ok(())) => {
                 let (read, write) = tokio::io::split(tls);
-                pipeline::start(inner, read, write, false);
+                pipeline::start(inner.clone(), read, write, false);
+                if inner.roles.get().is_some_and(|r| r.send_input) {
+                    if let (Some(open), Some(m)) =
+                        (&inner.limits.open_controller, inner.monitors().first())
+                    {
+                        open(Arc::downgrade(&inner), m.width as u32, m.height as u32);
+                    }
+                }
             }
             Ok(Err(error)) => inner.teardown(Phase::Error {
                 message: error.to_string(),
@@ -266,6 +287,8 @@ async fn handshake(
     env: sharescreen_protocol::Envelope,
 ) -> Result<(), Error> {
     let ControlMsg::Hello {
+        roles,
+        input_target,
         public_id,
         network_diagnostics,
         app_version,
@@ -298,6 +321,41 @@ async fn handshake(
         network_diagnostics && inner.limits.network_inventory.is_some(),
         None,
     );
+    let local = if let Some((w, h)) = input_target {
+        if inner.limits.clipboard_only
+            || inner.limits.open_controller.is_none()
+            || roles
+                != Some(sharescreen_protocol::roles::Offer::receiver(
+                    true, false, false,
+                ))
+        {
+            return Err(Error::Protocol("reverse-input-unavailable".into()));
+        }
+        inner.set_monitors(vec![crate::reverse::target(w, h)
+            .ok_or_else(|| Error::Protocol("invalid-input-target".into()))?]);
+        sharescreen_protocol::roles::Offer {
+            send_input: true,
+            ..Default::default()
+        }
+    } else {
+        sharescreen_protocol::roles::Offer::receiver(
+            !inner.limits.clipboard_only && inner.backend.is_some(),
+            !inner.limits.clipboard_only && inner.video.backend.is_some(),
+            inner.limits.clipboard.is_some(),
+        )
+    };
+    if inner.limits.clipboard_only && roles.is_none() {
+        return Err(Error::Protocol("clipboard-only-needs-updated-peer".into()));
+    }
+    let resolved = local
+        .resolve(roles.unwrap_or_else(|| sharescreen_protocol::roles::Offer::controller(false)));
+    if !resolved.receive_input && !resolved.send_input && !resolved.text {
+        return Err(Error::Protocol("no-compatible-role".into()));
+    }
+    inner
+        .roles
+        .set(resolved)
+        .map_err(|_| Error::Protocol("duplicate-role".into()))?;
     let caps = sharescreen_protocol::Capabilities {
         network_diagnostics: inner.diagnostics.enabled.load(Ordering::SeqCst),
         network: inner
@@ -307,20 +365,26 @@ async fn handshake(
             .map(|read| read())
             .filter(|n| n.valid()),
         max_protocol: sharescreen_protocol::PROTOCOL_CURRENT,
-        codecs: if inner.video.backend.is_some() {
+        codecs: if resolved.receive_video {
             vec![sharescreen_protocol::CodecConfig::H264]
         } else {
             vec![]
         },
-        fullscreen_receiver: inner.video.backend.is_some(),
+        fullscreen_receiver: resolved.receive_video,
         virtual_display: false,
         accessibility_granted: false,
         screen_recording_granted: false,
-        monitors: inner.monitors(),
-        clipboard_text: inner.limits.clipboard.is_some(),
+        monitors: if resolved.receive_input {
+            inner.monitors()
+        } else {
+            Vec::new()
+        },
+        clipboard_text: resolved.text,
     };
     for msg in [
         ControlMsg::Hello {
+            roles: Some(local),
+            input_target: None,
             network_diagnostics: false,
             public_id: inner.fingerprint_hex.clone(),
             app_version: env!("SHARESCREEN_APP_VERSION").into(),

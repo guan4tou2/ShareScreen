@@ -4,6 +4,7 @@ import SwiftUI
 /// 鍵鼠控制的啟停，以及除錯用的游標軌跡錄製。
 extension AppState {
     func startControl() {
+        guard !clipboardOnly, sessionRoles?.send_input != false else { return }
         resumeAvailable = false
         refreshPermissions()
         guard connectionState == "connected", !remoteMonitors.isEmpty, layout.working == layout.baseline,
@@ -14,6 +15,7 @@ extension AppState {
         }
         input.send = { [weak self] in self?.session.send($0) ?? false }
         input.inputMethodShortcut = inputMethodShortcut
+        input.options = inputOptions
         input.setTuning(InputTuning(pointer: pointerGain, scroll: scrollGain))
         controlGeneration &+= 1
         let generation = controlGeneration

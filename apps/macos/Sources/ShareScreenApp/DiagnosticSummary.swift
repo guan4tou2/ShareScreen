@@ -89,6 +89,9 @@ enum DiagnosticSummary {
             }
         }
         if app.videoPhase == "active" {
+            if let elapsed = app.startupElapsedMS {
+                lines.append("延伸就緒：\(elapsed) ms · \(app.startupRetried ? "自動重試一次" : "首次成功")")
+            }
             let perf = app.streamPerformance
             lines.append(
                 String(
@@ -108,6 +111,14 @@ enum DiagnosticSummary {
             let route = app.pointerRoutingStats
             lines.append(
                 String(format: "Mac 移動處理：平均 %.2f ms，最長 %.2f ms", route.moveMeanMS, Double(route.moveMaxUS) / 1000))
+            lines.append(route.waitSummary)
+            if route.entrySamples > 0 {
+                lines.append(
+                    String(
+                        format: "進入 Windows：事件等待最長 %.1f ms，接管最長 %.1f ms，首筆入列最長 %.1f ms",
+                        Double(route.entryWaitMaxUS) / 1000, Double(route.entryCaptureMaxUS) / 1000,
+                        Double(route.entrySendMaxUS) / 1000))
+            }
             if connected, let input = app.networkSnapshot?.input {
                 lines.append(
                     String(
@@ -133,24 +144,38 @@ enum DiagnosticSummary {
 struct DiagnosticCopyView: View {
     @ObservedObject var app: AppState
     @State private var copyResult = ""
+    @State private var expanded = false
+    @State private var summary = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Button("複製診斷摘要") {
                     app.refreshPermissions()
-                    app.refreshNetwork()
-                    NSPasteboard.general.clearContents()
-                    copyResult =
-                        NSPasteboard.general.setString(DiagnosticSummary.render(app), forType: .string)
-                        ? "已複製診斷摘要" : "複製失敗，請重試"
+                    let generation = NSPasteboard.general.changeCount
+                    copyResult = "正在更新診斷摘要…"
+                    let result = $copyResult
+                    app.refreshNetwork(completion: { [weak state = app] in
+                        guard let app = state else { return }
+                        guard NSPasteboard.general.changeCount == generation else {
+                            result.wrappedValue = "剪貼簿已變更，請重新複製"
+                            return
+                        }
+                        NSPasteboard.general.clearContents()
+                        result.wrappedValue =
+                            NSPasteboard.general.setString(DiagnosticSummary.render(app), forType: .string)
+                            ? "已複製診斷摘要" : "複製失敗，請重試"
+                    })
                 }
                 Text(copyResult).font(.caption).foregroundStyle(.secondary)
             }
             Text("摘要含版本、權限、螢幕尺寸與 IP；不包含配對碼或金鑰。").font(.caption).foregroundStyle(.secondary)
-            DisclosureGroup("查看摘要") {
-                Text(DiagnosticSummary.render(app)).font(.system(.caption, design: .monospaced))
+            DisclosureGroup("查看摘要", isExpanded: $expanded) {
+                Text(summary).font(.system(.caption, design: .monospaced))
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
+            .onChange(of: expanded) { open in summary = open ? DiagnosticSummary.render(app) : "" }
+            .onReceive(app.telemetry) { _ in if expanded { summary = DiagnosticSummary.render(app) } }
+            .onChange(of: app.connectionState) { _ in if expanded { summary = DiagnosticSummary.render(app) } }
         }
     }
 }

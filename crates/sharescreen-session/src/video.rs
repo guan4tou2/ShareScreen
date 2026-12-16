@@ -32,7 +32,18 @@ pub struct Packet {
     pub data: Vec<u8>,
 }
 /// Real native receiver and recorder tests cross this same interface.
+pub type Profile = (u32, u32, u32, bool);
+pub const STANDARD: Profile = (1920, 1080, 30, false);
+pub fn valid_profile((w, h, fps, _): Profile) -> bool {
+    matches!((w, h), (1920, 1080) | (2560, 1440) | (3840, 2160)) && matches!(fps, 30 | 60)
+}
 pub trait VideoBackend: Send + Sync + 'static {
+    fn prepare_profile(&self, monitor: &MonitorInfo, profile: Profile) -> Result<(), String> {
+        if profile != STANDARD {
+            return Err("unsupported video profile".into());
+        }
+        self.prepare(monitor)
+    }
     fn prepare(&self, monitor: &MonitorInfo) -> Result<(), String>;
     fn submit(&self, packet: &Packet) -> Result<(), String>;
     /// Only returns a frame ID after its pixels have actually been painted.
@@ -66,10 +77,33 @@ pub struct Status {
     pub cursor_overlay: bool,
 }
 struct State {
+    profile: Profile,
     status: Status,
     grant: Option<String>,
     last_frame: u64,
     started: std::time::Instant,
+}
+impl State {
+    fn mark_ready(&mut self) {
+        // Receiver setup can block on display creation and decoder initialization.
+        // The sender cannot send a frame until we issue the ready grant.
+        self.started = std::time::Instant::now();
+        self.status.phase = "ready".into();
+    }
+
+    // Decide under the same lock as the presentation query. A successful
+    // presentation on the deadline tick wins over the timeout.
+    fn observe_frame(&mut self, frame: Option<u64>) -> Result<Option<u64>, String> {
+        if self.status.phase != "ready" {
+            return Ok(None);
+        }
+        if frame.is_some() {
+            self.status.phase = "presented".into();
+        } else if self.started.elapsed() >= Duration::from_secs(8) {
+            return Err("first-frame-timeout".into());
+        }
+        Ok(frame)
+    }
 }
 pub struct VideoHub {
     pub failed_shutdown: AtomicBool,
@@ -85,6 +119,7 @@ impl VideoHub {
         Self {
             failed_shutdown: AtomicBool::new(false),
             state: Mutex::new(State {
+                profile: STANDARD,
                 status: Status {
                     phase: "off".into(),
                     stream_id: 0,
@@ -172,10 +207,17 @@ impl VideoHub {
         self.tasks.lock().unwrap().push(task);
     }
     pub fn begin(&self, monitor: String, id: u64) -> Result<(), String> {
+        self.begin_profile(monitor, id, STANDARD)
+    }
+    fn begin_profile(&self, monitor: String, id: u64, profile: Profile) -> Result<(), String> {
+        if !valid_profile(profile) {
+            return Err("invalid video profile".into());
+        }
         let mut st = self.state.lock().unwrap();
         if !matches!(st.status.phase.as_str(), "off" | "error") || id == 0 {
             return Err("stream already active".into());
         }
+        st.profile = profile;
         st.status = Status {
             phase: "preparing".into(),
             stream_id: id,
@@ -188,16 +230,22 @@ impl VideoHub {
         Ok(())
     }
     pub fn submit(&self, id: u64, data: Vec<u8>) -> Result<(), String> {
-        validate_idr(&data)?;
+        let stream = self.state.lock().unwrap().status.stream_id;
+        self.submit_for(stream, id, data)
+    }
+    pub(crate) fn submit_for(&self, stream: u64, id: u64, data: Vec<u8>) -> Result<(), String> {
+        let profile = self.state.lock().unwrap().profile;
+        validate_packet(&data, profile.3)?;
         let mut st = self.state.lock().unwrap();
         if !matches!(st.status.phase.as_str(), "ready" | "presented" | "active")
+            || st.status.stream_id != stream
             || id <= st.last_frame
             || id > MAX_FRAME_ID
         {
             return Err("stale frame or stream not ready".into());
         }
+        // Publish under the same lock as stop_for so an old callback cannot refill a reset slot.
         st.last_frame = id;
-        drop(st);
         self.latest
             .send_replace(Some(Arc::new(Packet { id, data })));
         Ok(())
@@ -243,7 +291,30 @@ pub fn validate_idr(data: &[u8]) -> Result<(), String> {
     }
 }
 
-/// Receiver window dimensions may differ from the fixed 1080p encoded image.
+fn validate_packet(data: &[u8], hevc: bool) -> Result<(), String> {
+    if !hevc {
+        return validate_idr(data);
+    }
+    if !(24..=MAX_VIDEO).contains(&data.len()) || !data.starts_with(&[0, 0, 0, 1]) {
+        return Err("invalid HEVC packet".into());
+    }
+    let mut found = 0;
+    for unit in data.windows(6).filter(|unit| unit[..4] == [0, 0, 0, 1]) {
+        match (unit[4] >> 1) & 63 {
+            32 => found |= 1,
+            33 => found |= 2,
+            34 => found |= 4,
+            19 | 20 => found |= 8,
+            0..=31 => return Err("dependent HEVC frame".into()),
+            _ => {}
+        }
+    }
+    if found != 15 {
+        return Err("missing HEVC VPS/SPS/PPS/IDR".into());
+    }
+    Ok(())
+}
+/// Receiver window dimensions may differ from the encoded image.
 /// Selection is explicit: an internal laptop panel is a valid target too.
 fn valid_target(info: &MonitorInfo) -> bool {
     (1..=32768).contains(&info.width)
@@ -261,6 +332,13 @@ fn valid_target(info: &MonitorInfo) -> bool {
 }
 
 pub fn prepare(inner: &Arc<SessionInner>, monitor: String) -> Result<u64, Error> {
+    prepare_profile(inner, monitor, STANDARD)
+}
+pub fn prepare_profile(
+    inner: &Arc<SessionInner>,
+    monitor: String,
+    profile: Profile,
+) -> Result<u64, Error> {
     if !matches!(inner.phase(), Phase::Connected { .. }) {
         return Err(Error::State("not connected".into()));
     }
@@ -278,9 +356,10 @@ pub fn prepare(inner: &Arc<SessionInner>, monitor: String) -> Result<u64, Error>
     let id = random_id();
     inner
         .video
-        .begin(monitor.clone(), id)
+        .begin_profile(monitor.clone(), id, profile)
         .map_err(Error::State)?;
     inner.try_enqueue(ControlMsg::StreamPrepare {
+        profile: (profile != STANDARD).then_some(profile),
         stream_id: id,
         monitor,
     })?;
@@ -289,7 +368,11 @@ pub fn prepare(inner: &Arc<SessionInner>, monitor: String) -> Result<u64, Error>
 
 pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Result<(), String> {
     match msg {
-        ControlMsg::StreamPrepare { stream_id, monitor } if !client => {
+        ControlMsg::StreamPrepare {
+            stream_id,
+            monitor,
+            profile,
+        } if !client => {
             let Some(backend) = &inner.video.backend else {
                 return Err("video receiver unsupported".into());
             };
@@ -301,8 +384,9 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
             if !valid_target(&info) {
                 return Err("unsupported stream target geometry".into());
             }
-            inner.video.begin(monitor, stream_id)?;
-            if let Err(e) = backend.prepare(&info) {
+            let spec = profile.unwrap_or(STANDARD);
+            inner.video.begin_profile(monitor, stream_id, spec)?;
+            if let Err(e) = backend.prepare_profile(&info, spec) {
                 return stream_error(inner, stream_id, e);
             }
             let token = grant();
@@ -315,10 +399,11 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
                     return Err("stream preparation cancelled".into());
                 }
                 st.grant = Some(token.clone());
-                st.status.phase = "ready".into();
+                st.mark_ready();
             }
             inner
                 .try_enqueue(ControlMsg::StreamReady {
+                    profile,
                     stream_id,
                     grant: token,
                     cursor_overlay: backend.supports_cursor(),
@@ -330,6 +415,7 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
             }));
         }
         ControlMsg::StreamReady {
+            profile,
             stream_id,
             grant,
             cursor_overlay,
@@ -339,10 +425,13 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
                 if st.status.stream_id != stream_id || st.status.phase != "preparing" {
                     return Ok(());
                 }
+                if profile.unwrap_or(STANDARD) != st.profile {
+                    return Err("video profile not acknowledged".into());
+                }
                 if crate::trust::hex_to_32(&grant).is_none() {
                     return Err("invalid video grant".into());
                 }
-                st.status.phase = "ready".into();
+                st.mark_ready();
                 st.status.cursor_overlay = cursor_overlay;
             }
             let session = inner.clone();
@@ -537,11 +626,7 @@ async fn receiver_watch(inner: Arc<SessionInner>, id: u64) {
     let mut tick = tokio::time::interval(Duration::from_millis(20));
     loop {
         tick.tick().await;
-        let status = inner.video.status();
-        if status.stream_id != id
-            || matches!(status.phase.as_str(), "off" | "error")
-            || inner.is_breaking_down()
-        {
+        if inner.is_breaking_down() {
             break;
         }
         let presented = {
@@ -551,14 +636,13 @@ async fn receiver_watch(inner: Arc<SessionInner>, id: u64) {
             {
                 break;
             }
-            match inner.video.backend.as_ref().unwrap().presented() {
-                Ok(Some(frame)) if state.status.phase == "ready" => {
-                    state.status.phase = "presented".into();
-                    Ok(Some(frame))
-                }
-                Ok(_) => Ok(None),
-                Err(e) => Err(e),
-            }
+            inner
+                .video
+                .backend
+                .as_ref()
+                .unwrap()
+                .presented()
+                .and_then(|frame| state.observe_frame(frame))
         };
         match presented {
             Ok(Some(frame)) => {
@@ -577,12 +661,6 @@ async fn receiver_watch(inner: Arc<SessionInner>, id: u64) {
                 break;
             }
             _ => {}
-        }
-        if status.phase == "ready"
-            && inner.video.state.lock().unwrap().started.elapsed() > Duration::from_secs(8)
-        {
-            let _ = stream_error(&inner, id, "first-frame-timeout".into());
-            break;
         }
     }
 }
@@ -694,7 +772,8 @@ pub async fn accept_video(
             {
                 break;
             }
-            let result = read_packet(&mut tls, stream_id, last).await;
+            let hevc = session.video.state.lock().unwrap().profile.3;
+            let result = read_packet(&mut tls, stream_id, last, hevc).await;
             match result {
                 Ok(Some(packet)) => {
                     last = packet.id;
@@ -748,6 +827,7 @@ async fn read_packet<R: tokio::io::AsyncRead + Unpin>(
     reader: &mut R,
     stream: u64,
     last: u64,
+    hevc: bool,
 ) -> Result<Option<Packet>, String> {
     let mut header = [0; 28];
     tokio::time::timeout(Duration::from_secs(3), reader.read_exact(&mut header))
@@ -770,7 +850,7 @@ async fn read_packet<R: tokio::io::AsyncRead + Unpin>(
         .await
         .map_err(|_| "video body timeout")?
         .map_err(|e| e.to_string())?;
-    validate_idr(&data)?;
+    validate_packet(&data, hevc)?;
     Ok(Some(Packet { id, data }))
 }
 
@@ -781,6 +861,44 @@ mod tests {
         vec![
             0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 1, 0, 0, 0, 1, 0x65, 1,
         ]
+    }
+    #[test]
+    fn receiver_setup_does_not_consume_the_first_frame_budget() {
+        let hub = VideoHub::new(None);
+        hub.begin("panel".into(), 1).unwrap();
+        let mut state = hub.state.lock().unwrap();
+        state.started -= Duration::from_secs(10);
+        state.mark_ready();
+        assert_eq!(state.observe_frame(None), Ok(None));
+        state.started -= Duration::from_secs(8);
+        assert!(state.observe_frame(None).is_err());
+    }
+    #[test]
+    fn old_sender_cannot_publish_into_retried_stream() {
+        let hub = VideoHub::new(None);
+        hub.begin("panel".into(), 1).unwrap();
+        hub.state.lock().unwrap().mark_ready();
+        hub.submit_for(1, 1, idr()).unwrap();
+        hub.stop(None).unwrap();
+        hub.begin("panel".into(), 2).unwrap();
+        hub.state.lock().unwrap().mark_ready();
+        assert!(hub.submit_for(1, 2, idr()).is_err());
+        assert!(hub.latest.borrow().is_none());
+        hub.submit_for(2, 1, idr()).unwrap();
+    }
+    #[test]
+    fn first_frame_on_timeout_tick_wins_once() {
+        let hub = VideoHub::new(None);
+        hub.begin("panel".into(), 1).unwrap();
+        let mut state = hub.state.lock().unwrap();
+        state.status.phase = "ready".into();
+        assert_eq!(state.observe_frame(None), Ok(None));
+        state.started -= Duration::from_secs(9);
+        assert_eq!(state.observe_frame(None), Err("first-frame-timeout".into()));
+        assert_eq!(state.observe_frame(Some(7)), Ok(Some(7)));
+        assert_eq!(state.status.phase, "presented");
+        assert_eq!(state.observe_frame(Some(7)), Ok(None));
+        assert_eq!(state.observe_frame(None), Ok(None));
     }
     #[test]
     fn independent_frames_and_latest_slot_are_bounded() {
@@ -854,8 +972,30 @@ mod tests {
             data.extend_from_slice(&(length as u32).to_le_bytes());
             data.extend_from_slice(&idr());
             tx.write_all(&data).await.unwrap();
-            let result = read_packet(&mut rx, 1, if variant == "replay" { 1 } else { 0 }).await;
+            let result =
+                read_packet(&mut rx, 1, if variant == "replay" { 1 } else { 0 }, false).await;
             assert_eq!(result.is_ok(), variant == "valid");
         }
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+    #[test]
+    fn profiles_and_hevc_access_units() {
+        assert!(valid_profile(STANDARD));
+        assert!(valid_profile((3840, 2160, 60, true)));
+        assert!(!valid_profile((3840, 1080, 60, true)));
+        assert!(!valid_profile((1920, 1080, 120, false)));
+        let packet = |kind| {
+            [32u8, 33, 34, kind]
+                .into_iter()
+                .flat_map(|n| [0, 0, 0, 1, n << 1, 1])
+                .collect::<Vec<_>>()
+        };
+        assert!(validate_packet(&packet(19), true).is_ok());
+        assert!(validate_packet(&packet(1), true).is_err());
+        assert!(validate_packet(&packet(19)[6..], true).is_err());
     }
 }

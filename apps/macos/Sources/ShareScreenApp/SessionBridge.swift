@@ -13,8 +13,16 @@ func ss_session_trust(
 func ss_session_revoke(_ directory: UnsafePointer<CChar>, _ fingerprint: UnsafePointer<CChar>) -> UnsafeMutablePointer<
     CChar
 >?
-@_silgen_name("ss_session_connect")
-func ss_session_connect(_ directory: UnsafePointer<CChar>, _ address: UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
+@_silgen_name("ss_receive_input")
+func ss_receive_input(
+    _ directory: UnsafePointer<CChar>, _ address: UnsafePointer<CChar>, _ peer: UnsafePointer<CChar>, _ width: UInt32,
+    _ height: UInt32
+) -> UnsafeMutableRawPointer?
+@_silgen_name("ss_receive_events")
+func ss_receive_events(_ handle: UnsafeMutableRawPointer) -> UnsafeMutablePointer<CChar>?
+@_silgen_name("ss_session_connect_mode")
+func ss_session_connect_mode(_ directory: UnsafePointer<CChar>, _ address: UnsafePointer<CChar>, _ clipboardOnly: Int32)
+    -> UnsafeMutableRawPointer?
 @_silgen_name("ss_session_status")
 func ss_session_status(_ handle: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>?
 @_silgen_name("ss_session_send")
@@ -48,7 +56,23 @@ struct VideoSnapshot: Decodable {
     /// The receiver draws the Mac cursor itself. Absent from older session libraries.
     var cursor_overlay: Bool? = nil
 }
+struct SessionRoles: Decodable, Equatable {
+    let send_input: Bool
+    let receive_input: Bool
+    let send_video: Bool
+    let receive_video: Bool
+    let text: Bool
+    var textOnly: Bool { text && !send_input && !receive_input && !send_video && !receive_video }
+    var summary: String {
+        if textOnly { return "僅剪貼簿 · 鍵鼠與畫面傳送已停用" }
+        let input = send_input ? "Mac 主控" : (receive_input ? "Mac 接收控制" : "無鍵鼠控制")
+        let video = send_video ? "Windows 可接收畫面" : (receive_video ? "Mac 可接收畫面" : "無延伸畫面")
+        return input + " · " + video
+    }
+}
+
 struct SessionSnapshot: Decodable {
+    var roles: SessionRoles? = nil
     let state: String
     let error: String?
     let peer_fingerprint: String?
@@ -58,6 +82,7 @@ struct SessionSnapshot: Decodable {
     var video_supported: Bool? = nil
     var peer_app_version: String? = nil
     /// The agent can share plain-text clipboard content. Absent from older session libraries.
+    var images_enabled: Bool? = nil
     var clipboard_supported: Bool? = nil
 }
 
@@ -95,9 +120,29 @@ final class SessionBridge {
         }
         return parsed
     }
-    func connect(address: String) {
+    func receive(address: String, peer: String, bounds: CGRect) -> Bool {
         disconnect()
-        handle = directory.withCString { dir in address.withCString { ss_session_connect(dir, $0) } }
+        guard let width = UInt32(exactly: bounds.width), let height = UInt32(exactly: bounds.height) else {
+            return false
+        }
+        handle = directory.withCString { dir in
+            address.withCString { addr in
+                peer.withCString { fp in
+                    ss_receive_input(dir, addr, fp, width, height)
+                }
+            }
+        }
+        return handle != nil
+    }
+    func receivedEvents() -> [[Int]] {
+        guard let handle, let pointer = ss_receive_events(handle) else { return [] }
+        return (try? JSONDecoder().decode([[Int]].self, from: Data(string(pointer).utf8))) ?? []
+    }
+    func connect(address: String, clipboardOnly: Bool) {
+        disconnect()
+        handle = directory.withCString { dir in
+            address.withCString { ss_session_connect_mode(dir, $0, clipboardOnly ? 1 : 0) }
+        }
     }
     func discoveryProbe(address: String, fingerprint: String) -> LinkProbeBridge? {
         guard
@@ -123,9 +168,15 @@ final class SessionBridge {
         else { return false }
         return object(json.withCString { string(ss_session_send(handle, $0)) })["ok"] as? Bool == true
     }
-    func prepareStream(monitor: String) -> UInt64? {
+    func prepareStream(monitor: String, profile: StreamProfile = StreamProfile()) -> UInt64? {
         guard let handle else { return nil }
-        let reply = object(monitor.withCString { string(ss_stream_prepare(handle, $0)) })
+        let reply = object(
+            monitor.withCString {
+                string(
+                    ss_prepare_profile(
+                        handle, $0, UInt32(profile.width), UInt32(profile.height), UInt32(profile.fps),
+                        profile.hevc ? 1 : 0))
+            })
         return reply["ok"] as? Bool == true ? (reply["stream_id"] as? NSNumber)?.uint64Value : nil
     }
     func stopStream() { if let handle { _ = string(ss_stream_stop(handle)) } }
@@ -135,6 +186,15 @@ final class SessionBridge {
         return ss_clipboard_enable(handle, enabled ? 1 : 0) == 1
     }
     /// Hands over text the user copied. False when it will not be sent.
+    func requestImages(_ enabled: Bool) { if let handle { _ = ss_image_sync(handle, enabled ? 1 : 0) } }
+    func sendAttachment(_ wire: String) -> Bool {
+        guard let handle else { return false }
+        return wire.withCString { ss_attachment_offer(handle, $0) == 1 }
+    }
+    func takeAttachment() -> String? {
+        guard let handle, let ptr = ss_attachment_take(handle) else { return nil }
+        return string(ptr)
+    }
     func clipboardOffer(_ text: String) -> Bool {
         guard let handle else { return false }
         return text.withCString { ss_clipboard_offer(handle, $0) } == 1
@@ -164,12 +224,23 @@ final class SessionBridge {
     deinit { disconnect() }
 }
 
+@_silgen_name("ss_prepare_profile")
+func ss_prepare_profile(
+    _ handle: UnsafeMutableRawPointer?, _ monitor: UnsafePointer<CChar>, _ w: UInt32, _ h: UInt32, _ fps: UInt32,
+    _ hevc: Int32
+) -> UnsafeMutablePointer<CChar>?
 @_silgen_name("ss_stream_prepare")
 func ss_stream_prepare(_ handle: UnsafeMutableRawPointer?, _ monitor: UnsafePointer<CChar>) -> UnsafeMutablePointer<
     CChar
 >?
 @_silgen_name("ss_stream_stop")
 func ss_stream_stop(_ handle: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>?
+@_silgen_name("ss_image_sync")
+func ss_image_sync(_ handle: UnsafeMutableRawPointer?, _ enabled: Int32) -> Int32
+@_silgen_name("ss_attachment_offer")
+func ss_attachment_offer(_ handle: UnsafeMutableRawPointer?, _ wire: UnsafePointer<CChar>) -> Int32
+@_silgen_name("ss_attachment_take")
+func ss_attachment_take(_ handle: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>?
 @_silgen_name("ss_clipboard_enable")
 func ss_clipboard_enable(_ handle: UnsafeMutableRawPointer?, _ enabled: Int32) -> Int32
 @_silgen_name("ss_clipboard_offer")

@@ -7,6 +7,8 @@ pub enum Connection {
     Waiting,
     Windows,
     MacExtended,
+    TextOnly,
+    Reverse,
     Unknown,
 }
 pub struct Context<'a> {
@@ -56,6 +58,8 @@ pub fn summary(context: Context<'_>) -> String {
                 match context.connection {
                     Connection::Waiting => "等待 Mac",
                     Connection::Windows => "已連線 · Windows 模式",
+                    Connection::Reverse => "已連線 · Windows 主控 Mac",
+                    Connection::TextOnly => "已連線 · 僅剪貼簿",
                     Connection::MacExtended => "已連線 · Mac 延伸模式",
                     Connection::Unknown => "狀態未確認",
                 }

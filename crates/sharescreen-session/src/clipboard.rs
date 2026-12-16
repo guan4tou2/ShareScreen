@@ -20,6 +20,16 @@ pub const MAX_CHUNKS: usize = MAX_TEXT_BYTES / CHUNK_BYTES;
 /// The platform clipboard of an agent. The controller side uses the slots in
 /// [`Clipboard`] through the C ABI instead.
 pub trait ClipboardBackend: Send + Sync + 'static {
+    /// Discard pending writes and baseline the sequence without reading content.
+    fn reset(&self, enabled: bool);
+    fn take_attachment(&self) -> Option<String> {
+        None
+    }
+    fn set_attachment(&self, _wire: String) {}
+    fn allow_images(&self, _enabled: bool) {}
+    fn images_enabled(&self) -> bool {
+        false
+    }
     /// Text the local user copied since the previous call. Must not return
     /// text that `set_remote` put there, and must skip content marked private.
     fn take_local(&self) -> Option<String>;
@@ -45,12 +55,15 @@ pub struct Clipboard {
     pub peer_supported: AtomicBool,
     /// The controller switched sharing on (agent side).
     pub peer_enabled: AtomicBool,
+    pub images_enabled: AtomicBool,
+    pub attachments: Attachments,
     outgoing: Mutex<Option<String>>,
     received: Mutex<Option<String>>,
     incoming: Mutex<Incoming>,
     /// The last text that crossed in either direction; it is never sent back.
     last: Mutex<Option<String>>,
     transfer: AtomicU64,
+    send_epoch: AtomicU64,
 }
 
 impl Clipboard {
@@ -62,6 +75,11 @@ impl Clipboard {
             } else {
                 self.peer_supported.load(Ordering::SeqCst)
             }
+    }
+
+    /// Identifies the lifetime of a pending send, including a quick off/on toggle.
+    pub(crate) fn send_epoch(&self) -> u64 {
+        self.send_epoch.load(Ordering::SeqCst)
     }
 
     /// Controller side: text the local user copied. Returns false when it is
@@ -85,11 +103,13 @@ impl Clipboard {
     /// Messages for the text waiting to be sent, if sharing is active.
     /// Pulls from the agent backend when there is one.
     pub fn drain(&self, agent: bool, backend: Option<&dyn ClipboardBackend>) -> Vec<ControlMsg> {
-        // Always consume the backend's change, so text copied while sharing is
-        // off is not sent later when sharing is switched on.
-        let local = backend.and_then(|backend| backend.take_local());
+        let epoch = self.send_epoch();
         let offered = self.outgoing.lock().unwrap().take();
         if !self.active(agent) {
+            return Vec::new();
+        }
+        let local = backend.and_then(|backend| backend.take_local());
+        if epoch != self.send_epoch() || !self.active(agent) {
             return Vec::new();
         }
         let Some(text) = local.or(offered) else {
@@ -180,6 +200,10 @@ impl Clipboard {
 
     /// Forget everything that is waiting. Used when sharing is switched off.
     pub fn clear(&self) {
+        self.images_enabled.store(false, Ordering::SeqCst);
+        self.attachments.clear();
+        self.send_epoch.fetch_add(1, Ordering::SeqCst);
+        *self.last.lock().unwrap() = None;
         *self.outgoing.lock().unwrap() = None;
         *self.received.lock().unwrap() = None;
         *self.incoming.lock().unwrap() = Incoming::default();
@@ -195,7 +219,10 @@ pub fn set_enabled(inner: &crate::session::SessionInner, enabled: bool) -> bool 
         inner.clipboard.clear();
     }
     if supported {
-        inner.enqueue_droppable(ControlMsg::ClipboardState { enabled });
+        // The peer must learn about a disable even when the socket is busy.
+        // The session's regular queue failure path closes the connection if
+        // the state cannot be queued, so sharing cannot silently stay on.
+        let _ = inner.try_enqueue(ControlMsg::ClipboardState { enabled });
     }
     supported
 }
@@ -203,6 +230,21 @@ pub fn set_enabled(inner: &crate::session::SessionInner, enabled: bool) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_cannot_displace_pending_file() {
+        let slots = Attachments::default();
+        slots.deliver("ShareScreen-File/1:YQ==:".into());
+        slots.deliver("ShareScreen-PNG/1:iVBORw0KGgo".into());
+        assert_eq!(slots.take().as_deref(), Some("ShareScreen-File/1:YQ==:"));
+        assert_eq!(
+            slots.take().as_deref(),
+            Some("ShareScreen-PNG/1:iVBORw0KGgo")
+        );
+        slots.deliver("ShareScreen-PNG/1:iVBORw0KGgo".into());
+        slots.clear();
+        assert!(slots.take().is_none());
+    }
 
     fn pair() -> (Clipboard, Clipboard) {
         let controller = Clipboard::default();
@@ -264,6 +306,7 @@ mod tests {
             fn take_local(&self) -> Option<String> {
                 self.0.lock().unwrap().take()
             }
+            fn reset(&self, _: bool) {}
             fn set_remote(&self, _: &str) {}
         }
         let echo = Echo(Mutex::new(Some(text)));
@@ -298,14 +341,24 @@ mod tests {
         struct Copied;
         impl ClipboardBackend for Copied {
             fn take_local(&self) -> Option<String> {
-                Some("windows text".into())
+                panic!("disabled backend must not be read")
             }
+            fn reset(&self, _: bool) {}
             fn set_remote(&self, _: &str) {}
         }
         assert!(
             agent.drain(true, Some(&Copied)).is_empty(),
             "agent sends nothing while off"
         );
+    }
+
+    #[test]
+    fn cancelled_text_can_be_copied_again_after_reenable() {
+        let (controller, _) = pair();
+        assert!(controller.offer("copy again"));
+        assert_eq!(controller.drain(false, None).len(), 1);
+        controller.clear();
+        assert!(controller.offer("copy again"));
     }
 
     #[test]
@@ -336,4 +389,150 @@ mod tests {
             Some("ok")
         );
     }
+}
+
+pub const FILE_LIMIT: usize = 16 * 1024 * 1024;
+pub const PNG_LIMIT: usize = 4 * 1024 * 1024;
+const WIRE_LIMIT: usize = FILE_LIMIT.div_ceil(3) * 4 + 1536;
+pub fn modern(inner: &crate::session::SessionInner) -> bool {
+    inner
+        .peer_app_version
+        .read()
+        .unwrap()
+        .as_deref()
+        .is_some_and(|v| v.starts_with("0.14."))
+}
+pub fn valid_wire(wire: &str) -> bool {
+    if wire.len() > WIRE_LIMIT || !wire.is_ascii() || wire.contains('\0') {
+        return false;
+    }
+    if let Some(data) = wire.strip_prefix("ShareScreen-PNG/1:") {
+        return data.len() <= PNG_LIMIT.div_ceil(3) * 4 && data.starts_with("iVBORw0KGgo");
+    }
+    wire.strip_prefix("ShareScreen-File/1:")
+        .and_then(|v| v.split_once(':'))
+        .is_some_and(|(name, data)| {
+            !name.is_empty() && name.len() <= 1368 && data.len() <= FILE_LIMIT.div_ceil(3) * 4
+        })
+}
+#[derive(Default)]
+pub struct Attachments {
+    sending: Mutex<Option<String>>,
+    received: Mutex<Option<String>>,
+    received_image: Mutex<Option<String>>,
+    incoming: Mutex<Incoming>,
+    seq: AtomicU64,
+}
+impl Attachments {
+    fn clear(&self) {
+        self.sending.lock().unwrap().take();
+        self.received.lock().unwrap().take();
+        self.received_image.lock().unwrap().take();
+        *self.incoming.lock().unwrap() = Incoming::default();
+    }
+    pub fn offer(&self, wire: String) -> bool {
+        if !valid_wire(&wire) {
+            return false;
+        }
+        let mut pending = self.sending.lock().unwrap();
+        if pending.is_some() {
+            return false;
+        }
+        *pending = Some(wire);
+        true
+    }
+    pub fn deliver(&self, wire: String) {
+        let slot = if wire.starts_with("ShareScreen-PNG/1:") {
+            &self.received_image
+        } else {
+            &self.received
+        };
+        *slot.lock().unwrap() = Some(wire)
+    }
+    pub fn take(&self) -> Option<String> {
+        self.received
+            .lock()
+            .unwrap()
+            .take()
+            .or_else(|| self.received_image.lock().unwrap().take())
+    }
+    pub fn start(
+        &self,
+        backend: Option<&dyn ClipboardBackend>,
+    ) -> Option<impl Iterator<Item = ControlMsg> + use<>> {
+        let wire = self
+            .sending
+            .lock()
+            .unwrap()
+            .take()
+            .or_else(|| backend?.take_attachment())?;
+        if !valid_wire(&wire) {
+            return None;
+        }
+        let transfer = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let count = wire.len().div_ceil(CHUNK_BYTES) as u16;
+        Some((0..count).map(move |index| {
+            let offset = index as usize * CHUNK_BYTES;
+            ControlMsg::AttachmentChunk {
+                transfer,
+                index,
+                count,
+                data: wire.as_bytes()[offset..wire.len().min(offset + CHUNK_BYTES)].to_vec(),
+            }
+        }))
+    }
+    pub fn accept(
+        &self,
+        transfer: u64,
+        index: u16,
+        count: u16,
+        data: Vec<u8>,
+    ) -> Result<Option<String>, String> {
+        if count == 0
+            || index >= count
+            || count as usize > WIRE_LIMIT.div_ceil(CHUNK_BYTES)
+            || data.is_empty()
+            || data.len() > CHUNK_BYTES
+            || (index + 1 < count && data.len() != CHUNK_BYTES)
+        {
+            return Err("invalid attachment chunk".into());
+        }
+        let mut state = self.incoming.lock().unwrap();
+        if index == 0 {
+            *state = Incoming {
+                transfer,
+                count,
+                ..Default::default()
+            }
+        }
+        if transfer != state.transfer || count != state.count || index != state.next {
+            *state = Incoming::default();
+            return Ok(None);
+        }
+        if state.data.len() + data.len() > WIRE_LIMIT {
+            return Err("attachment too large".into());
+        }
+        state.data.extend(data);
+        state.next += 1;
+        if state.next != count {
+            return Ok(None);
+        }
+        let wire = String::from_utf8(std::mem::take(&mut *state).data)
+            .map_err(|_| "invalid attachment")?;
+        Ok(valid_wire(&wire).then_some(wire))
+    }
+}
+
+#[test]
+fn attachment_stops_and_bounds_reassembly() {
+    let a = Attachments::default();
+    assert!(a.accept(1, 0, u16::MAX, vec![0; CHUNK_BYTES]).is_err());
+    assert!(a.accept(1, 0, 2, vec![0; CHUNK_BYTES]).unwrap().is_none());
+    a.clear();
+    assert!(a.accept(1, 1, 2, vec![0]).unwrap().is_none());
+    assert!(!a.offer("plain text".to_string()));
+    assert!(a.offer("ShareScreen-File/1:eA==:YWJj".to_string()));
+    assert!(!a.offer("ShareScreen-File/1:eA==:YWJj".to_string()));
+    a.clear();
+    assert!(a.start(None).is_none());
 }

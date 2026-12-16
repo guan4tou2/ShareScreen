@@ -8,6 +8,10 @@ unsafe extern "C" {
         y: i32,
         width: i32,
         height: i32,
+        sw: u32,
+        sh: u32,
+        fps: u32,
+        hevc: i32,
         error: *mut std::ffi::c_char,
         capacity: usize,
     ) -> *mut std::ffi::c_void;
@@ -35,6 +39,13 @@ unsafe extern "C" {
 pub struct NativeReceiver(Mutex<Option<usize>>);
 impl VideoBackend for NativeReceiver {
     fn prepare(&self, monitor: &MonitorInfo) -> Result<(), String> {
+        self.prepare_profile(monitor, sharescreen_session::video::STANDARD)
+    }
+    fn prepare_profile(
+        &self,
+        monitor: &MonitorInfo,
+        (sw, sh, fps, hevc): sharescreen_session::video::Profile,
+    ) -> Result<(), String> {
         let mut guard = self.0.lock().map_err(|_| "receiver lock poisoned")?;
         if let Some(handle) = guard.take() {
             if unsafe { ss_receiver_close(handle as *mut _) } == 0 {
@@ -50,6 +61,10 @@ impl VideoBackend for NativeReceiver {
                 y,
                 monitor.width as i32,
                 monitor.height as i32,
+                sw,
+                sh,
+                fps,
+                hevc as i32,
                 error.as_mut_ptr(),
                 error.len(),
             )
@@ -92,7 +107,7 @@ impl VideoBackend for NativeReceiver {
     fn stats(&self) -> Option<sharescreen_protocol::VideoStats> {
         let guard = self.0.lock().ok()?;
         let handle = (*guard)?;
-        let mut values = [0u32; 12];
+        let mut values = [0u32; 13];
         if unsafe { ss_receiver_stats(handle as *mut _, values.as_mut_ptr()) } == 0 {
             return None;
         }
@@ -110,6 +125,11 @@ impl VideoBackend for NativeReceiver {
             cursor_painted_hz_milli: values[9],
             cursor_latency_us: values[10],
             cursor_latency_max_us: values[11],
+            gpu_presenting: match values[12] {
+                1 => Some(false),
+                2 => Some(true),
+                _ => None,
+            },
         })
     }
     fn supports_cursor(&self) -> bool {

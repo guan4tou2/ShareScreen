@@ -5,7 +5,7 @@ import SwiftUI
 extension AppState {
     func connect() {
         guard !remoteAddress.trimmingCharacters(in: .whitespaces).isEmpty else {
-            connectionMessage = "請輸入 Windows IP:port"
+            connectionMessage = "請輸入對方 IP:port"
             return
         }
         disconnect()
@@ -16,9 +16,9 @@ extension AppState {
     }
     private func openConnection(address: String) {
         attemptedAddress = address
-        session.connect(address: address)
+        session.connect(address: address, clipboardOnly: clipboardOnly)
         connectionState = "connecting"
-        connectionMessage = "正在驗證 Windows 身分…"
+        connectionMessage = "正在驗證對方身分…"
         if statusTimer == nil {
             let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.pollConnection() }
             RunLoop.main.add(timer, forMode: .common)
@@ -29,7 +29,7 @@ extension AppState {
         input.validateAvailability()
         if recoveryActive && Date() > recoveryDeadline {
             disconnect()
-            connectionMessage = "重新連線已逾時，請確認 Windows Agent 與線路"
+            connectionMessage = "重新連線已逾時，請確認對方的共享服務與線路"
             linkMessage = connectionMessage
             return
         }
@@ -39,7 +39,7 @@ extension AppState {
                 recoveryActive = false
                 statusTimer?.invalidate()
                 statusTimer = nil
-                linkMessage = "未找到可用連線；請確認線路與 Windows Agent，再手動連線"
+                linkMessage = "未找到可用連線；請確認線路與對方的共享服務，再手動連線"
                 return
             }
             if Date() >= nextAttempt {
@@ -56,8 +56,12 @@ extension AppState {
             connectionMessage = "連線狀態讀取失敗"
             return
         }
+        if reverseRequested {
+            updateReverseConnection(snapshot)
+            return
+        }
         updateConnection(snapshot)
-        syncClipboard(snapshot)
+        if connectionState == snapshot.state { syncClipboard(snapshot) }
     }
     func updateConnection(_ snapshot: SessionSnapshot) {
         let previousState = connectionState
@@ -68,15 +72,27 @@ extension AppState {
             linkMessage = connectionMessage
             return
         }
+        let roles = snapshot.state == "connected" ? snapshot.roles : nil
+        if sessionRoles != roles { sessionRoles = roles }
         if connectionState != snapshot.state { connectionState = snapshot.state }
         if videoSupported != (snapshot.video_supported ?? false) { videoSupported = snapshot.video_supported ?? false }
-        updateVideo(snapshot.video)
+        updateVideo(
+            snapshot.video,
+            allowRetry: snapshot.state == "connected" && previousState == "connected"
+                && snapshot.peer_fingerprint == routeFingerprint && snapshot.monitors == remoteMonitors
+                && !recoveryActive && !reverseRequested && !checkingLink)
         if previousState != snapshot.state || Date().timeIntervalSince(lastNetworkPublication) >= 1 {
             networkSnapshot = snapshot.network
             let performance = displayStream.performance
+            if videoPhase == "active" {
+                displayStream.adapt(
+                    rtt: (snapshot.network?.rtt_age_ms ?? UInt64.max) <= 15000 ? snapshot.network?.rtt_ms : nil,
+                    performance: performance)
+            }
             if pointerRoutingStats != input.routingStats { pointerRoutingStats = input.routingStats }
             if streamPerformance != performance { streamPerformance = performance }
             lastNetworkPublication = Date()
+            telemetry.send()
         }
         if snapshot.state == "connected" {
             connectionRetries = 0
@@ -96,13 +112,13 @@ extension AppState {
             if recoveryActive {
                 recoveryActive = false
                 recoveryCandidates = []
-                resumeAvailable = true
+                resumeAvailable = !textSession
                 remoteAddress = attemptedAddress
                 saveConnectionSettings()
-                linkMessage = "已重新建立加密連線。鍵鼠與 Mac 延伸模式已停止，請確認後重新啟用"
+                linkMessage = textSession ? "已恢復僅剪貼簿連線" : "已重新建立加密連線。鍵鼠與 Mac 延伸模式已停止，請確認後重新啟用"
             }
             if previousState != "connected" || remoteMonitors != snapshot.monitors {
-                connectionMessage = "已建立加密連線；Windows 回報 \(snapshot.monitors.count) 台螢幕"
+                connectionMessage = "已建立加密連線；對方回報 \(snapshot.monitors.count) 台螢幕"
             }
             if remoteMonitors != snapshot.monitors {
                 stopControl()
@@ -156,13 +172,22 @@ extension AppState {
                     let candidate = LinkCandidate(
                         address: attemptedAddress,
                         adapter: NetworkAdapter(
-                            id: "remembered", name: "已配對 Windows", kind: "other", up: true, addresses: [],
+                            id: "remembered", name: "已配對裝置", kind: "other", up: true, addresses: [],
                             link_speed_bps: nil))
-                    scheduleReconnect(Array(repeating: candidate, count: count), automatic: false)
+                    let alternatives =
+                        automaticConnection && routeFingerprint != nil
+                        ? discoveredWindows.filter { $0.fingerprint == routeFingerprint }.flatMap {
+                            $0.preferredAddresses(local: localNetwork)
+                        }.filter { $0 != attemptedAddress && deniedUntil[$0, default: .distantPast] < Date() }.map {
+                            LinkCandidate(address: $0, adapter: candidate.adapter)
+                        } : []
+                    scheduleReconnect(
+                        Array(alternatives.prefix(4)) + Array(repeating: candidate, count: count), automatic: false)
                 } else if automaticConnection && previousState == "connected", let knownNetwork,
                     routeFingerprint != nil, RecoveryPolicy.retryable(snapshot.error)
                 {
-                    let candidates = LinkCandidate.available(knownNetwork)
+                    let candidates = LinkCandidate.retryOrder(
+                        LinkCandidate.available(knownNetwork), failed: attemptedAddress, denied: deniedUntil)
                     scheduleReconnect(candidates, automatic: true)
                 } else {
                     statusTimer?.invalidate()
@@ -190,6 +215,14 @@ extension AppState {
         }
     }
     func disconnect() {
+        shareImages = false
+        imageAgreement = false
+        receivedFile = nil
+        transferNotice = ""
+        hostReceiver.stop()
+        receiverVisible = false
+        reverseInput.finish()
+        reverseRequested = false
         // The next connection announces the clipboard setting again.
         clipboardAnnounced = false
         if clipboardSupported { clipboardSupported = false }
@@ -197,6 +230,7 @@ extension AppState {
         resumeAvailable = false
         connectionRetries = 0
         peerAppVersion = nil
+        sessionRoles = nil
         recoveryBlocked = false
         cancelQuickPair()
         discovery.stop()
@@ -229,6 +263,7 @@ extension AppState {
     }
 
     func findWindows() {
+        guard !receiverVisible else { return }
         refreshNetwork()
         discovery.start()
         guard discoveryTimer == nil else { return }
@@ -249,7 +284,7 @@ extension AppState {
     func chooseDiscovered(_ device: DiscoveredWindows) {
         peerDisplayName = String(device.name.prefix(64))
         if let address = device.preferredAddress(local: localNetwork) { remoteAddress = address }
-        discoveryMessage = "已選擇 Windows；首次請輸入它顯示的一次性配對碼，已配對可直接連線"
+        discoveryMessage = "已選擇裝置；首次請輸入它顯示的一次性配對碼，已配對可直接連線"
     }
     private func tryDiscoveredRecovery() {
         let expected = routeFingerprint ?? expectedFingerprint
@@ -263,7 +298,7 @@ extension AppState {
         lastProbe = Date()
         probe = session.discoveryProbe(address: address, fingerprint: expected)
         guard probe != nil else {
-            linkMessage = "請先完成雙端配對，才能自動核對探索到的 Windows"
+            linkMessage = "請先完成雙端配對，才能自動核對探索到的裝置"
             return
         }
         probeCandidate = LinkCandidate(
@@ -273,11 +308,28 @@ extension AppState {
         automaticProbe = true
         probeFromDiscovery = true
         checkingLink = true
-        linkMessage = "正在驗證探索到的 Windows 身分…"
+        linkMessage = "正在驗證探索到的對方身分…"
     }
-    func refreshNetwork() {
-        localNetwork = LocalNetworkInventory.read()
-        lastNetworkRead = Date()
+    // SystemConfiguration can block for tens of milliseconds. Keep the event tap
+    // responsive and share a single read between the session and the status view.
+    func refreshNetwork(
+        read: @escaping () -> NetworkInventory = LocalNetworkInventory.read, completion: (() -> Void)? = nil
+    ) {
+        if let completion { networkReadCallbacks.append(completion) }
+        guard !networkReadPending else { return }
+        networkReadPending = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let result = read()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                let callbacks = self.networkReadCallbacks
+                self.networkReadCallbacks.removeAll()
+                self.networkReadPending = false
+                self.lastNetworkRead = Date()
+                if self.localNetwork != result { self.localNetwork = result }
+                callbacks.forEach { $0() }
+            }
+        }
     }
     var linkCandidates: [LinkCandidate] { networkSnapshot?.remote.map(LinkCandidate.available) ?? [] }
     func cancelAutomaticRouting() {
@@ -304,7 +356,7 @@ extension AppState {
         automaticProbe = automatic
         checkingLink = true
         lastProbe = Date()
-        linkMessage = "正在核對此路徑的 Windows 身分：\(candidate.address)"
+        linkMessage = "正在核對此路徑的對方身分：\(candidate.address)"
     }
     private func pollLinkProbe() {
         guard let probe, let candidate = probeCandidate, let result = probe.status(), result.state != "checking" else {
@@ -339,6 +391,9 @@ extension AppState {
         stopMacMode(resumeControl: false)
         stopControl()
         session.disconnect()
+        sessionRoles = nil
+        clipboardAnnounced = false
+        clipboardSupported = false
         remoteMonitors = []
         networkSnapshot = nil
         videoSupported = false

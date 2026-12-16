@@ -1,4 +1,34 @@
-# 安裝與首次使用，0.6.6
+# 安裝與首次使用
+
+## 0.14.2 操作重點
+
+啟用延伸時，若首幀逾時，程式會在連線、接收螢幕與畫質仍相符時自動重試一次。在「連線詳情」查看延伸就緒耗時與重試結果。停止或斷線即取消。游標診斷新增等待超過 50 ms 的事件比例，方便比較不同測試長度。
+
+1. Windows「裝置」可顯示配對碼或撤銷信任。在「首頁」開始共享，或填對方 IPv4 連線控制。按「螢幕」查看活動螢幕與位址。「設定」提供登入啟動及 PNG 選項。「診斷」顯示連線摘要。
+2. Windows 主控端連線後，可在尚未啟用的控制視窗按 F8，視窗會縮成最右側螢幕的藍色邊條。移向藍邊進入對方主螢幕，從左側返回。Windows 若拒絕前景切換，請點擊藍邊。遠端操作時按 Esc 或在本機右鍵點藍邊可退出。仍可選用原本的前景控制視窗。
+3. Mac 主控、Windows 接收且兩端均為 0.14.x，開啟共用剪貼簿即可傳送 16 MiB 以內的單一檔案。拖入 Mac「設定」的檔案區或 Windows 主視窗，也可按選檔按鈕。接收端選「另存」並指定新檔名與副檔名。檔案不經系統剪貼簿，不會自動開啟。接收端只保留最新一份，請確認另存後再傳下一份。中斷後須重送。
+4. 自動同步圖片預設關閉。在 Windows「設定」勾選 PNG 後開始共享，連線後在 Mac「設定」開啟本次 PNG 同步。兩端同意後才同步新複製的原生 PNG，最多 4 MiB，單邊最多 8192 像素。僅提供 DIB 或 TIFF 的程式請改用傳檔。
+5. 畫面延伸仍由 Mac 傳至 Windows。Windows 主控的邊界功能僅處理鍵鼠。Windows 可直接選取另一個角色。確認後會自動停止目前角色並等待釋放，逾時八秒或按停止就取消。
+
+### 裝置與畫質設定
+
+- 在 Mac「裝置」新增或選取已配對電腦，再回「首頁」連線。切換前先中斷連線並套用或取消排列。各裝置分別記住排列、接收螢幕、畫質、鍵鼠與剪貼簿偏好。一次連一台。
+- 在「螢幕」按「識別 Mac 螢幕」顯示兩秒編號。需要更改位置時，拖曳排列並套用。
+- 在「設定」可反轉捲動、啟用加速，或在停止控制後交換 Windows 上的 Command 與 Control。Windows 主控視窗移出或失焦時暫停，按一下重新開始。
+- 停止延伸後，於「設定」選 1080p、1440p 或 4K，搭配 30 或 60 fps。預設 H.264 1080p30。高畫質須兩端更新。HEVC 需要 Mac 硬體編碼與 Windows 可用的 Media Foundation 解碼器。遇到解碼錯誤請按「恢復相容設定」再啟用。診斷數字以實際傳輸為準。
+
+## 0.12.0 雙向鍵鼠（開發版）
+
+兩台各安裝對應的版本。Windows x64 使用 ShareScreenSetup-Windows-x64.exe，Mac 使用 ShareScreen-Mac.dmg。每台選擇一個角色，請先停止舊的控制或共享。
+
+1. 接收端若是 Mac，選「接受控制」，選取可互通的本機位址；若是 Windows，在主視窗查看本機位址。首次使用按「顯示配對碼」。
+2. 主控端若是 Windows，選「控制其他電腦」，填入對方 IPv4 和配對碼，按「配對」。Mac 可從工作區尋找裝置或手動輸入。確認接收端看到的是預期裝置，再允許配對。
+3. Mac 接收端選取裝置、按「接受本次控制」並確認。授權僅允許該裝置連線一次，兩分鐘內需開始。Windows 接收端按「開始共享」。
+4. Windows 主控端選擇配對裝置並按「連線並控制主螢幕」，在控制視窗內按一下啟用。請看著對方的實體螢幕操作。Esc 或失焦暫停，關閉控制視窗結束。Mac 主控端連線後套用排列並啟動鍵鼠控制。
+5. Mac 接收端按 Ctrl＋Option＋Escape 或「停止並釋放輸入」結束。變更角色前先中斷。Windows 接收端可在管理視窗停止共享。
+
+Windows 主控使用前景控制視窗或 F8 右側邊界。Mac 接收僅開放主螢幕鍵鼠。延伸畫面維持 Mac 傳送至 Windows。舊版 Windows 反向控制流程仍可用。兩台 Windows 或兩台 Mac 的實體桌面操作仍待驗收。
+
 
 Mac 開啟 `ShareScreen-Mac.dmg`，把 App 拖到「應用程式」，從固定位置啟動。映像與 App「設定 → 安裝與版本」都附 Windows 安裝檔，可經 USB 隨身碟複製至 Windows 電腦。Windows 安裝精靈區分首次安裝、更新與 `--uninstall`；背景安裝完成後提供「開啟 ShareScreen」，不必另找開始功能表。
 
@@ -16,7 +46,7 @@ Mac 工作區與設定分頁；常用控制／模式／權限在工作區，連�
 
 `scripts/make_app.sh` 支援 `SHARESCREEN_MAC_SIGN_IDENTITY` 指定已存在的簽章身分；指定時加入 hardened runtime 與 timestamp，未指定時維持 ad-hoc。不自行建立憑證、不修改授權、不宣稱已公證。正式發行還需合適的 Developer ID、Apple 公證與 Windows 發行簽章。參考 [Apple code signing requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)。
 
-開發者可執行 `bash scripts/build_all.sh`，依序跑環境／程式／畫面比例檢查、Windows 安裝包、Mac App（包含同版 Windows 安裝檔）、DMG 及成品一致性核對。版本取自根目錄 `VERSION`，Windows payload 隨附 `VERSION.txt`；App、DMG、ZIP 與 installer 內嵌檔案逐一比對。成功產生 `dist/verification.json`，`dist/build-status.json` 標示 complete。失敗會標示階段並移除舊驗證紀錄；既有檔案不能代表本次成功。並行執行會拒絕；若程序被強制中斷留下 `dist/.build-all-lock`，先確認原建置已停止，再移除鎖目錄後重跑。此流程不安裝、啟動或授權程式。簽章驗證與磁碟映像 verify 通過只代表 build-verified；Windows 新 UI、安裝錯誤／完成／移除與新版本原生控制仍需各自實測。
+開發者可執行 `bash scripts/build_all.sh`，依序跑環境／程式／畫面比例檢查、Windows 安裝包、Mac App（包含同版 Windows 安裝檔）、DMG 及成品一致性核對。版本取自根目錄 `VERSION`，Windows payload 隨附 `VERSION.txt`；App、DMG 與 installer 內嵌檔案逐一比對。成功產生 `dist/verification.json`，`dist/build-status.json` 標示 complete。失敗會標示階段並移除舊驗證紀錄；既有檔案不能代表本次成功。並行執行會拒絕；若程序被強制中斷留下 `dist/.build-all-lock`，先確認原建置已停止，再移除鎖目錄後重跑。此流程不安裝、啟動或授權程式。簽章驗證與磁碟映像 verify 通過只代表 build-verified；Windows 新 UI、安裝錯誤／完成／移除與新版本原生控制仍需各自實測。
 
 排列支援實際 Mac 與 Windows 螢幕，合計最多 8 個；Windows 筆電／桌機與螢幕型號不限。拖動有磁性預覽，放開自動接到合法邊緣；螢幕名稱可修改、套用保存、取消還原。同版 Windows Agent 必須更新才能使用多螢幕與非 1080p 接收目標。
 

@@ -32,7 +32,7 @@ struct SetupCard: View {
                         Button("中斷連線") { app.disconnect() }
                     }
                     if !app.expectedFingerprint.isEmpty && app.connectionState != "connected" && !readiness.busy {
-                        Button("重新尋找 Windows") {
+                        Button("重新尋找裝置") {
                             showDevices = true
                             app.findWindows()
                         }
@@ -55,15 +55,15 @@ struct SetupCard: View {
 
     private var peerName: String {
         if !app.peerDisplayName.isEmpty { return app.peerDisplayName }
-        return app.expectedFingerprint.isEmpty ? "尚未選擇 Windows" : "已配對的 Windows"
+        return app.expectedFingerprint.isEmpty ? "尚未選擇裝置" : "已配對的裝置"
     }
 
     @ViewBuilder private var pairingForm: some View {
-        Text("配對新的 Windows").font(.subheadline).bold()
-        Text("1. Windows 顯示配對碼　2. 在這裡輸入　3. Windows 按允許").font(.callout)
+        Text("配對新的裝置").font(.subheadline).bold()
+        Text("1. 對方顯示配對碼　2. 在這裡輸入　3. 對方按允許").font(.callout)
         HStack {
             if app.discoveredWindows.isEmpty {
-                Button("尋找 Windows") { app.findWindows() }.buttonStyle(.borderedProminent).disabled(pairingBusy)
+                Button("尋找裝置") { app.findWindows() }.buttonStyle(.borderedProminent).disabled(pairingBusy)
             } else {
                 Button("重新尋找") { app.findWindows() }.disabled(pairingBusy)
             }
@@ -76,9 +76,9 @@ struct SetupCard: View {
                 Button("選擇") { app.chooseDiscovered(device) }.disabled(pairingBusy)
             }
         }
-        DisclosureGroup("找不到電腦？手動輸入 Windows 位址") {
-            TextField("Windows IPv4 位址", text: $app.remoteAddress).disabled(pairingBusy)
-            Hint("位址顯示在 Windows 的連線詳情。")
+        DisclosureGroup("找不到電腦？手動輸入對方位址") {
+            TextField("對方 IPv4 位址", text: $app.remoteAddress).disabled(pairingBusy)
+            Hint("位址顯示在對方的連線詳情。")
         }
         HStack {
             TextField("六位配對碼", text: $app.pairingCode)
@@ -87,7 +87,7 @@ struct SetupCard: View {
                     let digits = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6))
                     if digits != value { app.pairingCode = digits }
                 }
-            Button("配對此 Windows") { app.beginQuickPair() }
+            Button("配對此裝置") { app.beginQuickPair() }
                 .disabled(
                     pairingBusy || app.pairingCode.count != 6 || PairingBridge.endpoints(app.remoteAddress) == nil)
             if pairingBusy {
@@ -102,11 +102,11 @@ struct SetupCard: View {
 
     @ViewBuilder private var pairedDevices: some View {
         let devices = app.discoveredWindows.filter { $0.fingerprint == app.expectedFingerprint }
-        Text("尋找已配對的 Windows").font(.subheadline).bold()
+        Text("尋找已配對的裝置").font(.subheadline).bold()
         if devices.isEmpty {
             HStack {
                 ProgressView().controlSize(.small)
-                Text("正在等待已記住的 Windows。請在 Windows 啟動共享。").font(.callout)
+                Text("正在等待已記住的裝置。請在對方啟動共享。").font(.callout)
             }
         }
         ForEach(devices) { device in

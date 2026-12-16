@@ -224,6 +224,8 @@ async fn hostile_frames_close_without_injecting() {
             }
             "hello" => {
                 env.payload = ControlMsg::Hello {
+                    roles: None,
+                    input_target: None,
                     network_diagnostics: false,
                     public_id: mac.fp_hex.clone(),
                     app_version: "test".into(),

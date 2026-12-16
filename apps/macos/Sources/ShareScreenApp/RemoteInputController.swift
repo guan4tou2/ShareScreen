@@ -39,6 +39,7 @@ final class RemoteInputController {
     private var remoteKeys = Set<UInt16>()
     private var inputMethodGesture = InputMethodGesture()
     var inputMethodShortcut: InputMethodShortcut = .shift
+    var options = InputOptions()
     private var tuning = InputTuning.recommended
     private var motionScale = InputMotionScale()
     func setTuning(_ tuning: InputTuning) {
@@ -351,7 +352,9 @@ final class RemoteInputController {
         let started = measuresMotion ? DispatchTime.now().uptimeNanoseconds : 0
         // Event timestamps use the same monotonic clock. A zero timestamp is unknown.
         eventWait = measuresMotion && event.timestamp > 0 && started > event.timestamp ? started - event.timestamp : 0
-        if eventWait > 0 { routingStats.recordWait(nanoseconds: eventWait) }
+        if measuresMotion && event.timestamp > 0 && event.timestamp <= started {
+            routingStats.recordWait(nanoseconds: eventWait)
+        }
         defer {
             if measuresMotion { routingStats.recordMove(nanoseconds: DispatchTime.now().uptimeNanoseconds - started) }
         }
@@ -467,7 +470,8 @@ final class RemoteInputController {
         let before = routerState
         var state = before
         let outcome = PointerRouter.step(
-            sample, state: &state, geometry: geometry, scale: &motionScale, gain: tuning.pointer
+            sample, state: &state, geometry: geometry, scale: &motionScale,
+            gain: options.motion(tuning.pointer, dx: sample.dx, dy: sample.dy)
         ) { [router] x, y, dx, dy in
             router?.step(x: x, y: y, dx: dx, dy: dy)
         }
@@ -496,10 +500,18 @@ final class RemoteInputController {
             stop(reason: "游標路由失敗，已恢復本機操作")
             return pass
         case .windows(let monitor, let x, let y, let entering):
+            let started = entering ? DispatchTime.now().uptimeNanoseconds : 0
             if entering && !enterWindows(flags: event.flags) { return pass }
-            _ = transmit(["kind": "move", "monitor": monitor, "x": x, "y": y])
+            let captured = entering ? DispatchTime.now().uptimeNanoseconds : 0
+            let sent = transmit(["kind": "move", "monitor": monitor, "x": x, "y": y])
+            if entering && sent {
+                routingStats.recordEntry(
+                    wait: eventWait, capture: captured - started,
+                    send: DispatchTime.now().uptimeNanoseconds - captured)
+            }
             return nil
         case .mac(_, let warp, let returning, let consume):
+            let handoffStarted = returning ? DispatchTime.now().uptimeNanoseconds : nil
             if returning && !releaseWindows() { return nil }
             guard let warp else { return pass }
             // Position first, while the cursor is still detached and hidden. If the
@@ -519,6 +531,9 @@ final class RemoteInputController {
             if let traceIndex { trace?.setPositioned(positioned, at: traceIndex) }
             if returning && !restoreMacCursor() { return nil }
             Self.endWarpSuppression()
+            if let handoffStarted {
+                routingStats.recordReturn(nanoseconds: DispatchTime.now().uptimeNanoseconds - handoffStarted)
+            }
             return consume ? nil : pass
         }
     }
@@ -603,7 +618,7 @@ final class RemoteInputController {
     }
 
     private func sendKey(_ code: UInt16, down: Bool) {
-        guard let vk = KeyMapping.virtualKey(code) else {
+        guard let vk = KeyMapping.virtualKey(options.mapped(code)) else {
             // Ignore both down and up so nothing is left held on either computer.
             notice("此按鍵尚未支援（鍵碼 \(code)），已略過；鍵鼠控制繼續")
             return
@@ -613,7 +628,7 @@ final class RemoteInputController {
     }
 
     private func sendModifier(_ code: UInt16, flags: CGEventFlags) {
-        guard let flag = KeyMapping.modifierFlag(code), let vk = KeyMapping.virtualKey(code) else {
+        guard let flag = KeyMapping.modifierFlag(code), let vk = KeyMapping.virtualKey(options.mapped(code)) else {
             notice("此修飾鍵尚未支援（鍵碼 \(code)），已略過；鍵鼠控制繼續")
             return
         }
@@ -639,7 +654,7 @@ final class RemoteInputController {
             let delta = motionScale.scroll(
                 horizontal: horizontal, continuous: continuous,
                 points: Double(event.getIntegerValueField(pointField)),
-                lines: event.getIntegerValueField(lineField), gain: tuning.scroll)
+                lines: event.getIntegerValueField(lineField), gain: options.invert ? -tuning.scroll : tuning.scroll)
             if continuous {
                 if horizontal { x = delta } else { y = delta }
             } else if delta != 0 && !transmit(["kind": "scroll", "horizontal": horizontal, "delta": delta]) {

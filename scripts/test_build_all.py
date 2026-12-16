@@ -26,6 +26,21 @@ class BuildAllTests(unittest.TestCase):
         self.receipt.write_text('"old receipt"')
         self.environment = {**os.environ, "SHARESCREEN_LLVM_MINGW": str(self.root / "toolchain"), "SHARESCREEN_HOST_CXX": "c++"}
 
+    def test_verified_archive_rejects_mixed_pair(self):
+        from archive_release import archive, PACKAGES
+        import hashlib
+        root = self.root / "dist"
+        for name in PACKAGES:
+            (root / name).write_bytes(name.encode())
+        self.receipt.write_text(json.dumps({"version":"0.13.0-dev","packages":{
+            name:{"sha256":hashlib.sha256(name.encode()).hexdigest()} for name in PACKAGES}}))
+        saved = archive(root)
+        self.assertEqual(saved,archive(root))
+        (root / PACKAGES[0]).write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            archive(root)
+        self.assertEqual((saved / PACKAGES[0]).read_bytes(),PACKAGES[0].encode())
+
     def run_build(self):
         return subprocess.run(["bash", "scripts/build_all.sh"], cwd=self.root, env=self.environment, capture_output=True, text=True)
 

@@ -47,6 +47,7 @@ struct ReceiverPerformance: Decodable {
     var cursor_painted_hz_milli: UInt32? = nil
     var cursor_latency_us: UInt32? = nil
     var cursor_latency_max_us: UInt32? = nil
+    var gpu_presenting: Bool? = nil
 }
 struct NetworkSnapshot: Decodable {
     let supported: Bool

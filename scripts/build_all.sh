@@ -31,6 +31,10 @@ finish_build() {
   exit "$task_exit_code"
 }
 trap 'finish_build "$?"' EXIT
+if [[ -f dist/verification.json && -f scripts/archive_release.py ]]; then
+  task_stage="備份上版安裝檔"
+  python3 scripts/archive_release.py
+fi
 rm -f dist/verification.json
 run_stage() {
   task_stage="$1"; shift

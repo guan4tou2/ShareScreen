@@ -1,3 +1,32 @@
+## 0.14.2 開發版，2026-12-16
+
+- Rust 通過 163 項，略過需實機的 paired_hosts 與 guardian 輔助程序。Swift 通過 216 項。另通過 7 項封裝流程測試、模擬流程及 C++ 比例、游標、邊界檢查。
+- 新增回歸測試涵蓋接收端準備與首幀期限分離、舊串流影格隔離、首張冷啟動影格、延遲列舉與取消、重試條件、停止後晚到的 ready 和 active、工作區更新次數、游標圖示取樣及等待比例。未執行硬體編解碼與實際系統權限操作。
+- build_update 已完成。DMG 掛載內容、開發簽章、Windows 安裝程式與相依檔、兩端 SHA-256 均核對通過。上版安裝檔備份位於 dist/rollback/0.14.1-dev。
+- 本次未更新已安裝版本、未操作實機，待依 [0.14.2 驗收流程](HARDWARE_ACCEPTANCE.md#0142-首幀與鍵鼠延遲) 比對冷啟動與慢事件。上一輪實機結果見 [12 月 16 日紀錄](hardware-runs/2026-12-16.md)。
+
+## 0.14.1 開發版，2026-12-16
+
+- build_update 完成。沿用本機開發簽章要求，唯讀掛載 DMG 核對 App 簽章與內附 Windows 安裝檔，兩份 SHA-256 均符合 dist/verification.json。簽章後的 App 首頁啟動時偵測到 641 × 720 可見視窗。
+- Rust 161 項通過，預設略過 paired_hosts 和 guardian 測試輔助程序。Swift 206 項通過，封裝流程 7 項通過。C++ 驗證顯示比例、游標合成、邊界移動、拖曳、返回和角色切換的等待、逾時及錯誤取消。
+- 另以兩個 Mac 本機程序執行 paired_hosts，使用各自的測試身分與回環位址完成文字往返。測試使用記憶體剪貼簿，未讀寫系統剪貼簿。附件測試涵蓋文字同時傳送、圖片與檔案各自保留及清除待收資料。
+- 使用獨立暫存設定啟動 Mac debug 設定、裝置、螢幕和診斷入口，四次均偵測到 760 × 700 的可見視窗。只檢查啟動與視窗大小，未操作按鈕或檔案對話框。
+- 0.13.0-dev 與本輪中間版 0.14.0-dev 的 DMG、EXE 已分別在 dist/rollback 內核對 SHA-256。只供手動重裝，未進行降版安裝或使用者資料還原。
+- Latitude 本次未接受 SSH 金鑰登入。未更動已安裝版本。Windows 主控跨屏、兩端系統剪貼簿、真實檔案另存與升級保留權限均待 [雙機驗收](HARDWARE_ACCEPTANCE.md)。舊版實測結果不可直接套用。
+
+## 0.13.0 開發版，2026-12-16
+
+- 完整 build_update 流程通過。Rust 157 項通過，paired_hosts 與 guardian process_helper 兩項標記忽略。Swift 205 項通過，另有 6 項建置流程測試、比例與游標合成檢查。4K60 HEVC 的加密測試使用合成封包和記錄接收端，未測試實際解碼。
+- 以獨立暫存設定啟動 macOS debug 的螢幕、裝置、設定、診斷四個入口，四次均偵測到 760×700 的視窗。簽章後的開發包亦偵測到視窗。這是啟動檢查，未執行每個按鈕、拖入或取消對話框操作。先前安裝的程式未被替換。
+- Mac 沿用本機簽章要求，驗證 DMG 掛載內容、內附 EXE、Windows 匯入依賴與兩份 SHA-256。尚未驗證更新後系統權限保留。
+- Windows SSH 未接受批次金鑰登入。未在 Latitude 安裝或執行新版，連線復原、雙向小檔傳送、硬體編解碼與輸入手感仍依 HARDWARE_ACCEPTANCE.md 驗收。
+
+## 0.12.0 開發版，2026-12-16
+
+- Mac 測試 154 Rust、200 Swift、6 項建置流程，另有畫面比例與游標合成檢查。Latitude 的隔離測試程序通過 one_time_host 兩項、reverse_control 一項，均使用記錄後端。
+- scripts/test_two_hosts.py 接受已準備好的兩端 paired_hosts 執行檔與 SSH 連線。Mac 與 Windows 各自在同一台機器跑兩個程序時可完成測試文字往返。兩台真機透過 SSH 轉送成功。有線直連時，Mac 主動連線報 handshake-timeout:tcp，Windows 主動連線首次 handshake-timeout:tls，再試成功。使用臨時連接埠與測試身分，未驗證正式 App 共享埠。
+- Mac 介面驗證已從主控切入接收、選擇有線 IPv4、返回主控。Windows 前景控制視窗、兩台同平台電腦的真實鍵鼠與權限保留尚待驗收。測試未安裝更新或更改防火牆。
+
 ## 0.6.6 恢復 Mac 原生游標候選，2026-10-30
 
 0.6.5 的方向鍵已實機通過，但 Mac↔Dell 與跨 Windows 返回未通過。移除 0.6.3 引入的 Mac 延伸相對加速／逐事件定位，以及 0.6.4 依假定定位回饋扣除 relative delta 的路徑；沒有本機事件量測支持該扣除，不能將舊合成測試當成根因證明。Mac 內部依 macOS 實際游標位置，只有共同邊界做邏輯路由；成功定位後的單調時間界線延伸至所有 Mac 螢幕交接，普通移動不再重播，原生拖曳保留修正後位置。
@@ -354,3 +383,10 @@ M2 當時尚未實作影像；M3 與後续日常功能的最新狀態以本文�
 - Windows Agent／安裝程式交叉建置及 imports 檢查通過；既有 manager.cpp 的三項警告保留，receiver.cpp 無新增編譯警告。ZIP、嵌入 payload、runtime、notices、VERSION 與目前指南逐位元核對通過。
 - 目前僅 Windows 修正版更新：dist/windows-verification.json 為分階段收據，完整 verification.json 已撤下；Mac App／DMG 是修正前完整封裝，待實機確認後再一致封裝。没有將舊收據保留為最新驗證。
 - 有線安裝檔入口僅 /setup.exe，30 分鐘；Mac 自取符合修正版 SHA-256，其他路徑 404，不能代替 Windows 下載及更新證據。已請使用者更新 Windows 0.5.2 並啟動共享，閃爍、拖曳／鍵鼠尚待實測。
+
+## 0.10.0-dev 雙機測試
+
+- 本機 149 項 Rust、197 項 Swift、6 項封裝流程測試通過，Windows x64、Mac 簽章、DMG 和安裝包核對完成。其後新增的 paired_hosts 為手動測試，另行編譯和執行。
+- Latitude 5430 在 SSH 背景工作階段執行 3 項 clipboard_sync、6 項 video_transport，全部通過。兩組均使用測試替身。背景只能辨識 WinDisc；一般權限桌面工作執行新版 displays 確認內建面板、HDMI Dell SE2722H 均為 1920×1080。
+- 兩台實體電腦各執行 paired_hosts，測試身分只交換暫時公開憑證，透過 SSH 回環轉送完成 mTLS 與合成純文字往返，兩端輸入及影像方向均停用。未操作系統剪貼簿或注入桌面事件。
+- USB4 P2P 協商 20 Gbps。Windows 至 Mac 的 ping 成功，臨時測試埠雙向直連逾時，指定 Mac 有線來源後 TCP connect 仍逾時。Windows 有線介面屬公用網路。未變更路由、防火牆或原有配對。未測正式服務埠與實際影像、游標及系統剪貼簿。

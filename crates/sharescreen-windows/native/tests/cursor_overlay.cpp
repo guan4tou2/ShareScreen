@@ -1,4 +1,4 @@
-#include "../cursor_overlay.hpp"
+#include "../receiver_policy.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -14,6 +14,13 @@ using sharescreen::ContentRect;
 using sharescreen::CursorRect;
 
 int main() {
+    require(!sharescreen::stalled_decode(0,0,5000), "idle decoder stays on GPU");
+    require(!sharescreen::stalled_decode(1,50,799), "allow buffering");
+    require(sharescreen::stalled_decode(1,50,800), "single static frame timeout");
+    require(sharescreen::stalled_decode(8,50,60), "busy decoder packet limit");
+    auto old = sharescreen::painted_cursor({-3,3,12,19},1920,1080);
+    require(old.x==0 && old.width==9, "retain visible area for hide repaint");
+    require(sharescreen::painted_cursor({},1920,1080).empty(), "hide clears previous area");
     // 1:1 panel: the picture lands with its hot spot on the reported pixel.
     const ContentRect hd = sharescreen::aspect_fit(1920, 1080);
     CursorRect r = sharescreen::cursor_rect(hd, 100, 200, 12, 19, 0, 0);

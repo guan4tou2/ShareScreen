@@ -13,6 +13,8 @@ fn hello_env(seq: u64) -> Envelope {
         generation: 1,
         seq,
         payload: ControlMsg::Hello {
+            roles: None,
+            input_target: None,
             network_diagnostics: false,
             public_id: "fp-secret".into(),
             app_version: "0.1.0".into(),
@@ -145,6 +147,8 @@ fn unknown_frame_kind_is_rejected() {
 fn all_documented_types_serialize() {
     let msg: Vec<ControlMsg> = vec![
         ControlMsg::Hello {
+            roles: None,
+            input_target: None,
             network_diagnostics: false,
             public_id: "a".into(),
             app_version: "b".into(),
@@ -208,6 +212,8 @@ fn legacy_fields_default_and_inventory_is_bounded() {
     assert!(matches!(
         sharescreen_protocol::decode(raw).unwrap().payload,
         ControlMsg::Hello {
+            roles: None,
+            input_target: None,
             network_diagnostics: false,
             ..
         }
@@ -296,6 +302,7 @@ fn control_env(payload: ControlMsg) -> Envelope {
 fn stream_ready_without_cursor_overlay_is_the_legacy_wire_form() {
     // A receiver that cannot draw the cursor sends exactly what 0.6 receivers sent.
     let legacy = control_env(ControlMsg::StreamReady {
+        profile: None,
         stream_id: 7,
         grant: "aa".into(),
         cursor_overlay: false,
@@ -315,6 +322,7 @@ fn stream_ready_without_cursor_overlay_is_the_legacy_wire_form() {
         }
     ));
     let announced = control_env(ControlMsg::StreamReady {
+        profile: None,
         stream_id: 7,
         grant: "aa".into(),
         cursor_overlay: true,

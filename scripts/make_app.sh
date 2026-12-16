@@ -4,6 +4,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export MACOSX_DEPLOYMENT_TARGET=13.0
+# Do not silently replace a signed development build with an ad-hoc build.
+if [[ -z "${SHARESCREEN_MAC_SIGN_IDENTITY:-}" && -d dist/ShareScreen.app ]]; then
+  prior="$(codesign -dv --verbose=4 dist/ShareScreen.app 2>&1 || true)"
+  if grep -q '^Authority=' <<<"$prior"; then
+    echo "上次建置使用固定簽章，請沿用原簽章或執行 bash scripts/build_update.sh。" >&2
+    exit 1
+  fi
+fi
 cargo build --locked --release -p sharescreen-core -p sharescreen-macos -p sharescreen-session
 cd apps/macos
 swift build -c release
@@ -75,3 +83,7 @@ else
 fi
 codesign --verify --strict "$APP"
 echo "產生 development bundle：$(cd ../.. && pwd)/dist/ShareScreen.app"
+if [[ -n "${SHARESCREEN_PRIOR_REQUIREMENT:-}" ]]; then
+  codesign --verify --strict -R="$SHARESCREEN_PRIOR_REQUIREMENT" "$APP"
+  echo "PASS update matches previous designated requirement"
+fi

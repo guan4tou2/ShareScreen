@@ -9,7 +9,7 @@ extension AppState {
         if reply["ok"] as? Bool == true {
             ownFingerprint = reply["fingerprint"] as? String ?? ""
             ownCertificatePath = reply["certificate_path"] as? String ?? ""
-            connectionMessage = "本機身分已建立；請將公開憑證交給 Windows 並核對指紋"
+            connectionMessage = "本機身分已建立；請將公開憑證交給對方並核對指紋"
         } else {
             connectionMessage = reply["error"] as? String ?? "身分建立失敗"
         }
@@ -17,11 +17,11 @@ extension AppState {
     func beginQuickPair() {
         let code = pairingCode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard code.count == 6, code.utf8.allSatisfy({ (48...57).contains($0) }) else {
-            pairingMessage = "請輸入 Windows 顯示的六位配對碼"
+            pairingMessage = "請輸入對方顯示的六位配對碼"
             return
         }
         guard let endpoints = PairingBridge.endpoints(remoteAddress) else {
-            pairingMessage = "請先尋找 Windows，或輸入它顯示的區網 IPv4 位址"
+            pairingMessage = "請先尋找裝置，或輸入它顯示的區網 IPv4 位址"
             return
         }
         disconnect()
@@ -30,7 +30,7 @@ extension AppState {
                 directory: store.directory + "/identity", address: endpoints.pair, code: code,
                 name: Host.current().localizedName ?? "Mac")
         else {
-            pairingMessage = "無法開始配對，請確認 Windows 已顯示配對碼"
+            pairingMessage = "無法開始配對，請確認對方已顯示配對碼"
             return
         }
         remoteAddress = endpoints.control
@@ -58,9 +58,12 @@ extension AppState {
                 pairingMessage = "配對結果無效"
                 return
             }
-            expectedFingerprint = fingerprint
-            saveConnectionSettings()
-            connectionMessage = "已記住此 Windows；請啟動 Windows 共享後點連線"
+            if expectedFingerprint == fingerprint {
+                saveConnectionSettings()
+            } else {
+                selectProfile(fingerprint, pairedNow: true)
+            }
+            connectionMessage = "已記住此裝置；請啟動對方共享後點連線"
             pairingTimer?.invalidate()
             pairingTimer = nil
             pairing = nil
@@ -85,27 +88,31 @@ extension AppState {
         let fingerprint = (fingerprint ?? expectedFingerprint).trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
         guard !certificate.isEmpty, !fingerprint.isEmpty else {
-            connectionMessage = "請選擇 Windows 公開憑證並輸入已核對的指紋"
+            connectionMessage = "請選擇對方公開憑證並輸入已核對的指紋"
             return
         }
         let reply = session.trust(certificate: certificate, fingerprint: fingerprint)
         connectionMessage =
-            reply["ok"] as? Bool == true ? "已信任此 Windows 身分；Windows 也須信任本機公開憑證" : reply["error"] as? String ?? "配對失敗"
+            reply["ok"] as? Bool == true ? "已信任此裝置身分；對方也須信任本機公開憑證" : reply["error"] as? String ?? "配對失敗"
         if reply["ok"] as? Bool == true {
-            expectedFingerprint = fingerprint
-            saveConnectionSettings()
+            if expectedFingerprint == fingerprint {
+                saveConnectionSettings()
+            } else {
+                selectProfile(fingerprint, pairedNow: true)
+            }
         }
     }
     func revokePeer() {
         disconnect()
         let reply = session.revoke(fingerprint: expectedFingerprint)
-        connectionMessage = reply["ok"] as? Bool == true ? "已撤銷此 Windows 的信任" : reply["error"] as? String ?? "撤銷失敗"
+        connectionMessage = reply["ok"] as? Bool == true ? "已撤銷此裝置的信任" : reply["error"] as? String ?? "撤銷失敗"
         if reply["ok"] as? Bool == true {
+            deviceProfiles.removeValue(forKey: expectedFingerprint)
             expectedFingerprint = ""
             peerDisplayName = ""
             saveConnectionSettings()
             pairingPhase = "idle"
-            pairingMessage = "已忘記 Windows；下次連線需重新配對"
+            pairingMessage = "已忘記裝置；下次連線需重新配對"
         }
     }
 }

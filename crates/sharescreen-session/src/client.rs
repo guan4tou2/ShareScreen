@@ -45,11 +45,20 @@ pub fn connect(
     if address.is_empty() {
         return Err(Error::Transport("empty-address".into()));
     }
+    let backend = limits.receive_target.as_ref().map(|t| t.2.clone());
+    if let Some((w, h, _)) = &limits.receive_target {
+        if limits.clipboard_only
+            || trust_pins.len() != 1
+            || crate::reverse::target(*w, *h).is_none()
+        {
+            return Err(Error::State("invalid-reverse-request".into()));
+        }
+    }
     let inner = SessionInner::new(
         identity.fingerprint_hex.clone(),
         session_nonce(),
         limits,
-        None,
+        backend,
         None,
     );
     let config = tls_config::client_config(trust_pins, &identity)?;
@@ -58,14 +67,19 @@ pub fn connect(
 }
 
 async fn run_connect(config: rustls::ClientConfig, address: String, inner: Arc<SessionInner>) {
+    let stage = std::sync::atomic::AtomicUsize::new(0);
     if let Err(e) = match timeout(
         inner.limits.handshake_timeout,
-        connect_flow(config, &address, &inner),
+        connect_flow(config, &address, &inner, &stage),
     )
     .await
     {
         Ok(result) => result,
-        Err(_) => Err(Error::Transport("handshake-timeout".into())),
+        Err(_) => Err(Error::Transport(format!(
+            "handshake-timeout:{}",
+            ["resolve", "tcp", "tls", "capabilities"]
+                [stage.load(std::sync::atomic::Ordering::Relaxed)]
+        ))),
     } {
         inner.teardown(Phase::Error {
             message: e.to_string(),
@@ -77,18 +91,20 @@ async fn connect_flow(
     config: rustls::ClientConfig,
     address: &str,
     inner: &Arc<SessionInner>,
+    stage: &std::sync::atomic::AtomicUsize,
 ) -> Result<(), Error> {
     let hs = inner.limits.handshake_timeout;
     let addr = tokio::time::timeout(hs, tokio::net::lookup_host(address))
         .await
-        .map_err(|_| Error::Transport("handshake-timeout".into()))?
+        .map_err(|_| Error::Transport("handshake-timeout:resolve".into()))?
         .map_err(|e| Error::Io(format!("resolve {address}: {e}")))?
         .next()
         .ok_or_else(|| Error::Transport("address-unresolved".into()))?;
 
+    stage.store(1, std::sync::atomic::Ordering::Relaxed);
     let tcp = timeout(hs, TcpStream::connect(addr))
         .await
-        .map_err(|_| Error::Transport("handshake-timeout".into()))?
+        .map_err(|_| Error::Transport("handshake-timeout:tcp".into()))?
         .map_err(|e| Error::Io(format!("tcp connect: {e}")))?;
 
     inner.diagnostics.set_endpoints(
@@ -105,17 +121,28 @@ async fn connect_flow(
     tcp.set_nodelay(true)
         .map_err(|e| Error::Io(e.to_string()))?;
     let connector = tokio_rustls::TlsConnector::from(config);
+    stage.store(2, std::sync::atomic::Ordering::Relaxed);
     let mut tls = timeout(hs, connector.connect(server_name, tcp))
         .await
-        .map_err(|_| Error::Transport("handshake-timeout".into()))?
+        .map_err(|_| Error::Transport("handshake-timeout:tls".into()))?
         .map_err(|e| Error::Trust(format!("tls handshake: {e}")))?;
 
     // 對端葉憑證已被 verifier 釘選驗證；抓指紋供狀態顯示。
+    stage.store(3, std::sync::atomic::Ordering::Relaxed);
     let peer_fp = peer_fingerprint_hex(&tls)?;
     *inner.peer_fingerprint.write().unwrap() = Some(peer_fp.clone());
 
     // 應用握手：client Hello → server Hello → Capabilities。
+    let target = inner.limits.receive_target.as_ref().map(|t| (t.0, t.1));
+    let local = if target.is_some() {
+        sharescreen_protocol::roles::Offer::receiver(true, false, false)
+    } else {
+        sharescreen_protocol::roles::Offer::controller(inner.limits.clipboard_only)
+    };
+    let mut peer = None;
     let hello = inner.envelope_for(ControlMsg::Hello {
+        roles: Some(local),
+        input_target: target,
         network_diagnostics: true,
         public_id: inner.fingerprint_hex.clone(),
         app_version: env!("SHARESCREEN_APP_VERSION").to_string(),
@@ -151,6 +178,7 @@ async fn connect_flow(
             ControlMsg::Hello {
                 public_id,
                 app_version,
+                roles,
                 ..
             } if !got_hello => {
                 *inner.peer_app_version.write().unwrap() =
@@ -158,27 +186,56 @@ async fn connect_flow(
                 if public_id != peer_fp {
                     return Err(Error::Trust("hello-fingerprint-mismatch".into()));
                 }
+                peer = roles;
                 got_hello = true;
             }
             sharescreen_protocol::ControlMsg::Capabilities(caps) => {
                 if !got_hello {
                     return Err(Error::Transport("capabilities-before-hello".into()));
                 }
-                inner.peer_video.store(
-                    caps.fullscreen_receiver,
-                    std::sync::atomic::Ordering::SeqCst,
-                );
+                let mut resolved = local.resolve(peer.unwrap_or_else(|| {
+                    sharescreen_protocol::roles::Offer::receiver(
+                        true,
+                        caps.fullscreen_receiver,
+                        caps.clipboard_text,
+                    )
+                }));
+                resolved.send_video &= caps.fullscreen_receiver;
+                resolved.text &= caps.clipboard_text;
+                if inner.limits.clipboard_only && (!resolved.text || peer.is_none()) {
+                    return Err(Error::Protocol("clipboard-only-needs-updated-peer".into()));
+                }
+                if target.is_some() && !resolved.receive_input {
+                    return Err(Error::Protocol("reverse-input-unavailable".into()));
+                }
+                if !resolved.receive_input
+                    && !resolved.send_input
+                    && (!resolved.text || resolved.send_video)
+                {
+                    return Err(Error::Protocol("no-compatible-input-role".into()));
+                }
+                inner
+                    .roles
+                    .set(resolved)
+                    .map_err(|_| Error::Protocol("duplicate-role".into()))?;
+                inner
+                    .peer_video
+                    .store(resolved.send_video, std::sync::atomic::Ordering::SeqCst);
                 inner
                     .clipboard
                     .peer_supported
-                    .store(caps.clipboard_text, std::sync::atomic::Ordering::SeqCst);
+                    .store(resolved.text, std::sync::atomic::Ordering::SeqCst);
                 if caps.network.as_ref().is_some_and(|n| !n.valid()) {
                     return Err(Error::Protocol("invalid-network-inventory".into()));
                 }
                 inner
                     .diagnostics
                     .configure(caps.network_diagnostics, caps.network);
-                inner.set_monitors(caps.monitors);
+                if let Some((w, h)) = target {
+                    inner.set_monitors(vec![crate::reverse::target(w, h).unwrap()]);
+                } else {
+                    inner.set_monitors(caps.monitors);
+                }
                 break;
             }
             ControlMsg::Heartbeat { .. } => continue,
