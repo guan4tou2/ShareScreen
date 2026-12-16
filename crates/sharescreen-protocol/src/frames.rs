@@ -439,14 +439,14 @@ pub mod serde_bytes_base64 {
 
     fn encode(data: &[u8]) -> String {
         let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-        let mut chunks = data.chunks_exact(3);
-        for c in chunks.by_ref() {
+        let (chunks, remainder) = data.as_chunks::<3>();
+        for c in chunks {
             let n = ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | c[2] as u32;
             for shift in (0..4).rev() {
                 out.push(TABLE[(n >> (6 * shift)) as usize & 63] as char);
             }
         }
-        match chunks.remainder() {
+        match remainder {
             [a] => {
                 let n = (*a as u32) << 16;
                 out.push(TABLE[(n >> 18) as usize & 63] as char);

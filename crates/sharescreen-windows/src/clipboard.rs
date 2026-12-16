@@ -594,8 +594,10 @@ fn png_header(bytes: &[u8]) -> bool {
     (33..=sharescreen_session::clipboard::PNG_LIMIT).contains(&bytes.len())
         && bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
         && bytes[16..24]
-            .chunks_exact(4)
-            .all(|v| (1..=8192).contains(&u32::from_be_bytes(v.try_into().unwrap())))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|v| (1..=8192).contains(&u32::from_be_bytes(*v)))
 }
 #[test]
 fn mailbox_requires_both_sides_and_forgets_files() {
