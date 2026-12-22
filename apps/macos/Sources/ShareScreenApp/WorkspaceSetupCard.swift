@@ -137,7 +137,7 @@ struct SetupCard: View {
         if devices.isEmpty {
             HStack {
                 ProgressView().controlSize(.small)
-                Text("正在等待已記住的裝置。請在對方啟動共享。").font(.callout)
+                Text("正在等待已記住的裝置。請在對方開始共享。").font(.callout)
             }
         }
         ForEach(devices) { device in

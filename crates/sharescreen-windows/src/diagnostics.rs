@@ -53,7 +53,7 @@ pub fn summary(context: Context<'_>) -> String {
         format!(
             "連線：{}",
             if !context.sharing {
-                "尚未啟動共享"
+                "尚未開始共享"
             } else {
                 match context.connection {
                     Connection::Waiting => "等待對方",
@@ -150,7 +150,7 @@ mod tests {
         });
         assert!(!text.contains("PRIVATE_"));
         assert!(text.contains("192.168.1.2、fe80::1"));
-        assert!(text.contains("連線：尚未啟動共享"));
+        assert!(text.contains("連線：尚未開始共享"));
         assert!(!text.contains("已連線"));
     }
     #[test]

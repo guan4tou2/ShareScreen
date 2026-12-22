@@ -31,7 +31,7 @@ struct WorkspaceIssue: Equatable {
         }
         if value.contains("handshake-timeout") {
             return Self(
-                title: "對方尚未完成安全連線", detail: "請確認對方已解鎖並啟動共享。可先重試；若持續失敗，再於對方電腦停止並重新啟動共享。",
+                title: "對方尚未完成安全連線", detail: "請確認對方已解鎖並開始共享。可先重試；若持續失敗，再於對方電腦停止並重新開始共享。",
                 action: .retryConnection)
         }
         if value.contains("first-frame") {

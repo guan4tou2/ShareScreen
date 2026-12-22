@@ -89,7 +89,7 @@ fn start(clipboard_only: bool, images: bool) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .is_empty()
     {
-        return Err("請先顯示一次性配對碼，在主控端輸入並於本機允許，再啟動共享。".into());
+        return Err("請先顯示一次性配對碼，在主控端輸入並於本機允許，再開始共享。".into());
     }
     let mut slot = state.worker.lock().map_err(|_| "controller lock failed")?;
     if let Some(worker) = slot.as_ref() {
@@ -278,7 +278,7 @@ fn action(value: Value) -> Result<Value, String> {
             let worker = state.worker.lock().map_err(|_| "無法確認共享狀態")?;
             let mut child = worker
                 .as_ref()
-                .ok_or("請先啟動共享")?
+                .ok_or("請先開始共享")?
                 .process
                 .lock()
                 .map_err(|_| "無法取得共享程序")?;
@@ -299,7 +299,7 @@ fn action(value: Value) -> Result<Value, String> {
             }
             drop(status);
             let command = json!({"op":"workspace","action":action,"positions":value["positions"],"revision":value["revision"],"token":token,"epoch":value["epoch"]});
-            writeln!(child.stdin.as_mut().ok_or("未啟動共享")?, "{command}")
+            writeln!(child.stdin.as_mut().ok_or("未開始共享")?, "{command}")
                 .map_err(|_| "無法送出要求")?;
             Ok(
                 json!({"message":if action==5{"已送出建議，請在 Mac 確認。"}else if action==4{"正在結束雙向鍵鼠，保留顯示模式。"}else if action==3{"請在 Mac 確認雙向鍵鼠。"}else{"已要求切換，請查看上方連線狀態。"}}),
@@ -309,7 +309,7 @@ fn action(value: Value) -> Result<Value, String> {
             let worker = state.worker.lock().map_err(|_| "無法確認共享狀態")?;
             let mut child = worker
                 .as_ref()
-                .ok_or("請先啟動共享")?
+                .ok_or("請先開始共享")?
                 .process
                 .lock()
                 .map_err(|_| "無法取得共享程序")?;
@@ -327,7 +327,7 @@ fn action(value: Value) -> Result<Value, String> {
             }
             let command = json!({"op":text("op")?,"path":text("path")?,"session":status.0["session"],"receipt":status.0["receipt"]});
             drop(status);
-            writeln!(child.stdin.as_mut().ok_or("未啟動共享")?, "{command}")
+            writeln!(child.stdin.as_mut().ok_or("未開始共享")?, "{command}")
                 .map_err(|_| "無法送出要求")?;
             Ok(json!({"message":"正在處理檔案，請查看傳輸狀態。"}))
         }
@@ -481,9 +481,9 @@ fn action(value: Value) -> Result<Value, String> {
             } else if output["pair_phase"] == "offering" {
                 "在主控端尋找這台 Windows，輸入下方六位配對碼。"
             } else if output["pair_phase"] == "approving" {
-                "正在完成配對，請稍候；完成後再啟動共享。"
+                "正在完成配對，請稍候；完成後再開始共享。"
             } else if stopping {
-                "正在釋放輸入，完成後可再次啟動共享。"
+                "正在釋放輸入，完成後可再次開始共享。"
             } else if running && live_state == Some(Live::Starting) {
                 "正在偵測連線與啟動接收端，狀態就緒後再從主控端連線。"
             } else if running && output["fatal"] == true {
@@ -513,7 +513,7 @@ fn action(value: Value) -> Result<Value, String> {
             } else if trusted.is_empty() {
                 "請在「裝置」顯示配對碼，或在「首頁」輸入對方的配對碼。"
             } else {
-                "已記住裝置。按「啟動共享」，再到主控端連線。"
+                "已記住裝置。按「開始共享」，再到主控端連線。"
             });
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             output["startup"] =
@@ -719,7 +719,7 @@ fn action(value: Value) -> Result<Value, String> {
                 .map_err(|e| e.to_string())?
                 .add_with_expected_sha256(&pem, text("fingerprint")?)
                 .map_err(|e| format!("指紋與憑證不符或無法保存：{e}"))?;
-            Ok(json!({"message":"已信任 Mac。請在主控端 信任此 Windows，再啟動共享。"}))
+            Ok(json!({"message":"已信任 Mac。請在主控端信任此 Windows，再開始共享。"}))
         }
         "revoke" => {
             state.outgoing.lock().unwrap().stop();
@@ -795,7 +795,7 @@ pub fn run(directory: PathBuf, background: bool) -> Result<(), String> {
         .cloned()
         .collect::<Vec<_>>()
         .join("、");
-    STATE.set(State{outgoing:Mutex::default(),worker:Mutex::new(None),pairing:Mutex::new(None),report:Arc::new(Mutex::new((json!({"state_label":"尚未啟動共享","details":format!("本機位址：{addresses}\n首次請顯示一次性配對碼，在主控端輸入後於此視窗允許。啟動後自動使用可用的 Wi-Fi／有線私人網路。")}),Instant::now()))),directory,identity}).map_err(|_|"controller already initialized")?;
+    STATE.set(State{outgoing:Mutex::default(),worker:Mutex::new(None),pairing:Mutex::new(None),report:Arc::new(Mutex::new((json!({"state_label":"尚未開始共享","details":format!("本機位址：{addresses}\n首次請顯示一次性配對碼，在主控端輸入後於此視窗允許。啟動後自動使用可用的 Wi-Fi／有線私人網路。")}),Instant::now()))),directory,identity}).map_err(|_|"controller already initialized")?;
     if background {
         let mode = std::fs::read(STATE.get().unwrap().directory.join("sharing-mode"));
         let clipboard_only = match mode {

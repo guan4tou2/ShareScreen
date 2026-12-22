@@ -39,7 +39,7 @@ struct SetupReadiness {
         switch step {
         case .pair: return "在對方電腦開啟 ShareScreen 並顯示配對碼，只需配對一次。"
         case .pairing: return "請在對方電腦確認配對要求；完成前不會接管鍵鼠。"
-        case .connect: return "先在對方電腦啟動共享或接受控制，再連線到已記住的電腦。"
+        case .connect: return "先在對方電腦開始共享或接受控制，再連線到已記住的電腦。"
         case .connecting: return "正在驗證已配對的裝置，尚未接管鍵鼠。"
         case .arrange: return "載入實際螢幕，拖曳到你的排列並按「套用」。"
         case .permission: return "macOS 尚未允許 ShareScreen 控制鍵鼠；授權後回來重新檢查。"

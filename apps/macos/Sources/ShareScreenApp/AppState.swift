@@ -312,7 +312,7 @@ final class AppState: ObservableObject {
         discovery.onChange = { [weak self] devices in
             self?.discoveredWindows = devices
             self?.discoveryMessage =
-                devices.isEmpty ? "等待對方顯示配對碼或啟動共享…" : "已找到 \(devices.count) 台裝置；選擇後輸入配對碼"
+                devices.isEmpty ? "等待對方顯示配對碼或開始共享…" : "已找到 \(devices.count) 台裝置；選擇後輸入配對碼"
         }
         discovery.onError = { [weak self] in self?.discoveryMessage = $0 }
         if automaticConnection { DispatchQueue.main.async { [weak self] in self?.findWindows() } }

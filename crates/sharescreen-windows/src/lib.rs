@@ -5,6 +5,7 @@ pub mod clipboard;
 #[cfg(windows)]
 pub mod controller;
 pub mod diagnostics;
+pub mod stall;
 pub mod state;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
