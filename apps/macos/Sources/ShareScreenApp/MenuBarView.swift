@@ -52,7 +52,7 @@ struct MenuBarView: View {
                             if choice == .extend { startMacMode() } else { app.chooseWindowsMode() }
                         })
                 ) {
-                    Text("各自顯示").tag(DisplayChoice.separate)
+                    Text(WorkspaceUI.windowsMode).tag(DisplayChoice.separate)
                     Text(macModeReady ? "延伸桌面" : "延伸桌面（需先完成設定）").tag(DisplayChoice.extend)
                 }
                 .pickerStyle(.inline)
@@ -69,8 +69,8 @@ struct MenuBarView: View {
         Button("排列螢幕") { show("arrange") }
         Button("連線詳情") { show("connection-status") }
         Divider()
-        Button("檢查更新…") { ReleaseCheck.start() }
-        Button("結束 ShareScreen") {
+        Button(WorkspaceUI.checkUpdates) { ReleaseCheck.start() }
+        Button(WorkspaceUI.quitApp) {
             app.disconnect()
             NSApplication.shared.terminate(nil)
         }

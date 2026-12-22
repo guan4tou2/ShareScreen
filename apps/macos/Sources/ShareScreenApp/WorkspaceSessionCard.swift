@@ -86,13 +86,13 @@ struct SessionCard: View {
                 HStack {
                     Hint(status)
                     Spacer()
-                    Button("停止雙向鍵鼠") { app.input.stopDesk() }
+                    Button(WorkspaceUI.stopDualInput) { app.input.stopDesk() }
                 }
             } else if !app.windowsDeskRequest && app.controlling && app.sessionRoles?.send_input == true
                 && app.videoSupported
             {
                 if let release = AppRelease(app.peerAppVersion), release >= AppRelease("0.14.5")! {
-                    Button("開啟雙向鍵鼠") { confirmDesk = true }
+                    Button(WorkspaceUI.startDualInput) { confirmDesk = true }
                         .disabled(app.remoteOwnership || app.switchingMode)
                         .confirmationDialog(
                             "允許對方操作本機 與延伸桌面？", isPresented: $confirmDesk, titleVisibility: .visible
@@ -163,7 +163,7 @@ struct SessionCard: View {
         }
     }
 
-    private var peerName: String { app.peerDisplayName.isEmpty ? "已配對裝置" : app.peerDisplayName }
+    private var peerName: String { app.peerDisplayName.isEmpty ? WorkspaceUI.pairedDevices : app.peerDisplayName }
 
     /// Says why Mac mode cannot start, with the one action that fixes it.
     @ViewBuilder private var macModeHint: some View {
@@ -229,9 +229,9 @@ struct ArrangementCard: View {
     var body: some View {
         DashboardCard {
             HStack {
-                Text("螢幕排列").font(.headline)
+                Text(WorkspaceUI.arrangeTitle).font(.headline)
                 Spacer()
-                Button("調整排列", action: openArrangement).disabled(app.switchingMode)
+                Button(WorkspaceUI.adjustArrangement, action: openArrangement).disabled(app.switchingMode)
             }
             if app.blocks.isEmpty {
                 Hint("尚未取得螢幕資訊。按「調整排列」重新偵測。")

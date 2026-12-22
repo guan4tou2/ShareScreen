@@ -183,6 +183,17 @@ int main(){
    check(controllerConnection(L"桌機",true,true,false).link==Link::waiting,"connecting");
    check(controllerConnection(L"桌機",true,true,true).link==Link::active,"controlling");
    check(receiverConnection(false,false,"",L"").link==Link::none,"host idle");
+   {
+      JsonView j(R"({"video":{"error":"nested","sharing":true},"note":"say \"sharing\":true","sharing":false,"receipt":0,"error":"","state":"\u5df2\u9023\u7dda","list":[1,{"a":"]"}],"dual":true})");
+      check(!j.flag("sharing")&&j.has("sharing"),"top-level flag only");
+      check(j.str("error").empty()&&j.str("video").empty(),"nested error ignored");
+      check(j.number("receipt")=="0","number member");
+      check(j.str("state")=="已連線","unicode escape");
+      check(j.flag("dual"),"member after nested array");
+      check(j.str("note")=="say \"sharing\":true","escaped quote");
+      check(!JsonView("not json").has("x")&&!JsonView(R"({"x":)").has("x"),"malformed input");
+      check(field(R"({"a":"1"})","a")=="1"&&field(R"({"a":"2"})","a")=="2","cached view follows new text");
+   }
    check(receiverConnection(false,false,"offering",L"").label==WorkspaceUI::hostWaitCode,"waiting for code");
    check(receiverConnection(false,false,"pending",L"Mac").peer==L"Mac","pairing request");
    check(receiverConnection(true,true,"",L"").link==Link::active,"controlled");

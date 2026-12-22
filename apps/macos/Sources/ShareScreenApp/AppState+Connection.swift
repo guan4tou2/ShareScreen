@@ -157,7 +157,7 @@ extension AppState {
                 streamStarting = false
                 resumeWindowsControl = false
                 videoPhase = "off"
-                videoMessage = "各自顯示"
+                videoMessage = WorkspaceUI.windowsMode
                 deniedUntil[attemptedAddress] = Date().addingTimeInterval(30)
                 if !RecoveryPolicy.retryable(snapshot.error) {
                     recoveryBlocked = true
@@ -177,7 +177,7 @@ extension AppState {
                     let candidate = LinkCandidate(
                         address: attemptedAddress,
                         adapter: NetworkAdapter(
-                            id: "remembered", name: "已配對裝置", kind: "other", up: true, addresses: [],
+                            id: "remembered", name: WorkspaceUI.pairedDevices, kind: "other", up: true, addresses: [],
                             link_speed_bps: nil))
                     let alternatives =
                         automaticConnection && routeFingerprint != nil
@@ -266,7 +266,7 @@ extension AppState {
         streamStarting = false
         resumeWindowsControl = false
         videoPhase = "off"
-        videoMessage = "各自顯示"
+        videoMessage = WorkspaceUI.windowsMode
     }
 
     func findWindows() {
@@ -408,7 +408,7 @@ extension AppState {
         streamStarting = false
         resumeWindowsControl = false
         videoPhase = "off"
-        videoMessage = "各自顯示"
+        videoMessage = WorkspaceUI.windowsMode
         recoveryCandidates = Array(candidates.prefix(8))
         recoveryDeadline = Date().addingTimeInterval(30)
         nextAttempt = Date().addingTimeInterval(0.5)

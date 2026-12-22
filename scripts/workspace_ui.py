@@ -26,6 +26,8 @@ items.update(showCode="顯示配對碼", findDevice="尋找裝置", pairDevice="
              pairStepApprove="到對方電腦按允許", pairStepApproveHint="核對裝置名稱後，在對方電腦按「允許此裝置」",
              receiverCodeHint="在主控電腦輸入這六位數字，兩分鐘內有效",
              receiverApproveHint="確認這是你剛剛在主控電腦發起的要求，再按「允許此裝置」")
+# Status words and labels both apps show in the same places.
+items.update(workspaceTitle="ShareScreen 工作區", stopDualInput="停止雙向鍵鼠", startDualInput="開啟雙向鍵鼠", clipboardOnly="僅剪貼簿", sixDigitCode="六位配對碼", peerAddress="對方 IPv4 位址", manualAddress="找不到電腦？手動輸入對方位址", pairedDevices="已配對裝置", pairAnother="配對其他裝置", checkUpdates="檢查更新…", quitApp="結束 ShareScreen", arrangeTitle="螢幕排列", adjustArrangement="調整排列", chooseFile="選擇檔案", phaseDisconnected="已中斷", phaseSwitching="切換中", phasePairing="配對中", phaseConnected="已連線", phaseControlling="控制中", phaseConnecting="連線中", phaseWaiting="等待連線", phaseUnpaired="未配對", notConnectedToDevice="尚未連線到裝置", readyToControl="已連線，可以開始控制", connectingDevice="正在連線到裝置", switchingMode="正在切換顯示模式", macModeActive="延伸桌面使用中", metricsWaiting="等待接收端回報目前的延伸畫面。", metricsIdle="開啟延伸桌面後即可量測畫面。")
 # Connection diagram on Home: the same words on the line between the two computers.
 items.update(thisComputer="這台電腦", noDevice="尚未選擇裝置", noDeviceHint="在下方選擇",
              linkNone="未連線", linkNoneHint="選擇裝置後開始配對", linkIdleHint="按「連線到裝置」",
@@ -99,6 +101,10 @@ cpp += "struct StateCopy { const char* key; const wchar_t* title; const wchar_t*
 cpp += "inline constexpr StateCopy states[] = {\n"
 cpp += "".join(f"    {{\"{key}\", L{json.dumps(title, ensure_ascii=False)}, " + (action if action else "nullptr") + "},\n" for key, title, action in states)
 cpp += "};\n"
+# UTF-8 copies for Win32 code that works in std::string before converting.
+cpp += "namespace utf8 {\n"
+cpp += "".join(f"inline constexpr auto {key} = {json.dumps(value, ensure_ascii=False)};\n" for key, value in items.items() if isinstance(value, str))
+cpp += "}  // namespace utf8\n"
 swift = swift.replace("enum WorkspaceUI", "import Foundation\n\nenum WorkspaceUI")
 for name, body in [("apps/macos/Sources/ShareScreenApp/WorkspaceUI.swift", swift),
                    ("crates/sharescreen-windows/native/workspace_ui.hpp", cpp)]:

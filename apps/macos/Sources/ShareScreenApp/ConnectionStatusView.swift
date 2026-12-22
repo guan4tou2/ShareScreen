@@ -200,7 +200,7 @@ struct ConnectionStatusView: View {
                                     Text("\(candidate.adapter.typeLabel)：\(candidate.address)").textSelection(.enabled)
                                     Spacer()
                                     if candidate.address == app.networkSnapshot?.peer_endpoint {
-                                        Text("已連線")
+                                        Text(WorkspaceUI.phaseConnected)
                                     } else {
                                         Button("檢查並切換") { app.checkLink(candidate) }.disabled(app.checkingLink)
                                     }

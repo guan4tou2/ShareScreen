@@ -48,7 +48,7 @@ struct SettingsTab: View {
             SectionHeading(WorkspaceUI.generalTitle, icon: "link")
             Picker("連線用途", selection: $app.clipboardOnly) {
                 Text("自動協商").tag(false)
-                Text("僅剪貼簿").tag(true)
+                Text(WorkspaceUI.clipboardOnly).tag(true)
             }
             .pickerStyle(.segmented).tint(WorkspacePalette.accent)
             .disabled(
@@ -230,7 +230,7 @@ struct AdvancedTab: View {
             }
             Hint("平常由「尋找裝置」自動填入。連線中無法修改。")
             HStack {
-                Button("配對其他裝置", action: pairAnother)
+                Button(WorkspaceUI.pairAnother, action: pairAnother)
                     .disabled(sessionActive || ["connecting", "waiting_approval"].contains(app.pairingPhase))
                 Button("忘記此裝置", role: .destructive) { confirmForget = true }
                     .disabled(app.expectedFingerprint.isEmpty || sessionActive)
@@ -271,7 +271,7 @@ struct AdvancedTab: View {
                 }
                 HStack {
                     TextField("對方公開憑證路徑", text: $app.peerCertificate)
-                    Button("選擇檔案") {
+                    Button(WorkspaceUI.chooseFile) {
                         let panel = NSOpenPanel()
                         panel.canChooseDirectories = false
                         panel.allowsMultipleSelection = false
