@@ -69,6 +69,12 @@ extension AppState {
         }
     }
 
+    /// A device connected for the first time has no saved arrangement. Its screens are already
+    /// placed to the right of the Mac; saving that at once lets control start without a visit
+    /// to the arrangement page. A saved arrangement is never replaced.
+    static func appliesDefaultLayout(saved: String?, working: String, demo: Bool) -> Bool {
+        saved == nil && !demo && validationError(working) == nil
+    }
     static func validationError(_ json: String) -> String? {
         let result = json.withCString { withFFI(ss_arrange_validate($0)) }
         guard let data = result.data(using: .utf8),
@@ -192,7 +198,7 @@ extension AppState {
                 internalDisplay: monitor.is_internal, external: monitor.is_internal == false, hostName: "")
     }
     func displaySource(for block: Block) -> String {
-        if block.id == receiverMonitor && videoPhase == "active" { return "延伸桌面" }
+        if block.id == receiverMonitor && videoPhase == "active" { return WorkspaceUI.macMode }
         if remoteMonitors.contains(where: { $0.id == block.id }) || displayBindings.values.contains(block.id)
             || block.name.contains("\\") || block.dell || block.demo
         {
@@ -246,7 +252,7 @@ extension AppState {
     /// Replace demo inventory with authenticated Windows monitors. Saved positions survive if IDs match.
     func loadRemoteLayout() {
         guard connectionState == "connected", !remoteMonitors.isEmpty else {
-            connectionMessage = "請先連線並取得 對方螢幕資訊"
+            connectionMessage = "請先連線並取得對方螢幕資訊"
             return
         }
         let native = physicalDisplays
@@ -325,7 +331,7 @@ extension AppState {
                 defaultJSON = value
             }
             reloadWorking()
-            statusMessage = "已載入 \(local.count) 個 Mac 螢幕與 \(remoteMonitors.count) 個 對方螢幕；拖曳後按套用"
+            statusMessage = "已載入 \(local.count) 個 Mac 螢幕與 \(remoteMonitors.count) 個對方螢幕；拖曳後按套用"
             connectionMessage = statusMessage
         }
     }
