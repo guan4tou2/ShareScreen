@@ -3,6 +3,10 @@ import SwiftUI
 
 /// 鍵鼠控制的啟停，以及除錯用的游標軌跡錄製。
 extension AppState {
+    static func pointerLockMessage(locked: Bool, remote: Bool, peer: String) -> String {
+        guard locked else { return "已解除游標鎖定，游標可以在兩台之間移動" }
+        return "游標已鎖定在\(remote ? peer : "這台 Mac")。再按 Ctrl＋Option＋L 解除"
+    }
     /// `activate`: the person started control here, so ShareScreen comes to the front. Restarts
     /// after a mode change pass false: the person may be working on the other computer.
     func startControl(activate: Bool = true) {
@@ -18,6 +22,7 @@ extension AppState {
         input.send = { [weak self] in self?.session.send($0) ?? false }
         input.inputMethodShortcut = inputMethodShortcut
         input.options = inputOptions
+        input.crossingSettings = edgeCrossing
         input.setTuning(InputTuning(pointer: pointerGain, scroll: scrollGain))
         controlGeneration &+= 1
         let generation = controlGeneration
@@ -27,6 +32,10 @@ extension AppState {
         }
         input.onRecovery = { [weak self] reason in self?.connectionMessage = reason }
         input.onNotice = { [weak self] message in self?.connectionMessage = message }
+        input.onPointerLock = { [weak self] locked, remote in
+            guard let self else { return }
+            self.connectionMessage = Self.pointerLockMessage(locked: locked, remote: remote, peer: self.peerName)
+        }
         input.onOwnership = { [weak self] remote in
             self?.remoteOwnership = remote
             self?.cursorOverlay?.setSuspended(remote)
@@ -54,7 +63,7 @@ extension AppState {
             // other computer. Starting from the menu bar or automatically leaves ShareScreen in
             // the background, so the first crossing would pause at once.
             if activate { NSApplication.shared.activate(ignoringOtherApps: true) }
-            connectionMessage = "控制已啟用；游標跨入\(peerName)即可操作。Ctrl＋Option＋Escape 停止"
+            connectionMessage = "控制已啟用；游標跨入\(peerName)即可操作。Ctrl＋Option＋L 鎖定游標，Ctrl＋Option＋Escape 停止"
         } catch {
             controlling = false
             connectionMessage = error.localizedDescription

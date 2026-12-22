@@ -117,7 +117,15 @@ struct SettingsTab: View {
                 Hint("在 Windows 可用 ⌘C 或 Ctrl+C 複製，左 Option 是 Alt。回到 Mac 後維持原本快捷鍵。")
             }
             if app.controlling { Hint("請先停止鍵鼠控制再變更修飾鍵。") }
+            Divider()
+            Toggle("游標在螢幕角落時不跨到對方", isOn: $app.edgeCrossing.corners)
+            Toggle("Mac 上有全螢幕 App 時不跨到對方", isOn: $app.edgeCrossing.fullScreen)
+            Picker("跨到對方時需按住", selection: $app.edgeCrossing.modifier) {
+                ForEach(EdgeCrossingGuard.Modifier.allCases) { Text($0.title).tag($0) }
+            }
+            Hint("被擋下時，在邊緣連推兩次（半秒內）一樣會跨過去。控制期間按 Ctrl＋Option＋L 可把游標鎖在目前那台，再按一次解除。")
         }
+        .onChange(of: app.edgeCrossing) { _ in app.updateInputTuning() }
     }
 
     private var permissionsCard: some View {

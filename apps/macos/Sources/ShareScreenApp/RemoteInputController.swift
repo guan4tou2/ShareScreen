@@ -48,6 +48,20 @@ final class RemoteInputController {
     private var inputMethodGesture = InputMethodGesture()
     var inputMethodShortcut: InputMethodShortcut = .shift
     var options = InputOptions()
+    /// Edge rules that keep the pointer on the Mac; settings survive restarts of control.
+    var crossingSettings: EdgeCrossingGuard.Settings {
+        get { crossing.settings }
+        set { crossing.settings = newValue }
+    }
+    private var crossing = EdgeCrossingGuard()
+    /// Control＋Option＋L: the pointer stays on the computer it is on, in both directions.
+    private(set) var pointerLocked = false
+    /// The lock key went down; its key-up must not reach either computer.
+    private var lockKeyHeld = false
+    /// Locked, and whether the pointer is on the other computer.
+    var onPointerLock: ((Bool, Bool) -> Void)?
+    /// The front app fills a Mac display; asked at most once a second per display.
+    private var fullScreenCache: (display: CGRect, time: UInt64, value: Bool)?
     private var tuning = InputTuning.recommended
     private var motionScale = InputMotionScale()
     func setTuning(_ tuning: InputTuning) {
@@ -127,6 +141,10 @@ final class RemoteInputController {
             throw ControlError.message("排列需包含本機 Mac 與已連線的對方螢幕，請重新載入遠端配置並套用")
         }
         self.router = try NativeInputRouter(layout: layout, ids: blocks.map(\.id))
+        crossing.reset()
+        pointerLocked = false
+        lockKeyHeld = false
+        fullScreenCache = nil
         layoutJSON = layout
         let bounds = CGDisplayBounds(CGMainDisplayID())
         guard local.width == Int64(bounds.width), local.height == Int64(bounds.height) else {
@@ -317,6 +335,30 @@ final class RemoteInputController {
         stop(reason: "遠端傳送失敗，已恢復本機輸入")
         return false
     }
+    private func frontAppFills(_ display: CGRect, now: UInt64) -> Bool {
+        if let cached = fullScreenCache, cached.display == display, now &- cached.time < 1_000_000_000 {
+            return cached.value
+        }
+        let value = Self.frontAppFillsDisplay(display)
+        fullScreenCache = (display, now, value)
+        return value
+    }
+    /// Window bounds and owners are readable without the Screen Recording permission.
+    static func frontAppFillsDisplay(_ display: CGRect) -> Bool {
+        guard let front = NSWorkspace.shared.frontmostApplication,
+            front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]]
+        else { return false }
+        let windows = list.compactMap { info -> CGRect? in
+            guard (info[kCGWindowOwnerPID as String] as? Int32) == front.processIdentifier,
+                (info[kCGWindowLayer as String] as? Int) == 0,
+                let bounds = info[kCGWindowBounds as String] as? NSDictionary
+            else { return nil }
+            return CGRect(dictionaryRepresentation: bounds as CFDictionary)
+        }
+        return EdgeCrossingGuard.fills(windows, display: display)
+    }
     private func sample(_ type: CGEventType, _ event: CGEvent) -> PointerSample {
         PointerSample(
             kind: type == .leftMouseDragged ? .leftDrag : type == .rightMouseDragged ? .rightDrag : .move,
@@ -384,6 +426,18 @@ final class RemoteInputController {
         let code = UInt16(clamping: event.getIntegerValueField(.keyboardEventKeycode))
         if type == .keyDown && KeyMapping.isEmergency(code: code, flags: event.flags) {
             stop(reason: "已緊急停止遠端控制")
+            return nil
+        }
+        if tap != nil && type == .keyDown && KeyMapping.isPointerLock(code: code, flags: event.flags) {
+            if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                pointerLocked.toggle()
+                onPointerLock?(pointerLocked, remote)
+            }
+            lockKeyHeld = true
+            return nil
+        }
+        if lockKeyHeld && type == .keyUp && code == 37 {
+            lockKeyHeld = false
             return nil
         }
         if measuresMotion && handoffBarrier.discards(event.timestamp) {
@@ -482,12 +536,24 @@ final class RemoteInputController {
         let sample = sample(type, event)
         let before = routerState
         var state = before
+        let flags = event.flags
+        let now = DispatchTime.now().uptimeNanoseconds
         let outcome = PointerRouter.step(
             sample, state: &state, geometry: geometry, scale: &motionScale,
-            gain: options.motion(tuning.pointer, dx: sample.dx, dy: sample.dy)
+            gain: options.motion(tuning.pointer, dx: sample.dx, dy: sample.dy),
+            admit: { crossing in
+                guard !self.pointerLocked else { return false }
+                guard case .toPeer(let location, let display) = crossing else { return true }
+                let hold = EdgeCrossingGuard.hold(
+                    self.crossing.settings, location: location, display: display, flags: flags,
+                    fullScreen: { self.frontAppFills(display, now: now) })
+                return self.crossing.admit(hold, at: now)
+            }
         ) { [router] x, y, dx, dy in
             router?.step(x: x, y: y, dx: dx, dy: dy)
         }
+        if !state.remote && !outcome.edge { crossing.leftEdge() }
+        if outcome.held { routingStats.heldCrossings = crossing.heldPushes }
         point = state.point
         nativeSurfaceID = state.surfaceID
         if outcome.edge { routingStats.edges &+= 1 }
@@ -497,7 +563,8 @@ final class RemoteInputController {
             guard !recorder.isFull else { return nil }
             recorder.append(
                 PointerTraceEntry(
-                    event: .motion, sample: sample, state: before, decision: outcome.decision, waitMicros: waitMicros))
+                    event: .motion, sample: sample, state: before, decision: outcome.decision, waitMicros: waitMicros,
+                    held: outcome.held ? true : nil))
             return recorder.entries.count - 1
         }
         switch outcome.decision {

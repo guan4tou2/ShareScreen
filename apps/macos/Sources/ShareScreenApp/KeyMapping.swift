@@ -30,4 +30,9 @@ enum KeyMapping {
     static func isEmergency(code: UInt16, flags: CGEventFlags) -> Bool {
         code == 53 && flags.contains(.maskControl) && flags.contains(.maskAlternate)
     }
+    /// Control＋Option＋L keeps the pointer on the computer it is on.
+    static func isPointerLock(code: UInt16, flags: CGEventFlags) -> Bool {
+        code == 37 && flags.contains(.maskControl) && flags.contains(.maskAlternate)
+            && !flags.contains(.maskCommand) && !flags.contains(.maskShift)
+    }
 }

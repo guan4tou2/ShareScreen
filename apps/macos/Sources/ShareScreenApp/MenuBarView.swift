@@ -32,6 +32,7 @@ struct MenuBarView: View {
                     Button("開始鍵鼠控制") { app.startControl() }
                 case .controlling:
                     Button("停止鍵鼠控制（Ctrl＋Option＋Escape）") { app.stopControl() }
+                    Text("鎖定游標所在電腦：Ctrl＋Option＋L")
                 case .connect:
                     Button(readiness.button) { app.connect() }
                 default:

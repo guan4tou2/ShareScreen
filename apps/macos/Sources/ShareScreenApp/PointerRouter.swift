@@ -56,13 +56,33 @@ enum PointerRouter {
         var edge = false
         /// A Mac window drag skipped over a Windows surface (statistics only).
         var macDrag = false
+        /// The pointer reached the other computer but the crossing guard kept it on the Mac.
+        var held = false
     }
 
     typealias Route = (_ x: Int64, _ y: Int64, _ dx: Int64, _ dy: Int64) -> NativeInputRouter.Step?
+    /// A sample that would move the pointer to the other computer.
+    enum Crossing: Equatable {
+        /// Leaving the Mac at `location` on the Mac display `display` (native coordinates).
+        case toPeer(location: CGPoint, display: CGRect)
+        /// Returning from the other computer to the Mac.
+        case toMac
+    }
+    /// Asked once per sample that would cross; false keeps the pointer where it is.
+    typealias Admit = (Crossing) -> Bool
+
+    private static func pixel(_ step: NativeInputRouter.Step, block: AppState.Block, monitor: RemoteMonitor) -> (
+        x: Int64, y: Int64
+    ) {
+        (
+            Int64(Double(step.localX) / Double(max(1, block.width - 1)) * Double(max(0, monitor.width - 1))),
+            Int64(Double(step.localY) / Double(max(1, block.height - 1)) * Double(max(0, monitor.height - 1)))
+        )
+    }
 
     static func step(
         _ sample: PointerSample, state: inout State, geometry: Geometry,
-        scale: inout InputMotionScale, gain: Double, route: Route
+        scale: inout InputMotionScale, gain: Double, admit: Admit = { _ in true }, route: Route
     ) -> Outcome {
         var outcome = Outcome()
         guard var native = geometry.surfaces[geometry.local.id] else {
@@ -159,13 +179,30 @@ enum PointerRouter {
             }
         }
         if let monitor = geometry.monitors[id], let block = geometry.blocks.first(where: { $0.id == id }) {
-            let px = Int64(Double(step.localX) / Double(max(1, block.width - 1)) * Double(max(0, monitor.width - 1)))
-            let py = Int64(Double(step.localY) / Double(max(1, block.height - 1)) * Double(max(0, monitor.height - 1)))
+            // macOS keeps the cursor at the clamped native edge; passing the event leaves it there.
+            if !wasRemote && !admit(.toPeer(location: location, display: native)) {
+                state.point = previousPoint
+                outcome.held = true
+                outcome.decision = .mac(surface: activeBlock.id, warp: nil, returning: false, consume: false)
+                return outcome
+            }
+            let (px, py) = pixel(step, block: block, monitor: monitor)
             state.remote = true
             outcome.decision = .windows(monitor: id, x: px, y: py, entering: !wasRemote)
             return outcome
         }
         if let destination = geometry.surfaces[id], let block = geometry.blocks.first(where: { $0.id == id }) {
+            // Held on the other computer: stay at the last point there and keep the event from the Mac.
+            if wasRemote && !admit(.toMac), let here = route(Int64(previousPoint.x), Int64(previousPoint.y), 0, 0),
+                let monitor = geometry.monitors[here.id],
+                let remoteBlock = geometry.blocks.first(where: { $0.id == here.id })
+            {
+                state.point = CGPoint(x: Double(here.x), y: Double(here.y))
+                outcome.held = true
+                let (px, py) = pixel(here, block: remoteBlock, monitor: monitor)
+                outcome.decision = .windows(monitor: here.id, x: px, y: py, entering: false)
+                return outcome
+            }
             state.surfaceID = id
             if wasRemote {
                 state.point = NativeSurfaceMapping.arrivalPoint(from: previousPoint, to: state.point, block: block)

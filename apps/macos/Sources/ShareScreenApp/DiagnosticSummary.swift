@@ -148,7 +148,7 @@ enum DiagnosticSummary {
                         Double(input.max_us) / 1000, input.samples))
             }
             lines.append(
-                "游標路由次數：移動 \(route.moves)，邊界 \(route.edges)，來源未辨認 \(route.missingSource)，Windows 接管 \(route.windowsEntries)，返回 Mac \(route.macReturns)，Mac 拖曳 \(route.macDrags)"
+                "游標路由次數：移動 \(route.moves)，邊界 \(route.edges)，來源未辨認 \(route.missingSource)，Windows 接管 \(route.windowsEntries)，返回 Mac \(route.macReturns)，Mac 拖曳 \(route.macDrags)，邊緣擋下 \(route.heldCrossings)"
             )
             lines.append("輸入擷取復原次數：\(route.tapRecoveries)")
             lines.append("螢幕交接後略過舊移動：\(route.staleMoves)")

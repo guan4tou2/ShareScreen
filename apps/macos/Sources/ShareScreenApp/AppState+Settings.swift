@@ -18,6 +18,7 @@ extension AppState {
         config.lastAddress = remoteAddress
         config.automaticConnection = automaticConnection
         config.resumeControlAutomatically = resumeControlAutomatically
+        config.edgeCrossing = edgeCrossing
         config.inputMethodShortcut = inputMethodShortcut.rawValue
         config.pointerGain = pointerGain
         config.scrollGain = scrollGain
@@ -103,6 +104,7 @@ extension AppState {
         pointerGain = tuning.pointer
         scrollGain = tuning.scroll
         input.options = inputOptions
+        input.crossingSettings = edgeCrossing
         input.setTuning(tuning)
         saveConnectionSettings()
     }

@@ -110,6 +110,67 @@ final class PointerTraceTests: XCTestCase {
         XCTAssertEqual(trace.entries[3].state?.remote, true)
     }
 
+    func testAHeldCrossingStaysOnTheMacAndReplaysExactly() throws {
+        let router = try NativeInputRouter(layout: try layout(), ids: blocks.map(\.id))
+        var state = PointerRouter.State(point: .zero, remote: false, surfaceID: nil)
+        var scale = InputMotionScale()
+        var asked: [PointerRouter.Crossing] = []
+        let push = sample(0, 400, dx: -6, at: 10)
+        let before = state
+        let held = PointerRouter.step(
+            push, state: &state, geometry: geometry, scale: &scale, gain: 1.5,
+            admit: { crossing in
+                asked.append(crossing)
+                return false
+            }
+        ) { router.step(x: $0, y: $1, dx: $2, dy: $3) }
+        XCTAssertTrue(held.held)
+        XCTAssertEqual(held.decision, .mac(surface: "main", warp: nil, returning: false, consume: false))
+        XCTAssertFalse(state.remote)
+        XCTAssertEqual(
+            asked, [.toPeer(location: CGPoint(x: 0, y: 400), display: try XCTUnwrap(surfaces["main"]))],
+            "the guard sees the Mac display the pointer is leaving")
+        // Interior motion never asks the guard.
+        _ = PointerRouter.step(
+            sample(900, 500, dx: 3), state: &state, geometry: geometry, scale: &scale, gain: 1.5,
+            admit: { _ in
+                XCTFail("only a crossing asks")
+                return true
+            }
+        ) { router.step(x: $0, y: $1, dx: $2, dy: $3) }
+        // A recorded held sample replays as held.
+        let trace = PointerTrace(
+            appVersion: "test",
+            entries: [
+                PointerTraceEntry(
+                    event: .start, state: before, layout: try layout(), localID: "main",
+                    blocks: blocks, surfaces: surfaces, monitors: [monitor], gain: 1.5),
+                PointerTraceEntry(event: .motion, sample: push, state: before, decision: held.decision, held: true),
+            ])
+        XCTAssertEqual(try PointerTraceAnalysis.replay(trace).mismatches, [])
+    }
+
+    func testALockedPointerStaysOnWindows() throws {
+        let router = try NativeInputRouter(layout: try layout(), ids: blocks.map(\.id))
+        var state = PointerRouter.State(point: .zero, remote: false, surfaceID: nil)
+        var scale = InputMotionScale()
+        let enter = PointerRouter.step(
+            sample(0, 400, dx: -6), state: &state, geometry: geometry, scale: &scale, gain: 1.5
+        ) { router.step(x: $0, y: $1, dx: $2, dy: $3) }
+        guard case .windows("win", _, _, true) = enter.decision else { return XCTFail("enters Windows") }
+        let parked = state.point
+        let back = PointerRouter.step(
+            sample(0, 400, dx: 400), state: &state, geometry: geometry, scale: &scale, gain: 1.5,
+            admit: { $0 == .toMac ? false : true }
+        ) { router.step(x: $0, y: $1, dx: $2, dy: $3) }
+        XCTAssertTrue(back.held)
+        guard case .windows("win", _, _, false) = back.decision else {
+            return XCTFail("a held return keeps the pointer on Windows and the event from the Mac")
+        }
+        XCTAssertTrue(state.remote)
+        XCTAssertEqual(state.point, parked)
+    }
+
     func testUnknownNativeLocationIsReportedNotRouted() throws {
         let trace = try record([sample(3000, 500, dx: 1)])
         XCTAssertEqual(decisions(trace), [.missingSource])
