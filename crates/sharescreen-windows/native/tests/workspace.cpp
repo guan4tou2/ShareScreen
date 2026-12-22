@@ -86,7 +86,7 @@ int main(){
  for(int i=40;i<45;i++){
    click(i);
    if(i==43){
-      check(shown(startup)&&shown(sectionDisplay)&&shown(image_opt)&&shown(GetDlgItem(test,80))&&shown(GetDlgItem(test,81)),"one settings page");
+      check(shown(startup)&&shown(sectionDisplay)&&shown(clipboard_note)&&shown(GetDlgItem(test,80))&&shown(GetDlgItem(test,81)),"one settings page");
       check(!GetDlgItem(test,60)&&!GetDlgItem(test,63),"no settings categories");
       // The page is taller than the window: it scrolls, and the footer stays clear.
       check(settingsMax()>0,"settings scrolls");

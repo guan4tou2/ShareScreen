@@ -27,6 +27,20 @@ if [[ "$(uname)" == "Darwin" ]]; then
   (cd apps/macos && swift test)
 fi
 
+# The Windows workspace UI test runs only on a Windows host, so a renamed control
+# would go unnoticed until then. Compile it here whenever the cross toolchain exists.
+mingw="${SHARESCREEN_LLVM_MINGW:-$HOME/Library/Caches/ShareScreen/toolchains/llvm-mingw-20261006-ucrt-macos-universal}"
+if [[ -x "$mingw/bin/x86_64-w64-mingw32-clang++" ]]; then
+  echo "== Windows workspace UI test compiles =="
+  ui_test_dir="$(mktemp -d "${TMPDIR:-/private/tmp}/ShareScreen-ui.XXXXXX")"
+  "$mingw/bin/x86_64-w64-mingw32-clang++" -std=c++17 -static -O1 -Wall -Wno-unused-function -Wno-unused-variable \
+    crates/sharescreen-windows/native/tests/workspace.cpp -o "$ui_test_dir/workspace.exe" \
+    -luser32 -lgdi32 -lgdiplus -loleacc -loleaut32 -lshell32 -lcomdlg32 -ladvapi32 -lole32 -luuid -lcomctl32
+  rm -rf "$ui_test_dir"
+else
+  echo "== Windows workspace UI test：略過，找不到 LLVM-MinGW（$mingw）=="
+fi
+
 echo "== sim demo =="
 cargo run -q -p sharescreen-sim -- demo
 
