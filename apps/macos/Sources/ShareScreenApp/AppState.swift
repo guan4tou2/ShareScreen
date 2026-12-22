@@ -162,7 +162,8 @@ final class AppState: ObservableObject {
     var startupElapsedMS: UInt64?
     var streamTask: Task<Void, Never>?
     /// Plain-text clipboard sharing with the paired Windows.
-    @Published var shareImages = false
+    /// This connection already asked the agent to sync clipboard images.
+    var imagesRequested = false
     @Published var imageAgreement = false
     @Published var clipboardSync = true
     let hostReceiver = ReceiverState()
@@ -183,6 +184,8 @@ final class AppState: ObservableObject {
     var layoutRevision: UInt32 = 0
     @Published var layoutProposal: String?
     @Published var allowWindowsModes = false
+    /// The person allowed this device to switch modes; granted again whenever control starts.
+    @Published var rememberWorkspaceAccess = false
     @Published var windowsDeskRequest = false
     var modePointer: ModePointer?
     var resumeDeskForPeer: String?
@@ -296,6 +299,7 @@ final class AppState: ObservableObject {
             peerDisplayName = String((config.peerName ?? "").prefix(64))
 
             deviceProfiles = config.deviceProfiles ?? [:]
+            rememberWorkspaceAccess = deviceProfiles[expectedFingerprint]?.workspaceAccess ?? false
             streamProfile = config.streamProfile?.normalized ?? StreamProfile()
             restoreInput(config.inputOptions ?? InputOptions())
             if let saved = config.layout, Self.validationError(saved) == nil {
@@ -388,14 +392,11 @@ final class AppState: ObservableObject {
     /// One name for the other computer across the UI. Only claims an OS the peer reported.
     var peerName: String { PeerName.label(platform: peerPlatform) }
     var peerVersionMessage: String {
-        guard connectionState == "connected" else { return "連線後檢查對方電腦的版本與功能；不要求無關的更新。" }
-        guard let peer = AppRelease(peerAppVersion), peer != AppRelease("0.1.0") else {
-            return "\(peerName)未提供可辨識的發行版本；目前依實際支援功能連線，不強制更新。"
+        guard connectionState == "connected", let peer = AppRelease(peerAppVersion) else {
+            return "連線時會確認兩台電腦的 ShareScreen 版本相同。"
         }
-        if !streamProfile.compatible(peerAppVersion) { return "\(peerName) \(peer.label)：分享畫面需更新至與本機相同的版本" }
-        return "\(peerName) \(peer.label)：已通過通訊相容性檢查"
-            + (videoSupported
-                ? "" : peerPlatform == "macos" ? "；對方未允許接收畫面" : "；延伸桌面需更新\(peerName)")
+        return "\(peerName) \(peer.label)：與本機版本相同"
+            + (videoSupported ? "" : peerPlatform == "macos" ? "；對方未允許接收畫面" : "")
     }
     deinit {
         statusTimer?.invalidate()

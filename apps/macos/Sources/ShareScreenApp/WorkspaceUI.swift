@@ -107,6 +107,7 @@ enum WorkspaceUI {
     static let macModeActive = "延伸桌面使用中"
     static let metricsWaiting = "等待接收端回報目前的延伸畫面。"
     static let metricsIdle = "開啟延伸桌面後即可量測畫面。"
+    static let allowPeerModes = "允許對方切換模式與提議螢幕排列"
     static let thisComputer = "這台電腦"
     static let noDevice = "尚未選擇裝置"
     static let noDeviceHint = "在下方選擇"

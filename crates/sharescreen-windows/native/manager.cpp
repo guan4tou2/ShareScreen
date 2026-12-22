@@ -296,7 +296,7 @@ static bool drawWorkspaceButton(const DRAWITEMSTRUCT& item){
  if(item.itemState&ODS_FOCUS){RECT focus=item.rcItem;InflateRect(&focus,-S(4),-S(4));DrawFocusRect(dc,&focus);}
  RestoreDC(dc,saved);DeleteObject(brush);DeleteObject(pen);return true;
 }
-static HWND pages[5],image_opt,transfer_state,screen_info,home_help,settings_help;
+static HWND pages[5],clipboard_note,transfer_state,screen_info,home_help,settings_help;
 // Screen readers: owner-drawn tabs and cards are plain push buttons to Windows, so annotate
 // their real role and whether they are selected, as the Mac app does with isSelected.
 static IAccPropServices* accProps=nullptr;
@@ -362,7 +362,7 @@ static bool settingsSlot(HWND c,int& x,int& y,int& w,int& h){
     if(c==displayNote)return at(SET_DISPLAY+50,36,680,44);
     if(id==39)return at(SET_DISPLAY+104,36,230,32);
     if(c==sectionFiles)return at(SET_FILES+17,36,686,24);
-    if(c==image_opt)return at(SET_FILES+52,36,680,26);
+    if(c==clipboard_note)return at(SET_FILES+52,36,680,26);
     if(c==transfer_state)return at(SET_FILES+88,36,680,42);
     if(id==30||id==31)return at(SET_FILES+140,id==30?36:200,150,32);
     return false;
@@ -553,7 +553,7 @@ static void apply_view(){
     show(home_help,page==0&&!workspace_live);
     show(diag_edit,diag);
     for(int id=50;id<=52;++id)show(GetDlgItem(window,id),settings);
-    show(startup,settings);show(image_opt,settings);show(settings_help,settings);show(check_update,settings);
+    show(startup,settings);show(clipboard_note,settings);show(settings_help,settings);show(check_update,settings);
     const bool files=settings||(page==0&&canTransfer);
     show(transfer_state,files);
     show(GetDlgItem(window,30),files);show(GetDlgItem(window,31),files);
@@ -611,7 +611,6 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     }
     EnableWindow(btn_stop,sharing||stopping||busy||waiting);
     if(waiting||pairing_open){EnableWindow(btn_start,FALSE);EnableWindow(btn_text,FALSE);}
-    EnableWindow(image_opt,!sharing&&!stopping);
     transfer_token=",\"expected_session\":"+quote(field(status,"transfer_session"))+",\"expected_receipt\":"+quote(field(status,"transfer_receipt"));
     EnableWindow(GetDlgItem(window,30),flag(status,"transfer"));
     bool received=[&]{auto r=view(status).number("receipt");return !r.empty()&&r!="0";}();
@@ -1008,7 +1007,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         control(L"BUTTON",L"分享本機畫面…",38,248,220,252,32,0,WS_TABSTOP|BS_OWNERDRAW);
         control(L"BUTTON",L"設定延伸桌面…",39,510,220,230,32,0,WS_TABSTOP);
         screen_info=control(L"EDIT",L"",0,20,220,720,190,0,ES_READONLY|ES_MULTILINE|WS_VSCROLL|WS_TABSTOP);
-        image_opt=control(L"BUTTON",L"同步剪貼簿圖片（PNG，最多 4 MiB，需對方同意）",32,20,390,720,26,0,WS_TABSTOP|BS_AUTOCHECKBOX);
+        clipboard_note=control(L"STATIC",L"主控端開啟共用剪貼簿後，文字與 PNG 圖片（最多 4 MiB）都會同步。",0,20,390,720,26,0,SS_NOPREFIX);
         check_update=control(L"BUTTON",WorkspaceUI::checkUpdates,33,565,170,175,34,0,WS_TABSTOP);
         sharescreen::inputOptions.store(readInputOptions());
         control(L"BUTTON",WorkspaceUI::slow,76,112,235,75,29,0,WS_TABSTOP);
@@ -1219,7 +1218,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         if(!setup&&id>=40&&id<45){if(page!=id-40)settingsScroll=0;page=id-40;nextReport=0;apply_view();refresh(true);return 0;}
         if(!setup&&(id==1||id==24)){
             std::string operation=id==1?"start":"start_text";
-            change_role("{\"op\":\""+operation+"\",\"images\":"+(SendMessageW(image_opt,BM_GETCHECK,0,0)==BST_CHECKED?"true}":"false}"));
+            change_role("{\"op\":\""+operation+"\"}");
             startNotice=true;
         }else if(id==2){cancel_role();startNotice=false;result(call("{\"op\":\"stop\"}"));}else if(id==3)refresh();
         else if(id==30||id==31){

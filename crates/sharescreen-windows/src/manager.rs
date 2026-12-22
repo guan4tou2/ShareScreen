@@ -78,7 +78,8 @@ fn stop() -> Result<(), String> {
     }
     Ok(())
 }
-fn start(clipboard_only: bool, images: bool) -> Result<(), String> {
+/// Sharing always allows clipboard images: the controller's one clipboard switch decides.
+fn start(clipboard_only: bool) -> Result<(), String> {
     if STATE.get().unwrap().outgoing.lock().unwrap().busy() {
         return Err("請先停止主控連線".into());
     }
@@ -115,7 +116,7 @@ fn start(clipboard_only: bool, images: bool) -> Result<(), String> {
         .arg(&state.directory)
         .args(["serve-auto", "--supervised"])
         .args(clipboard_only.then_some("--clipboard-only"))
-        .args(images.then_some("--images"))
+        .arg("--images")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -507,7 +508,7 @@ fn action(value: Value) -> Result<Value, String> {
             } else if running && live_state == Some(Live::TextOnly) {
                 "已啟用剪貼簿模式。若要使用鍵鼠與畫面，請停止後改為開始共享，並確認 Mac 設為自動協商。"
             } else if running && live_state == Some(Live::ClipboardWaiting) {
-                "請在主控端 開啟 ShareScreen 0.10.0 以上版本並連線。"
+                "請在主控端開啟 ShareScreen 並連線。"
             } else if running {
                 "在主控端連線；完成排列與權限後開始控制。"
             } else if trusted.is_empty() {
@@ -601,7 +602,7 @@ fn action(value: Value) -> Result<Value, String> {
             Ok(json!({"message":"正在聯絡對方…"}))
         }
         "start" | "start_text" => {
-            start(text("op")? == "start_text", value["images"] == true)?;
+            start(text("op")? == "start_text")?;
             Ok(json!({"message":"正在啟動，請等待狀態更新。"}))
         }
         "stop" => {
@@ -802,7 +803,7 @@ pub fn run(directory: PathBuf, background: bool) -> Result<(), String> {
             Ok(value) => value != b"auto",
             Err(e) => e.kind() != std::io::ErrorKind::NotFound,
         };
-        let _ = start(clipboard_only, false);
+        let _ = start(clipboard_only);
     }
     unsafe {
         ss_manager_show(callback, free, 0, background as i32);

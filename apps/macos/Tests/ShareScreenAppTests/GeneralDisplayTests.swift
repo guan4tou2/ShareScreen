@@ -61,7 +61,8 @@ final class GeneralDisplayTests: XCTestCase {
         app.updateConnection(
             SessionSnapshot(
                 state: "connected", error: nil, peer_fingerprint: nil, monitors: [panel, external],
-                video_supported: true))
+                video_supported: true
+            ).fromSameRelease)
         XCTAssertEqual(
             app.receiverMonitor, panel.id, "Inventory polling must preserve an explicit internal-panel selection")
         var high = RemoteMonitor(id: "4k", name: "Generic 4K", x: 0, y: 0, width: 3840, height: 2160, scale: 150)

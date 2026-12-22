@@ -60,6 +60,8 @@ struct DeviceProfile: Codable, Equatable {
     var clipboard, only: Bool
     var layout, receiver: String?
     var bindings, names: [String: String]
+    /// Grant this device mode switching and arrangement proposals each time control starts.
+    var workspaceAccess: Bool? = nil
 }
 extension AppState {
     var inputOptions: InputOptions {
@@ -77,7 +79,8 @@ extension AppState {
             name: String(peerDisplayName.prefix(64)), address: remoteAddress, shortcut: inputMethodShortcut.rawValue,
             mode: preferredMode, pointer: pointerGain, scroll: scrollGain, options: inputOptions,
             stream: streamProfile.normalized, clipboard: clipboardSync, only: clipboardOnly, layout: nil,
-            receiver: receiverStableID, bindings: displayBindings, names: baselineDisplayNames)
+            receiver: receiverStableID, bindings: displayBindings, names: baselineDisplayNames,
+            workspaceAccess: rememberWorkspaceAccess ? true : nil)
     }
     func selectProfile(_ id: String, pairedNow: Bool = false) {
         guard id.count == 64, id != expectedFingerprint else { return }
@@ -103,6 +106,7 @@ extension AppState {
         streamProfile = saved?.stream.normalized ?? StreamProfile()
         clipboardSync = saved?.clipboard ?? false
         clipboardOnly = saved?.only ?? false
+        rememberWorkspaceAccess = saved?.workspaceAccess ?? false
         preferredMode = saved?.mode ?? "windows"
         receiverMonitor = ""
         receiverStableID = saved?.receiver

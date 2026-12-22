@@ -99,6 +99,11 @@ extension AppState {
         if snapshot.state == "connected" {
             connectionRetries = 0
             if previousState != "connected" && !recoveryActive { linkMessage = "已建立安全連線；下方會標示目前使用的網路介面" }
+            if let mismatch = VersionPolicy.mismatch(peer: snapshot.peer_app_version) {
+                disconnect()
+                connectionMessage = mismatch
+                return
+            }
             if peerAppVersion != snapshot.peer_app_version { peerAppVersion = snapshot.peer_app_version }
             if peerPlatform != snapshot.peer_platform { peerPlatform = snapshot.peer_platform }
             routeFingerprint = snapshot.peer_fingerprint
@@ -229,7 +234,7 @@ extension AppState {
     }
     func disconnect() {
         clearWorkspaceAccess()
-        shareImages = false
+        imagesRequested = false
         imageAgreement = false
         receivedFile = nil
         transferNotice = ""

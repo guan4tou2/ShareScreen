@@ -55,6 +55,7 @@ final class RemoteLayoutTests: XCTestCase {
         let app = makeState()
         let monitors = [RemoteMonitor(id: "win", name: "Windows", x: 0, y: 0, width: 1920, height: 1080, scale: 100)]
         let snapshot = SessionSnapshot(state: "connected", error: nil, peer_fingerprint: "peer", monitors: monitors)
+            .fromSameRelease
         app.updateConnection(snapshot)
         app.loadRemoteLayout()
         let instruction = app.connectionMessage

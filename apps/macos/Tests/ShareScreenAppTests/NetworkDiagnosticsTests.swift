@@ -57,9 +57,11 @@ final class NetworkDiagnosticsTests: XCTestCase {
     }
     func testDifferentComputerAfterRouteSelectionIsRejectedAndManualStopClearsDiagnostics() {
         let app = RemoteLayoutTests().makeState()
-        app.updateConnection(SessionSnapshot(state: "connected", error: nil, peer_fingerprint: "paired", monitors: []))
         app.updateConnection(
-            SessionSnapshot(state: "connected", error: nil, peer_fingerprint: "other-trusted", monitors: []))
+            SessionSnapshot(state: "connected", error: nil, peer_fingerprint: "paired", monitors: []).fromSameRelease)
+        app.updateConnection(
+            SessionSnapshot(state: "connected", error: nil, peer_fingerprint: "other-trusted", monitors: [])
+                .fromSameRelease)
         XCTAssertEqual(app.connectionState, "disconnected")
         XCTAssertTrue(app.connectionMessage.contains("身分不同"))
         app.disconnect()
@@ -75,7 +77,8 @@ final class NetworkDiagnosticsTests: XCTestCase {
             supported: true, local_endpoint: "192.168.1.10:40000", peer_endpoint: "192.168.1.20:53001", rtt_ms: 1,
             rtt_age_ms: 0, remote: report, report_age_ms: 0, video_mbps: nil)
         app.updateConnection(
-            SessionSnapshot(state: "connected", error: nil, peer_fingerprint: "paired", monitors: [], network: network))
+            SessionSnapshot(state: "connected", error: nil, peer_fingerprint: "paired", monitors: [], network: network)
+                .fromSameRelease)
         app.automaticConnection = true
         app.updateConnection(
             SessionSnapshot(
