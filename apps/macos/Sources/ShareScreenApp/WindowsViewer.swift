@@ -17,13 +17,18 @@ final class WindowsViewer {
     private var ack: UInt64 = 0
     private var window: NSWindow?
     private let view = NSImageView()
+    /// Nobody uses this Mac's own input while it shows the other computer, so keep the display on.
+    private var awake: NSObjectProtocol?
     func close() {
+        if let awake { ProcessInfo.processInfo.endActivity(awake) }
+        awake = nil
         window?.orderOut(nil)
         window = nil
         view.image = nil
         avc.reset()
         ack = 0
     }
+    deinit { if let awake { ProcessInfo.processInfo.endActivity(awake) } }
     static func decode(_ data: Data) -> CGImage? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil),
             CGImageSourceGetType(src) as String? == "public.jpeg",
@@ -47,7 +52,11 @@ final class WindowsViewer {
         let data = Data(bytes.prefix(size))
         let jpeg = data.starts(with: [255, 216, 255])
         guard let image = jpeg ? Self.decode(data) : avc.decode(data) else { return false }
-        if window == nil { window = makeWindow(jpeg: jpeg) }
+        if window == nil {
+            window = makeWindow(jpeg: jpeg)
+            awake = ProcessInfo.processInfo.beginActivity(
+                options: [.idleDisplaySleepDisabled, .userInitiated], reason: "ShareScreen shows the other computer")
+        }
         view.image = NSImage(cgImage: image, size: .zero)
         view.displayIfNeeded()
         ack = UInt64(packet) >> 24

@@ -534,7 +534,14 @@ static DWORD WINAPI worker(void *data) {
         }
     }
     EnterCriticalSection(&r->lock);r->error=hr;LeaveCriticalSection(&r->lock);SetEvent(r->ready);
-    if(SUCCEEDED(hr)) {MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}}
+    if(SUCCEEDED(hr)) {
+        // The pointer lives on the Mac while the extended desktop is used, so Windows sees no
+        // input. Keep the display on (and the PC awake) for as long as this window shows the
+        // Mac desktop; the request belongs to this thread and is cleared below.
+        SetThreadExecutionState(ES_CONTINUOUS|ES_DISPLAY_REQUIRED|ES_SYSTEM_REQUIRED);
+        MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
+        SetThreadExecutionState(ES_CONTINUOUS);
+    }
     if(r->window&&IsWindow(r->window))DestroyWindow(r->window);
     discard_canvas(r);discard_patch(r);
     if(r->sample){r->sample->Release();r->sample=nullptr;}
