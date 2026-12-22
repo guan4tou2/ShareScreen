@@ -75,6 +75,8 @@ extension AppState {
                 connectionMessage = firstDevice ? "已記住此裝置並開啟自動連線，正在連線…" : "已記住此裝置，正在連線…"
             } else {
                 connectionMessage = "已記住此裝置；請啟動對方共享後點連線"
+                // Automatic connection was just turned on: start looking for the device now.
+                if firstDevice { findWindows() }
             }
         } else if snapshot.phase == "error" {
             pairingTimer?.invalidate()

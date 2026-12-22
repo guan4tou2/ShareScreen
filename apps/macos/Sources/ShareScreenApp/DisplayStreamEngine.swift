@@ -237,7 +237,7 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             (kVTCompressionPropertyKey_RealTime, kCFBooleanTrue as CFTypeRef),
             (kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse as CFTypeRef),
             (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: profile.keyFrameInterval)),
-            // Refresh every 10 s in ordered mode. Compatibility mode stays all-IDR.
+            // Refresh every 2 s in ordered mode. Compatibility mode stays all-IDR.
             (kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: profile.bitrate)),
             (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: profile.fps)),
             (kVTCompressionPropertyKey_ColorPrimaries, kCMFormatDescriptionColorPrimaries_ITU_R_709_2 as CFTypeRef),

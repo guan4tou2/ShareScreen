@@ -5,7 +5,9 @@
 //! offset. The lowest value over the last ten seconds stands for an empty path, so the
 //! difference above it is time the frame spent queued in socket buffers, Wi-Fi retries or
 //! router queues. A rising queue shows a link that cannot carry the bitrate before frames
-//! are lost, the same signal WebRTC's delay-based estimator uses.
+//! are lost, the same signal WebRTC's delay-based estimator uses. A receiver that stops
+//! reading while its decoder is busy also backs frames up, so a slow decoder shows here too;
+//! a lower bitrate helps in both cases.
 use sharescreen_protocol::VideoArrivals;
 use std::{
     collections::VecDeque,
@@ -104,7 +106,8 @@ impl QueueEstimator {
             let (Ok(arrived), Ok(sent)) = (i64::try_from(arrived), i64::try_from(sent)) else {
                 continue;
             };
-            self.delays.push_back((sent as u64, arrived - sent));
+            self.delays
+                .push_back((sent as u64, arrived.saturating_sub(sent)));
             self.updated = Some(now);
         }
         if let Some(&(latest, _)) = self.delays.back() {
@@ -132,7 +135,7 @@ impl QueueEstimator {
             .delays
             .iter()
             .filter(|(sent, _)| latest - sent <= RECENT_US)
-            .map(|(_, d)| d - base)
+            .map(|(_, d)| d.saturating_sub(base))
             .collect::<Vec<_>>();
         recent.sort_unstable();
         Some(recent[recent.len() / 2] as f64 / 1000.0)
@@ -195,6 +198,20 @@ mod tests {
             now,
         );
         assert!(sender.queue_ms(now).is_none());
+    }
+
+    #[test]
+    fn impossible_arrival_times_are_rejected() {
+        let (mut sender, now) = run(|_| 3, 2);
+        let before = sender.queue_ms(now);
+        sender.record_arrivals(
+            &VideoArrivals {
+                stream_id: 7,
+                frames: vec![[121, i64::MAX as u64]],
+            },
+            now,
+        );
+        assert_eq!(sender.queue_ms(now), before);
     }
 
     #[test]

@@ -192,7 +192,12 @@ extension AppState {
             snapshot.peer_fingerprint == routeFingerprint, AXIsProcessTrusted()
         else {
             disconnect()
-            connectionMessage = "\(peerName)的控制已結束。若無法啟動，請確認兩端至少為 0.11.0 並已開始一般共享。"
+            connectionMessage = "\(peerName)的控制已結束。若無法啟動，請確認兩端版本相同並已開始一般共享。"
+            return
+        }
+        if let mismatch = VersionPolicy.mismatch(peer: snapshot.peer_app_version) {
+            disconnect()
+            connectionMessage = mismatch
             return
         }
         if connectionState != "connected" {
