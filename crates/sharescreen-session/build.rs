@@ -1,5 +1,8 @@
 fn main() {
-    let version_file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../VERSION");
+    let version_file = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"),
+    )
+    .join("../../VERSION");
     let version = std::fs::read_to_string(&version_file).expect("VERSION");
     let version = version.trim();
     assert!(

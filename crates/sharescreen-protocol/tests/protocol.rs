@@ -18,6 +18,7 @@ fn hello_env(seq: u64) -> Envelope {
             network_diagnostics: false,
             public_id: "fp-secret".into(),
             app_version: "0.1.0".into(),
+            platform: None,
         },
     }
 }
@@ -152,6 +153,7 @@ fn all_documented_types_serialize() {
             network_diagnostics: false,
             public_id: "a".into(),
             app_version: "b".into(),
+            platform: None,
         },
         ControlMsg::Capabilities(Capabilities {
             network_diagnostics: false,
@@ -302,6 +304,7 @@ fn control_env(payload: ControlMsg) -> Envelope {
 fn stream_ready_without_cursor_overlay_is_the_legacy_wire_form() {
     // A receiver that cannot draw the cursor sends exactly what 0.6 receivers sent.
     let legacy = control_env(ControlMsg::StreamReady {
+        inter: false,
         profile: None,
         stream_id: 7,
         grant: "aa".into(),
@@ -322,6 +325,7 @@ fn stream_ready_without_cursor_overlay_is_the_legacy_wire_form() {
         }
     ));
     let announced = control_env(ControlMsg::StreamReady {
+        inter: false,
         profile: None,
         stream_id: 7,
         grant: "aa".into(),
@@ -381,4 +385,23 @@ fn clipboard_messages_roundtrip_and_old_agents_announce_no_clipboard() {
     )
     .unwrap();
     assert!(!old.clipboard_text);
+}
+
+#[test]
+fn hello_platform_is_optional_and_only_known_names_are_accepted() {
+    use sharescreen_protocol::frames::known_platform;
+    let old = br#"{"protocol":[0,1],"session_id":1,"generation":1,"seq":1,"type":"hello","body":{"public_id":"peer","app_version":"0.14.9"}}"#;
+    assert!(matches!(
+        sharescreen_protocol::decode(old).unwrap().payload,
+        ControlMsg::Hello { platform: None, .. }
+    ));
+    let new = br#"{"protocol":[0,1],"session_id":1,"generation":1,"seq":1,"type":"hello","body":{"public_id":"peer","app_version":"0.14.11","platform":"macos"}}"#;
+    let ControlMsg::Hello { platform, .. } = sharescreen_protocol::decode(new).unwrap().payload
+    else {
+        panic!("hello expected");
+    };
+    assert_eq!(known_platform(platform.as_deref()), Some("macos"));
+    assert_eq!(known_platform(Some("windows")), Some("windows"));
+    assert_eq!(known_platform(Some("<script>")), None);
+    assert_eq!(known_platform(None), None);
 }

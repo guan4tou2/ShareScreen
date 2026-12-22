@@ -17,6 +17,7 @@ pub mod backend;
 pub mod certs;
 pub mod client;
 pub mod clipboard;
+pub mod desk;
 pub mod error;
 pub mod ffi;
 pub mod framing;

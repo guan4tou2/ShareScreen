@@ -261,6 +261,9 @@ impl AgentServer {
             Ok(Ok(())) => {
                 let (read, write) = tokio::io::split(tls);
                 pipeline::start(inner.clone(), read, write, false);
+                if let Some(slot) = &inner.limits.workspace {
+                    *slot.lock().unwrap() = Arc::downgrade(&inner);
+                }
                 if inner.roles.get().is_some_and(|r| r.send_input) {
                     if let (Some(open), Some(m)) =
                         (&inner.limits.open_controller, inner.monitors().first())
@@ -292,6 +295,7 @@ async fn handshake(
         public_id,
         network_diagnostics,
         app_version,
+        platform,
     } = env.payload
     else {
         return Err(Error::Protocol("hello expected".into()));
@@ -310,6 +314,8 @@ async fn handshake(
         .accept(env.seq)
         .map_err(|e| Error::Protocol(e.to_string()))?;
     *inner.peer_app_version.write().unwrap() = Some(app_version.chars().take(40).collect());
+    *inner.peer_platform.write().unwrap() =
+        sharescreen_protocol::frames::known_platform(platform.as_deref());
     *inner.nonce.write().unwrap() = env.session_id;
     inner.session_locked.store(true, Ordering::SeqCst);
     inner.hello_seen.store(true, Ordering::SeqCst);
@@ -366,7 +372,11 @@ async fn handshake(
             .filter(|n| n.valid()),
         max_protocol: sharescreen_protocol::PROTOCOL_CURRENT,
         codecs: if resolved.receive_video {
-            vec![sharescreen_protocol::CodecConfig::H264]
+            vec![if inner.video.backend.as_ref().is_some_and(|v| v.jpeg()) {
+                sharescreen_protocol::CodecConfig::Jpeg
+            } else {
+                sharescreen_protocol::CodecConfig::H264
+            }]
         } else {
             vec![]
         },
@@ -388,6 +398,7 @@ async fn handshake(
             network_diagnostics: false,
             public_id: inner.fingerprint_hex.clone(),
             app_version: env!("SHARESCREEN_APP_VERSION").into(),
+            platform: Some(sharescreen_protocol::frames::local_platform().into()),
         },
         ControlMsg::Capabilities(caps),
     ] {

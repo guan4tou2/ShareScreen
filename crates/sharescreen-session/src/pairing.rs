@@ -447,7 +447,7 @@ async fn server_attempt(
         let mut state = state.lock().unwrap();
         state.snapshot.phase = "pending".into();
         state.snapshot.request_id = token(&nonce);
-        state.snapshot.peer_name = format!("{} · {}", name(&public.name), address.ip());
+        state.snapshot.peer_name = format!("{}（{}）", name(&public.name), address.ip());
         state.snapshot.message = "配對碼已驗證。請按允許或拒絕此裝置".into();
         state.decision = Some(sender);
     }

@@ -46,6 +46,10 @@ async fn stalled_tls_does_not_block_authenticated_connection_supervision_or_shut
         .expect("stalled TLS blocked an authenticated peer");
     let value: serde_json::Value = serde_json::from_str(&status).unwrap();
     assert_eq!(value["peer_app_version"], env!("SHARESCREEN_APP_VERSION"));
+    assert_eq!(
+        value["peer_platform"],
+        sharescreen_protocol::frames::local_platform()
+    );
     tokio::time::sleep(Duration::from_millis(650)).await;
     assert!(
         ticks.load(Ordering::SeqCst) >= 2,

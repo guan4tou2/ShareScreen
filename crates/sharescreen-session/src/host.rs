@@ -34,6 +34,9 @@ impl Grant {
     }
 }
 struct Receiver {
+    frames: Option<Arc<Frames>>,
+    /// Controller OS from its Hello ("macos" / "windows"); None until connected.
+    platform: Arc<Mutex<Option<String>>>,
     queue: Arc<Queue>,
     stop: tokio::sync::watch::Sender<bool>,
     status: Arc<Mutex<String>>,
@@ -116,10 +119,17 @@ fn action(dir: &Path, v: Value) -> Result<Value, String> {
             let (stop, rx) = tokio::sync::watch::channel(false);
             let status = Arc::new(Mutex::new(String::from("waiting")));
             let output = status.clone();
+            let platform = Arc::new(Mutex::new(None));
+            let reported = platform.clone();
             let grant = Arc::new(Grant::new(peer.to_owned()));
             let check = grant.clone();
             let observer = move |text: String| {
                 let state = serde_json::from_str::<Value>(&text).unwrap_or_default();
+                if let Some(os) =
+                    sharescreen_protocol::frames::known_platform(state["peer_platform"].as_str())
+                {
+                    *reported.lock().unwrap() = Some(os.to_owned());
+                }
                 let mut s = output.lock().unwrap();
                 if state["state"] == "connected" && state["roles"]["receive_input"] == true {
                     *s = "connected".into()
@@ -127,12 +137,15 @@ fn action(dir: &Path, v: Value) -> Result<Value, String> {
                     *s = "ended".into()
                 }
             };
+            let frames = (v["video"] == true).then(|| Arc::new(Frames::default()));
             let server = AgentServer {
                 identity: identity()?,
                 trust: Arc::new(trust),
                 backend: queue.clone(),
                 monitors: vec![m],
-                video: None,
+                video: frames
+                    .clone()
+                    .map(|f| f as Arc<dyn crate::video::VideoBackend>),
                 limits: SessionLimits {
                     receiver_grant: Some(grant),
                     status_observer: Some(Arc::new(observer)),
@@ -147,6 +160,8 @@ fn action(dir: &Path, v: Value) -> Result<Value, String> {
                 *done.lock().unwrap() = "ended".into();
             });
             host.receiver = Some(Receiver {
+                frames,
+                platform,
                 queue,
                 stop,
                 status,
@@ -161,9 +176,12 @@ fn action(dir: &Path, v: Value) -> Result<Value, String> {
                     host.receiver = None;
                     return Err("接收已結束或等待逾時".into());
                 }
-                return Ok(
-                    json!({"phase":phase,"events":if phase=="connected"{r.queue.drain()}else{vec![]}}),
-                );
+                let platform = r.platform.lock().unwrap().clone();
+                return Ok(json!({
+                    "phase": phase,
+                    "peer_platform": platform,
+                    "events": if phase == "connected" { r.queue.drain() } else { vec![] },
+                }));
             }
             if let Some(p) = &host.pair {
                 return Ok(json!(p.snapshot()));
@@ -177,6 +195,12 @@ fn action(dir: &Path, v: Value) -> Result<Value, String> {
 /// Both arguments must be live NUL-terminated strings. Free result via ss_session_string_free.
 #[no_mangle]
 pub unsafe extern "C" fn ss_host_action(dir: *const c_char, request: *const c_char) -> *mut c_char {
+    crate::ffi::guard(
+        || crate::ffi::to_c(json!({"error": "接收端發生內部錯誤，請停止後重新開始。"}).to_string()),
+        || unsafe { host_action(dir, request) },
+    )
+}
+unsafe fn host_action(dir: *const c_char, request: *const c_char) -> *mut c_char {
     if dir.is_null() || request.is_null() {
         return std::ptr::null_mut();
     }
@@ -195,6 +219,83 @@ pub unsafe extern "C" fn ss_host_action(dir: *const c_char, request: *const c_ch
             .unwrap_or_else(|error| json!({"error":error}))
             .to_string(),
     )
+}
+#[derive(Default)]
+struct Slot {
+    running: bool,
+    latest: Option<crate::video::Packet>,
+    delivered: Option<u64>,
+    shown: Option<u64>,
+}
+#[derive(Default)]
+struct Frames(Mutex<Slot>);
+impl crate::video::VideoBackend for Frames {
+    fn jpeg(&self) -> bool {
+        true
+    }
+    fn prepare_profile(
+        &self,
+        m: &sharescreen_protocol::MonitorInfo,
+        p: crate::video::Profile,
+    ) -> Result<(), String> {
+        if p != crate::video::JPEG && p != crate::video::STANDARD {
+            return Err("unsupported format".into());
+        }
+        self.prepare(m)
+    }
+    fn prepare(&self, _: &sharescreen_protocol::MonitorInfo) -> Result<(), String> {
+        *self.0.lock().unwrap() = Slot {
+            running: true,
+            ..Default::default()
+        };
+        Ok(())
+    }
+    fn accepts_next(&self) -> bool {
+        self.0.lock().unwrap().latest.is_none()
+    }
+    fn submit(&self, p: &crate::video::Packet) -> Result<(), String> {
+        let mut slot = self.0.lock().unwrap();
+        if !slot.running {
+            return Err("closed".into());
+        }
+        slot.latest = Some(p.clone());
+        Ok(())
+    }
+    fn presented(&self) -> Result<Option<u64>, String> {
+        Ok(self.0.lock().unwrap().shown)
+    }
+    fn stop(&self) -> Result<(), String> {
+        *self.0.lock().unwrap() = Slot::default();
+        Ok(())
+    }
+}
+/// # Safety
+/// dst must hold capacity bytes. A nonzero ack names the previous displayed frame.
+#[no_mangle]
+pub unsafe extern "C" fn ss_host_frame(dst: *mut u8, capacity: usize, ack: u64) -> i64 {
+    crate::ffi::guard(|| -1, || unsafe { host_frame(dst, capacity, ack) })
+}
+unsafe fn host_frame(dst: *mut u8, capacity: usize, ack: u64) -> i64 {
+    let host = HOST.lock().unwrap();
+    let Some(frames) = host.receiver.as_ref().and_then(|r| r.frames.as_ref()) else {
+        return -1;
+    };
+    let mut slot = frames.0.lock().unwrap();
+    if !slot.running || dst.is_null() {
+        return -1;
+    }
+    if slot.delivered == Some(ack) {
+        slot.shown = Some(ack)
+    }
+    let Some(p) = slot.latest.take() else {
+        return 0;
+    };
+    if p.data.len() > capacity {
+        return -1;
+    }
+    unsafe { std::ptr::copy_nonoverlapping(p.data.as_ptr(), dst, p.data.len()) }
+    slot.delivered = Some(p.id);
+    ((p.id << 24) | p.data.len() as u64) as i64
 }
 #[cfg(test)]
 mod tests {

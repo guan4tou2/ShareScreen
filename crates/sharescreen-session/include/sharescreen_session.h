@@ -62,8 +62,13 @@ char* ss_session_trust(const char* directory, const char* certificate, const cha
 char* ss_session_revoke(const char* directory, const char* fingerprint);
 
 /* 開始 mutual TLS 1.3 連線（非阻塞）。回 handle 或 NULL。 */
+int64_t ss_host_frame(uint8_t* dst, size_t capacity, uint64_t ack);
 char* ss_host_action(const char* directory, const char* request);
 ss_session_handle_t* ss_receive_input(const char* directory, const char* address, const char* fingerprint, unsigned int width, unsigned int height);
+int32_t ss_desk_command(ss_session_handle_t* handle, int32_t action, const char* json);
+/* Caller provides 256 triplets. Returns event count, or -1 on disconnect or invalid arguments. */
+int32_t ss_desk_read(ss_session_handle_t* handle, int32_t* out, int32_t words);
+char* ss_desk_events(ss_session_handle_t* handle);
 char* ss_receive_events(ss_session_handle_t* handle);
 ss_session_handle_t* ss_session_connect_mode(const char* directory, const char* address, int clipboard_only);
 ss_session_handle_t* ss_session_connect(const char* directory, const char* address);
@@ -101,6 +106,7 @@ void ss_session_string_free(char* pointer);
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* codec flags: bit 0 HEVC, bit 1 negotiated ordered IP. */
 char *ss_prepare_profile(ss_session_handle_t *handle,const char *monitor,unsigned width,unsigned height,unsigned fps,int hevc);
 char *ss_stream_prepare(ss_session_handle_t *handle, const char *monitor);
 char *ss_stream_stop(ss_session_handle_t *handle);
@@ -124,6 +130,8 @@ int32_t ss_clipboard_enable(ss_session_handle_t *handle,int32_t enabled);
 int32_t ss_clipboard_offer(ss_session_handle_t *handle,const char *text);
 char *ss_clipboard_take(ss_session_handle_t *handle);
 void *ss_video_sender_create(ss_session_handle_t *handle, uint64_t stream);
+const char *ss_stream_release(void);
+int32_t ss_video_sender_ready(void *sender);
 int32_t ss_video_sender_frame(void *sender,const uint8_t *data,size_t length,uint64_t frame);
 void ss_video_sender_free(void *sender);
 /* 0.4 quick pairing: async and cancellable; only creates identity/trust, never input.

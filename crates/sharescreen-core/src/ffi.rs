@@ -7,18 +7,34 @@
 use crate::arrange::{ArrangeEdit, ArrangeLayout};
 use crate::topology::{DisplayId, DisplaySet};
 
+/// Runs one C ABI body and converts a Rust panic into `fallback()`.
+///
+/// A panic must not unwind into Swift or C++: with `extern "C"` the process
+/// aborts. Every exported function in this workspace wraps its body with this
+/// guard (or the session crate's copy) and returns its documented error value.
+pub fn guard<T>(fallback: impl FnOnce() -> T, body: impl FnOnce() -> T) -> T {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).unwrap_or_else(|_| fallback())
+}
+
+/// Error JSON returned by string-producing functions after a caught panic.
+pub fn panic_json() -> *mut std::os::raw::c_char {
+    to_c(r#"{"ok":false,"error":"internal-panic"}"#).unwrap_or(std::ptr::null_mut())
+}
+
 /// Create a validated, immutable native router. A non-null result must be freed
 /// exactly once with ss_input_router_free; the input is a live NUL-terminated string.
 #[no_mangle]
 pub extern "C" fn ss_input_router_create(
     input: *const std::os::raw::c_char,
 ) -> *mut std::ffi::c_void {
-    let router = from_c(input)
-        .and_then(|s| serde_json::from_slice::<ArrangeLayout>(s.to_bytes()).ok())
-        .and_then(|layout| crate::input_route::PreparedRouter::new(&layout).ok());
-    router
-        .map(|r| Box::into_raw(Box::new(r)).cast())
-        .unwrap_or(std::ptr::null_mut())
+    guard(std::ptr::null_mut, || {
+        let router = from_c(input)
+            .and_then(|s| serde_json::from_slice::<ArrangeLayout>(s.to_bytes()).ok())
+            .and_then(|layout| crate::input_route::PreparedRouter::new(&layout).ok());
+        router
+            .map(|r| Box::into_raw(Box::new(r)).cast())
+            .unwrap_or(std::ptr::null_mut())
+    })
 }
 
 /// Native route result: block index, global x/y, local x/y, in layout order.
@@ -35,33 +51,43 @@ pub unsafe extern "C" fn ss_input_router_step(
     output: *mut i64,
     output_len: usize,
 ) -> i32 {
-    if handle.is_null() || output.is_null() || output_len < 5 {
-        return 0;
-    }
-    let router = &*handle.cast::<crate::input_route::PreparedRouter>();
-    let Ok(step) = router.step(crate::topology::LogicPoint { x, y }, dx, dy) else {
-        return 0;
-    };
-    let Some(index) = router.index(&step.id) else {
-        return 0;
-    };
-    std::ptr::copy_nonoverlapping(
-        [index as i64, step.x, step.y, step.local_x, step.local_y].as_ptr(),
-        output,
-        5,
-    );
-    1
+    guard(
+        || 0,
+        || {
+            if handle.is_null() || output.is_null() || output_len < 5 {
+                return 0;
+            }
+            let router = &*handle.cast::<crate::input_route::PreparedRouter>();
+            let Ok(step) = router.step(crate::topology::LogicPoint { x, y }, dx, dy) else {
+                return 0;
+            };
+            let Some(index) = router.index(&step.id) else {
+                return 0;
+            };
+            std::ptr::copy_nonoverlapping(
+                [index as i64, step.x, step.y, step.local_x, step.local_y].as_ptr(),
+                output,
+                5,
+            );
+            1
+        },
+    )
 }
 
 /// # Safety
 /// handle is null or an unfreed result of ss_input_router_create. No active calls.
 #[no_mangle]
 pub unsafe extern "C" fn ss_input_router_free(handle: *mut std::ffi::c_void) {
-    if !handle.is_null() {
-        drop(Box::from_raw(
-            handle.cast::<crate::input_route::PreparedRouter>(),
-        ));
-    }
+    guard(
+        || (),
+        || {
+            if !handle.is_null() {
+                drop(Box::from_raw(
+                    handle.cast::<crate::input_route::PreparedRouter>(),
+                ));
+            }
+        },
+    )
 }
 
 /// Native input routing. JSON in: layout/from_x/from_y/dx/dy; JSON out: ok/step.
@@ -70,31 +96,34 @@ pub unsafe extern "C" fn ss_input_router_free(handle: *mut std::ffi::c_void) {
 pub extern "C" fn ss_input_route_step(
     input: *const std::os::raw::c_char,
 ) -> *mut std::os::raw::c_char {
-    #[derive(serde::Deserialize)]
-    struct Request {
-        layout: ArrangeLayout,
-        from_x: i64,
-        from_y: i64,
-        dx: i64,
-        dy: i64,
-    }
-    let result = from_c(input).ok_or("null input".to_string()).and_then(|s| {
-        let request: Request = serde_json::from_slice(s.to_bytes()).map_err(|e| e.to_string())?;
-        crate::input_route::route_step(
-            &request.layout,
-            crate::topology::LogicPoint {
-                x: request.from_x,
-                y: request.from_y,
-            },
-            request.dx,
-            request.dy,
-        )
-    });
-    let json = match result {
-        Ok(step) => serde_json::json!({"ok": true, "step": step}),
-        Err(error) => serde_json::json!({"ok": false, "error": error}),
-    };
-    to_c(json.to_string()).unwrap_or(std::ptr::null_mut())
+    guard(panic_json, || {
+        #[derive(serde::Deserialize)]
+        struct Request {
+            layout: ArrangeLayout,
+            from_x: i64,
+            from_y: i64,
+            dx: i64,
+            dy: i64,
+        }
+        let result = from_c(input).ok_or("null input".to_string()).and_then(|s| {
+            let request: Request =
+                serde_json::from_slice(s.to_bytes()).map_err(|e| e.to_string())?;
+            crate::input_route::route_step(
+                &request.layout,
+                crate::topology::LogicPoint {
+                    x: request.from_x,
+                    y: request.from_y,
+                },
+                request.dx,
+                request.dy,
+            )
+        });
+        let json = match result {
+            Ok(step) => serde_json::json!({"ok": true, "step": step}),
+            Err(error) => serde_json::json!({"ok": false, "error": error}),
+        };
+        to_c(json.to_string()).unwrap_or(std::ptr::null_mut())
+    })
 }
 
 mod j {
@@ -113,10 +142,15 @@ mod j {
 /// 呼叫為 UB。
 #[no_mangle]
 pub unsafe extern "C" fn ss_string_free(ptr: *mut std::os::raw::c_char) {
-    if ptr.is_null() {
-        return;
-    }
-    drop(std::ffi::CString::from_raw(ptr));
+    guard(
+        || (),
+        || {
+            if ptr.is_null() {
+                return;
+            }
+            drop(std::ffi::CString::from_raw(ptr));
+        },
+    )
 }
 
 /// 內部：轉成 CString、返回 raw；錯誤回 None。
@@ -144,40 +178,42 @@ pub extern "C" fn ss_arrange_apply(
     generation: u64,
     now_ms: u64,
 ) -> *mut std::os::raw::c_char {
-    let Some(baseline) = from_c(baseline_json) else {
-        return to_c(r#"{"ok":false,"error":"baseline null"}"#).unwrap_or(std::ptr::null_mut());
-    };
-    let Some(working) = from_c(working_json) else {
-        return to_c(r#"{"ok":false,"error":"working null"}"#).unwrap_or(std::ptr::null_mut());
-    };
-    let Some(displays) = from_c(displays_json) else {
-        return to_c(r#"{"ok":false,"error":"displays null"}"#).unwrap_or(std::ptr::null_mut());
-    };
-    let edit = match read_edit(baseline.to_bytes(), working.to_bytes()) {
-        Ok(e) => e,
-        Err(msg) => {
-            let payload = serde_json::json!({"ok": false, "error": msg});
-            return to_c(payload.to_string()).unwrap_or(std::ptr::null_mut());
+    guard(panic_json, || {
+        let Some(baseline) = from_c(baseline_json) else {
+            return to_c(r#"{"ok":false,"error":"baseline null"}"#).unwrap_or(std::ptr::null_mut());
+        };
+        let Some(working) = from_c(working_json) else {
+            return to_c(r#"{"ok":false,"error":"working null"}"#).unwrap_or(std::ptr::null_mut());
+        };
+        let Some(displays) = from_c(displays_json) else {
+            return to_c(r#"{"ok":false,"error":"displays null"}"#).unwrap_or(std::ptr::null_mut());
+        };
+        let edit = match read_edit(baseline.to_bytes(), working.to_bytes()) {
+            Ok(e) => e,
+            Err(msg) => {
+                let payload = serde_json::json!({"ok": false, "error": msg});
+                return to_c(payload.to_string()).unwrap_or(std::ptr::null_mut());
+            }
+        };
+        let _ds: DisplaySet = match j::decode(displays.to_bytes()) {
+            Some(d) => d,
+            None => {
+                let payload = serde_json::json!({"ok": false, "error": "displays json malformed"});
+                return to_c(payload.to_string()).unwrap_or(std::ptr::null_mut());
+            }
+        };
+        let cfg = crate::config::AppConfig::default();
+        match edit.apply(generation, &cfg, now_ms) {
+            Ok(effects) => {
+                let payload = serde_json::json!({"ok": true, "effects": effects});
+                to_c(payload.to_string()).unwrap_or(std::ptr::null_mut())
+            }
+            Err(e) => {
+                let payload = serde_json::json!({"ok": false, "error": e.to_string()});
+                to_c(payload.to_string()).unwrap_or(std::ptr::null_mut())
+            }
         }
-    };
-    let _ds: DisplaySet = match j::decode(displays.to_bytes()) {
-        Some(d) => d,
-        None => {
-            let payload = serde_json::json!({"ok": false, "error": "displays json malformed"});
-            return to_c(payload.to_string()).unwrap_or(std::ptr::null_mut());
-        }
-    };
-    let cfg = crate::config::AppConfig::default();
-    match edit.apply(generation, &cfg, now_ms) {
-        Ok(effects) => {
-            let payload = serde_json::json!({"ok": true, "effects": effects});
-            to_c(payload.to_string()).unwrap_or(std::ptr::null_mut())
-        }
-        Err(e) => {
-            let payload = serde_json::json!({"ok": false, "error": e.to_string()});
-            to_c(payload.to_string()).unwrap_or(std::ptr::null_mut())
-        }
-    }
+    })
 }
 
 /// 讀取 baseline+working JSON 組 ArrangeEdit。
@@ -196,27 +232,31 @@ pub extern "C" fn ss_arrange_drag(
     dx: i64,
     dy: i64,
 ) -> *mut std::os::raw::c_char {
-    let (Some(w), Some(id)) = (from_c(working_json), from_c(id)) else {
-        return to_c(r#"{"ok":false,"error":"null"}"#).unwrap_or(std::ptr::null_mut());
-    };
-    let layout: ArrangeLayout = match j::decode(w.to_bytes()) {
-        Some(l) => l,
-        None => {
-            return to_c(r#"{"ok":false,"error":"working json malformed"}"#)
-                .unwrap_or(std::ptr::null_mut())
-        }
-    };
-    let id_str = id.to_string_lossy().to_string();
-    let did = match DisplayId::new(id_str.clone()) {
-        Ok(v) => v,
-        Err(_) => return to_c(r#"{"ok":false,"error":"bad id"}"#).unwrap_or(std::ptr::null_mut()),
-    };
-    let mut editor = ArrangeEdit::from_layouts(layout.clone(), layout);
-    let result = match editor.drag(&did, dx, dy) {
-        Ok(()) => serde_json::json!({"ok": true, "working": editor.working()}),
-        Err(error) => serde_json::json!({"ok": false, "error": error.to_string()}),
-    };
-    to_c(result.to_string()).unwrap_or(std::ptr::null_mut())
+    guard(panic_json, || {
+        let (Some(w), Some(id)) = (from_c(working_json), from_c(id)) else {
+            return to_c(r#"{"ok":false,"error":"null"}"#).unwrap_or(std::ptr::null_mut());
+        };
+        let layout: ArrangeLayout = match j::decode(w.to_bytes()) {
+            Some(l) => l,
+            None => {
+                return to_c(r#"{"ok":false,"error":"working json malformed"}"#)
+                    .unwrap_or(std::ptr::null_mut())
+            }
+        };
+        let id_str = id.to_string_lossy().to_string();
+        let did = match DisplayId::new(id_str.clone()) {
+            Ok(v) => v,
+            Err(_) => {
+                return to_c(r#"{"ok":false,"error":"bad id"}"#).unwrap_or(std::ptr::null_mut())
+            }
+        };
+        let mut editor = ArrangeEdit::from_layouts(layout.clone(), layout);
+        let result = match editor.drag(&did, dx, dy) {
+            Ok(()) => serde_json::json!({"ok": true, "working": editor.working()}),
+            Err(error) => serde_json::json!({"ok": false, "error": error.to_string()}),
+        };
+        to_c(result.to_string()).unwrap_or(std::ptr::null_mut())
+    })
 }
 
 /// Pure magnetic preview/drop; radius is expressed in logical pixels by the UI.
@@ -229,19 +269,22 @@ pub extern "C" fn ss_arrange_magnetic_drag(
     radius: i64,
     attach: bool,
 ) -> *mut std::os::raw::c_char {
-    let result = (|| -> Result<serde_json::Value, String> {
-        let w = from_c(working_json).ok_or("null working")?;
-        let id = from_c(id).ok_or("null id")?;
-        let layout: ArrangeLayout = j::decode(w.to_bytes()).ok_or("working json malformed")?;
-        let did = DisplayId::new(id.to_string_lossy().to_string()).map_err(|e| e.to_string())?;
-        let mut editor = ArrangeEdit::from_layouts(layout.clone(), layout);
-        let snapped = editor
-            .magnetic_drag(&did, dx, dy, radius, attach)
-            .map_err(|e| e.to_string())?;
-        Ok(serde_json::json!({"ok":true,"snapped":snapped,"working":editor.working()}))
-    })();
-    let payload = result.unwrap_or_else(|error| serde_json::json!({"ok":false,"error":error}));
-    to_c(payload.to_string()).unwrap_or(std::ptr::null_mut())
+    guard(panic_json, || {
+        let result = (|| -> Result<serde_json::Value, String> {
+            let w = from_c(working_json).ok_or("null working")?;
+            let id = from_c(id).ok_or("null id")?;
+            let layout: ArrangeLayout = j::decode(w.to_bytes()).ok_or("working json malformed")?;
+            let did =
+                DisplayId::new(id.to_string_lossy().to_string()).map_err(|e| e.to_string())?;
+            let mut editor = ArrangeEdit::from_layouts(layout.clone(), layout);
+            let snapped = editor
+                .magnetic_drag(&did, dx, dy, radius, attach)
+                .map_err(|e| e.to_string())?;
+            Ok(serde_json::json!({"ok":true,"snapped":snapped,"working":editor.working()}))
+        })();
+        let payload = result.unwrap_or_else(|error| serde_json::json!({"ok":false,"error":error}));
+        to_c(payload.to_string()).unwrap_or(std::ptr::null_mut())
+    })
 }
 
 /// 驗證 working：回 ok 或 error message（不執行 effects）。
@@ -249,22 +292,25 @@ pub extern "C" fn ss_arrange_magnetic_drag(
 pub extern "C" fn ss_arrange_validate(
     working_json: *const std::os::raw::c_char,
 ) -> *mut std::os::raw::c_char {
-    let Some(w) = from_c(working_json) else {
-        return to_c(r#"{"ok":false,"error":"null"}"#).unwrap_or(std::ptr::null_mut());
-    };
-    let layout: ArrangeLayout = match j::decode(w.to_bytes()) {
-        Some(l) => l,
-        None => {
-            return to_c(r#"{"ok":false,"error":"json malformed"}"#).unwrap_or(std::ptr::null_mut())
+    guard(panic_json, || {
+        let Some(w) = from_c(working_json) else {
+            return to_c(r#"{"ok":false,"error":"null"}"#).unwrap_or(std::ptr::null_mut());
+        };
+        let layout: ArrangeLayout = match j::decode(w.to_bytes()) {
+            Some(l) => l,
+            None => {
+                return to_c(r#"{"ok":false,"error":"json malformed"}"#)
+                    .unwrap_or(std::ptr::null_mut())
+            }
+        };
+        match ArrangeEdit::validate_blocks(&layout.blocks) {
+            Ok(()) => to_c(r#"{"ok":true}"#).unwrap_or(std::ptr::null_mut()),
+            Err(e) => {
+                let payload = serde_json::json!({ "ok": false, "error": e.to_string() });
+                to_c(payload.to_string()).unwrap_or(std::ptr::null_mut())
+            }
         }
-    };
-    match ArrangeEdit::validate_blocks(&layout.blocks) {
-        Ok(()) => to_c(r#"{"ok":true}"#).unwrap_or(std::ptr::null_mut()),
-        Err(e) => {
-            let payload = serde_json::json!({ "ok": false, "error": e.to_string() });
-            to_c(payload.to_string()).unwrap_or(std::ptr::null_mut())
-        }
-    }
+    })
 }
 
 /// 佈局 JSON 解析為 DisplaySet（供 SwiftUI 直接建立拓撲 / 顯示 Examining）。
@@ -272,16 +318,18 @@ pub extern "C" fn ss_arrange_validate(
 pub extern "C" fn ss_displayset_from_json(
     json: *const std::os::raw::c_char,
 ) -> *mut std::os::raw::c_char {
-    let Some(j) = from_c(json) else {
-        return to_c(r#"{"ok":false,"error":"null"}"#).unwrap_or(std::ptr::null_mut());
-    };
-    let ds: DisplaySet = match j::decode(j.to_bytes()) {
-        Some(d) => d,
-        None => {
-            return to_c(r#"{"ok":false,"error":"displayset json malformed"}"#)
-                .unwrap_or(std::ptr::null_mut())
-        }
-    };
-    let payload = serde_json::json!({"ok": true, "display_set": ds});
-    to_c(payload.to_string()).unwrap_or(std::ptr::null_mut())
+    guard(panic_json, || {
+        let Some(j) = from_c(json) else {
+            return to_c(r#"{"ok":false,"error":"null"}"#).unwrap_or(std::ptr::null_mut());
+        };
+        let ds: DisplaySet = match j::decode(j.to_bytes()) {
+            Some(d) => d,
+            None => {
+                return to_c(r#"{"ok":false,"error":"displayset json malformed"}"#)
+                    .unwrap_or(std::ptr::null_mut())
+            }
+        };
+        let payload = serde_json::json!({"ok": true, "display_set": ds});
+        to_c(payload.to_string()).unwrap_or(std::ptr::null_mut())
+    })
 }

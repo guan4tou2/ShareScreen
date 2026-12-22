@@ -28,10 +28,44 @@ use crate::trust::TrustStore;
 
 const MAX_INPUT_JSON: usize = 8192;
 
+/// Runs one C ABI body and converts a Rust panic into `fallback()`.
+///
+/// A panic must not unwind into Swift or C++: with `extern "C"` the process
+/// aborts. A caught panic may leave a mutex poisoned; later calls on the same
+/// handle then fail the same way, and the caller recovers by freeing the
+/// handle and reconnecting.
+pub fn guard<T>(fallback: impl FnOnce() -> T, body: impl FnOnce() -> T) -> T {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).unwrap_or_else(|_| fallback())
+}
+
+/// Error token returned by string-producing functions after a caught panic.
+pub const PANIC_TOKEN: &str = "internal-panic";
+
+fn panic_json() -> *mut c_char {
+    fail(PANIC_TOKEN)
+}
+
+/// Pairing status after a caught panic: the UI shows an error phase.
+pub(crate) fn pairing_panic_json() -> *mut c_char {
+    to_c(json!({"phase": "error", "message": "配對程序發生內部錯誤，請重新開始配對。"}).to_string())
+}
+
+/// Borrowed static release string shared by the handshake and local UI.
+#[no_mangle]
+pub extern "C" fn ss_stream_release() -> *const c_char {
+    concat!(env!("SHARESCREEN_APP_VERSION"), "\0")
+        .as_ptr()
+        .cast()
+}
 /// Called after the controller stops work on sleep/lock or application exit.
 #[no_mangle]
 pub extern "C" fn ss_session_clear_cached_secrets() {
-    crate::store::clear_default_store_cache();
+    guard(
+        || (),
+        || {
+            crate::store::clear_default_store_cache();
+        },
+    )
 }
 
 /// 回傳字串一律由呼叫方以 `ss_session_string_free` 釋放。
@@ -67,27 +101,29 @@ fn inner_of(handle: *mut SessionInner) -> Arc<SessionInner> {
 /// 建立（或載入）身分；私鑰走 Keychain/DPAPI，只輸出指紋與憑證路徑。
 #[no_mangle]
 pub unsafe extern "C" fn ss_session_init_identity(directory: *const c_char) -> *mut c_char {
-    let Some(dir) = (unsafe { opt_str(directory) }) else {
-        return fail("null-argument");
-    };
-    let path = PathBuf::from(dir);
-    match Identity::create_or_load(&path, crate::store::default_store()) {
-        Ok(identity) => {
-            let cert = crate::identity::cert_path(&path);
-            let cert = std::fs::canonicalize(&cert)
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_else(|_| cert.to_string_lossy().into_owned());
-            to_c(
-                json!({
-                    "ok": true,
-                    "fingerprint": identity.fingerprint_hex,
-                    "certificate_path": cert,
-                })
-                .to_string(),
-            )
+    guard(panic_json, || {
+        let Some(dir) = (unsafe { opt_str(directory) }) else {
+            return fail("null-argument");
+        };
+        let path = PathBuf::from(dir);
+        match Identity::create_or_load(&path, crate::store::default_store()) {
+            Ok(identity) => {
+                let cert = crate::identity::cert_path(&path);
+                let cert = std::fs::canonicalize(&cert)
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_else(|_| cert.to_string_lossy().into_owned());
+                to_c(
+                    json!({
+                        "ok": true,
+                        "fingerprint": identity.fingerprint_hex,
+                        "certificate_path": cert,
+                    })
+                    .to_string(),
+                )
+            }
+            Err(e) => fail(&format!("{e}")),
         }
-        Err(e) => fail(&format!("{e}")),
-    }
+    })
 }
 
 /// 以人核對過的 SHA-256 釘選對端公開憑證（PEM 路徑）；
@@ -98,31 +134,33 @@ pub unsafe extern "C" fn ss_session_trust(
     certificate: *const c_char,
     fingerprint: *const c_char,
 ) -> *mut c_char {
-    let Some(dir) = (unsafe { opt_str(directory) }) else {
-        return fail("null-argument");
-    };
-    let Some(cert_path) = (unsafe { opt_str(certificate) }) else {
-        return fail("null-argument");
-    };
-    let Some(expected) = (unsafe { opt_str(fingerprint) }) else {
-        return fail("null-argument");
-    };
-    let Ok(pem) = std::fs::read_to_string(cert_path) else {
-        return fail("peer-certificate-unreadable");
-    };
-    let Ok(store) = TrustStore::open(&PathBuf::from(dir)) else {
-        return fail("trust-directory-unavailable");
-    };
-    match store.add_with_expected_sha256(&pem, expected) {
-        Ok(fp) => {
-            let stored = store.stored_pem_path(&fp);
-            let stored = std::fs::canonicalize(&stored)
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_else(|_| stored.to_string_lossy().into_owned());
-            to_c(json!({"ok": true, "fingerprint": fp, "certificate_path": stored}).to_string())
+    guard(panic_json, || {
+        let Some(dir) = (unsafe { opt_str(directory) }) else {
+            return fail("null-argument");
+        };
+        let Some(cert_path) = (unsafe { opt_str(certificate) }) else {
+            return fail("null-argument");
+        };
+        let Some(expected) = (unsafe { opt_str(fingerprint) }) else {
+            return fail("null-argument");
+        };
+        let Ok(pem) = std::fs::read_to_string(cert_path) else {
+            return fail("peer-certificate-unreadable");
+        };
+        let Ok(store) = TrustStore::open(&PathBuf::from(dir)) else {
+            return fail("trust-directory-unavailable");
+        };
+        match store.add_with_expected_sha256(&pem, expected) {
+            Ok(fp) => {
+                let stored = store.stored_pem_path(&fp);
+                let stored = std::fs::canonicalize(&stored)
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_else(|_| stored.to_string_lossy().into_owned());
+                to_c(json!({"ok": true, "fingerprint": fp, "certificate_path": stored}).to_string())
+            }
+            Err(e) => fail(&format!("{e}")),
         }
-        Err(e) => fail(&format!("{e}")),
-    }
+    })
 }
 
 /// 撤銷信任指紋；serve 端逐 inbound frame 動態檢查，撤銷最慢一個
@@ -132,19 +170,21 @@ pub unsafe extern "C" fn ss_session_revoke(
     directory: *const c_char,
     fingerprint: *const c_char,
 ) -> *mut c_char {
-    let Some(dir) = (unsafe { opt_str(directory) }) else {
-        return fail("null-argument");
-    };
-    let Some(fp) = (unsafe { opt_str(fingerprint) }) else {
-        return fail("null-argument");
-    };
-    let Ok(store) = TrustStore::open(&PathBuf::from(dir)) else {
-        return fail("trust-directory-unavailable");
-    };
-    match store.revoke(fp) {
-        Ok(removed) => to_c(json!({"ok": true, "revoked": removed}).to_string()),
-        Err(e) => fail(&format!("{e}")),
-    }
+    guard(panic_json, || {
+        let Some(dir) = (unsafe { opt_str(directory) }) else {
+            return fail("null-argument");
+        };
+        let Some(fp) = (unsafe { opt_str(fingerprint) }) else {
+            return fail("null-argument");
+        };
+        let Ok(store) = TrustStore::open(&PathBuf::from(dir)) else {
+            return fail("trust-directory-unavailable");
+        };
+        match store.revoke(fp) {
+            Ok(removed) => to_c(json!({"ok": true, "revoked": removed}).to_string()),
+            Err(e) => fail(&format!("{e}")),
+        }
+    })
 }
 
 // ─── session ──────────────────────────────────────────────────────
@@ -156,7 +196,9 @@ pub unsafe extern "C" fn ss_session_connect(
     directory: *const c_char,
     address: *const c_char,
 ) -> *mut SessionInner {
-    unsafe { ss_session_connect_mode(directory, address, 0) }
+    guard(std::ptr::null_mut, || unsafe {
+        ss_session_connect_mode(directory, address, 0)
+    })
 }
 
 #[no_mangle]
@@ -165,7 +207,9 @@ pub unsafe extern "C" fn ss_session_connect_mode(
     address: *const c_char,
     clipboard_only: i32,
 ) -> *mut SessionInner {
-    unsafe { connect_mode(directory, address, clipboard_only != 0, None) }
+    guard(std::ptr::null_mut, || unsafe {
+        connect_mode(directory, address, clipboard_only != 0, None)
+    })
 }
 
 #[no_mangle]
@@ -176,29 +220,33 @@ pub unsafe extern "C" fn ss_receive_input(
     width: u32,
     height: u32,
 ) -> *mut SessionInner {
-    let Some(fp) = opt_str(peer).and_then(crate::trust::hex_to_32) else {
-        return std::ptr::null_mut();
-    };
-    unsafe { connect_mode(directory, address, false, Some((fp, width, height))) }
+    guard(std::ptr::null_mut, || {
+        let Some(fp) = opt_str(peer).and_then(crate::trust::hex_to_32) else {
+            return std::ptr::null_mut();
+        };
+        unsafe { connect_mode(directory, address, false, Some((fp, width, height))) }
+    })
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn ss_receive_events(handle: *mut SessionInner) -> *mut c_char {
-    if handle.is_null() {
-        return std::ptr::null_mut();
-    }
-    let inner = inner_of(handle);
-    if inner.is_breaking_down() {
-        return std::ptr::null_mut();
-    }
-    let Some(queue) = inner.reverse_queue.get() else {
-        return std::ptr::null_mut();
-    };
-    let events = queue.drain();
-    if events.is_empty() {
-        return std::ptr::null_mut();
-    }
-    to_c(serde_json::to_string(&events).unwrap())
+    guard(std::ptr::null_mut, || {
+        if handle.is_null() {
+            return std::ptr::null_mut();
+        }
+        let inner = inner_of(handle);
+        if inner.is_breaking_down() {
+            return std::ptr::null_mut();
+        }
+        let Some(queue) = inner.reverse_queue.get() else {
+            return std::ptr::null_mut();
+        };
+        let events = queue.drain();
+        if events.is_empty() {
+            return std::ptr::null_mut();
+        }
+        to_c(serde_json::to_string(&events).unwrap())
+    })
 }
 
 unsafe fn connect_mode(
@@ -260,12 +308,14 @@ unsafe fn connect_mode(
 /// 查詢狀態 JSON。NULL handle → 明確錯誤 JSON，不 crash。
 #[no_mangle]
 pub unsafe extern "C" fn ss_session_status(handle: *mut SessionInner) -> *mut c_char {
-    if handle.is_null() {
-        return fail("null-handle");
-    }
-    let inner = inner_of(handle);
-    *inner.local_poll.lock().unwrap() = Some(std::time::Instant::now());
-    to_c(inner.status_json())
+    guard(panic_json, || {
+        if handle.is_null() {
+            return fail("null-handle");
+        }
+        let inner = inner_of(handle);
+        *inner.local_poll.lock().unwrap() = Some(std::time::Instant::now());
+        to_c(inner.status_json())
+    })
 }
 
 /// 送出輸入（try_send，非阻塞）。隊列滿載／未驗證／斷線立即回錯誤。
@@ -274,60 +324,77 @@ pub unsafe extern "C" fn ss_session_send(
     handle: *mut SessionInner,
     input_json: *const c_char,
 ) -> *mut c_char {
-    if handle.is_null() || input_json.is_null() {
-        return fail("null-handle");
-    }
-    let inner = inner_of(handle);
-    let Some(json) = (unsafe { opt_str(input_json) }) else {
-        return fail("invalid-input-json");
-    };
-    if json.len() > MAX_INPUT_JSON {
-        return fail("input-too-large");
-    }
-    if !matches!(inner.phase(), Phase::Connected { .. }) {
-        return fail("not-connected");
-    }
-    match serde_json::from_str::<InputPayload>(json) {
-        Ok(payload) => match encode_client_send(&inner, &payload) {
-            Ok(()) => to_c(json!({"ok": true, "queued": true}).to_string()),
-            Err(e) => fail(&format!("{e}")),
-        },
-        Err(_) => fail("invalid-input-json"),
-    }
+    guard(panic_json, || {
+        if handle.is_null() || input_json.is_null() {
+            return fail("null-handle");
+        }
+        let inner = inner_of(handle);
+        let Some(json) = (unsafe { opt_str(input_json) }) else {
+            return fail("invalid-input-json");
+        };
+        if json.len() > MAX_INPUT_JSON {
+            return fail("input-too-large");
+        }
+        if !matches!(inner.phase(), Phase::Connected { .. }) {
+            return fail("not-connected");
+        }
+        match serde_json::from_str::<InputPayload>(json) {
+            Ok(payload) => match encode_client_send(&inner, &payload) {
+                Ok(()) => to_c(json!({"ok": true, "queued": true}).to_string()),
+                Err(e) => fail(&format!("{e}")),
+            },
+            Err(_) => fail("invalid-input-json"),
+        }
+    })
 }
 
 /// 停止（idempotent）：斷線、server 端釋放輸入；handle 之後仍可
 /// 查 status，直到 `ss_session_free`。
 #[no_mangle]
 pub unsafe extern "C" fn ss_session_stop(handle: *mut SessionInner) {
-    if handle.is_null() {
-        return;
-    }
-    inner_of(handle).teardown(Phase::Disconnected {
-        reason: Some("stopped".into()),
-    });
+    guard(
+        || (),
+        || {
+            if handle.is_null() {
+                return;
+            }
+            inner_of(handle).teardown(Phase::Disconnected {
+                reason: Some("stopped".into()),
+            });
+        },
+    )
 }
 
 /// free handle：恰好一次（NULL no-op）。
 #[no_mangle]
 pub unsafe extern "C" fn ss_session_free(handle: *mut SessionInner) {
-    if handle.is_null() {
-        return;
-    }
-    let inner = unsafe { Arc::from_raw(handle) };
-    inner.teardown(Phase::Disconnected {
-        reason: Some("freed".into()),
-    });
-    drop(inner);
+    guard(
+        || (),
+        || {
+            if handle.is_null() {
+                return;
+            }
+            let inner = unsafe { Arc::from_raw(handle) };
+            inner.teardown(Phase::Disconnected {
+                reason: Some("freed".into()),
+            });
+            drop(inner);
+        },
+    )
 }
 
 /// # Safety
 /// 必須只傳本 crate 之前回傳的指標（或 NULL）。
 #[no_mangle]
 pub unsafe extern "C" fn ss_session_string_free(pointer: *mut c_char) {
-    if !pointer.is_null() {
-        drop(unsafe { CString::from_raw(pointer) });
-    }
+    guard(
+        || (),
+        || {
+            if !pointer.is_null() {
+                drop(unsafe { CString::from_raw(pointer) });
+            }
+        },
+    )
 }
 
 #[no_mangle]
@@ -339,79 +406,98 @@ pub unsafe extern "C" fn ss_prepare_profile(
     fps: u32,
     hevc: i32,
 ) -> *mut c_char {
-    if handle.is_null() {
-        return fail("null-handle");
-    }
-    let Some(id) = opt_str(monitor) else {
-        return fail("null-monitor");
-    };
-    match crate::video::prepare_profile(
-        &inner_of(handle),
-        id.into(),
-        (width, height, fps, hevc != 0),
-    ) {
-        Ok(id) => to_c(json!({"ok":true,"stream_id":id}).to_string()),
-        Err(e) => fail(&e.to_string()),
-    }
+    guard(panic_json, || {
+        if handle.is_null() {
+            return fail("null-handle");
+        }
+        let Some(id) = opt_str(monitor) else {
+            return fail("null-monitor");
+        };
+        match crate::video::prepare_mode(
+            &inner_of(handle),
+            id.into(),
+            (width, height, fps, hevc & 1 != 0),
+            hevc & 2 != 0,
+        ) {
+            Ok(id) => to_c(json!({"ok":true,"stream_id":id}).to_string()),
+            Err(e) => fail(&e.to_string()),
+        }
+    })
 }
 #[no_mangle]
 pub unsafe extern "C" fn ss_stream_prepare(
     handle: *mut SessionInner,
     monitor: *const c_char,
 ) -> *mut c_char {
-    if handle.is_null() {
-        return fail("null-handle");
-    }
-    let Some(monitor) = opt_str(monitor) else {
-        return fail("null-monitor");
-    };
-    match crate::video::prepare(&inner_of(handle), monitor.into()) {
-        Ok(id) => to_c(json!({"ok":true,"stream_id":id}).to_string()),
-        Err(e) => fail(&e.to_string()),
-    }
+    guard(panic_json, || {
+        if handle.is_null() {
+            return fail("null-handle");
+        }
+        let Some(monitor) = opt_str(monitor) else {
+            return fail("null-monitor");
+        };
+        match crate::video::prepare(&inner_of(handle), monitor.into()) {
+            Ok(id) => to_c(json!({"ok":true,"stream_id":id}).to_string()),
+            Err(e) => fail(&e.to_string()),
+        }
+    })
 }
 #[no_mangle]
 pub unsafe extern "C" fn ss_stream_stop(handle: *mut SessionInner) -> *mut c_char {
-    if handle.is_null() {
-        return fail("null-handle");
-    }
-    match crate::video::stop(&inner_of(handle)) {
-        Ok(()) => to_c(json!({"ok":true}).to_string()),
-        Err(e) => fail(&e),
-    }
+    guard(panic_json, || {
+        if handle.is_null() {
+            return fail("null-handle");
+        }
+        match crate::video::stop(&inner_of(handle)) {
+            Ok(()) => to_c(json!({"ok":true}).to_string()),
+            Err(e) => fail(&e),
+        }
+    })
 }
 /// Switches plain-text clipboard sharing on or off for this session and tells
 /// the agent. Returns 1 when the agent supports sharing.
 #[no_mangle]
 pub unsafe extern "C" fn ss_clipboard_enable(handle: *mut SessionInner, enabled: i32) -> i32 {
-    if handle.is_null() {
-        return 0;
-    }
-    crate::clipboard::set_enabled(&inner_of(handle), enabled != 0).into()
+    guard(
+        || 0,
+        || {
+            if handle.is_null() {
+                return 0;
+            }
+            crate::clipboard::set_enabled(&inner_of(handle), enabled != 0).into()
+        },
+    )
 }
 /// Text the local user copied. Returns 1 when it will be sent.
 #[no_mangle]
 pub unsafe extern "C" fn ss_clipboard_offer(handle: *mut SessionInner, text: *const c_char) -> i32 {
-    if handle.is_null() {
-        return 0;
-    }
-    let Some(text) = opt_str(text) else {
-        return 0;
-    };
-    let inner = inner_of(handle);
-    (inner.clipboard.active(false) && inner.clipboard.offer(text)).into()
+    guard(
+        || 0,
+        || {
+            if handle.is_null() {
+                return 0;
+            }
+            let Some(text) = opt_str(text) else {
+                return 0;
+            };
+            let inner = inner_of(handle);
+            (inner.clipboard.active(false) && inner.clipboard.offer(text)).into()
+        },
+    )
 }
 /// Text received from the agent since the previous call, or null. Free with ss_session_string_free.
 #[no_mangle]
 pub unsafe extern "C" fn ss_clipboard_take(handle: *mut SessionInner) -> *mut c_char {
-    if handle.is_null() {
-        return std::ptr::null_mut();
-    }
-    match inner_of(handle).clipboard.take_received() {
-        // Text with an interior NUL cannot cross this boundary; drop it.
-        Some(text) => CString::new(text).map_or(std::ptr::null_mut(), CString::into_raw),
-        None => std::ptr::null_mut(),
-    }
+    guard(std::ptr::null_mut, || {
+        if handle.is_null() {
+            return std::ptr::null_mut();
+        }
+        match inner_of(handle).clipboard.take_received() {
+            // Text with an interior NUL cannot cross this boundary; drop it.
+            Some(text) => CString::new(text).map_or(std::ptr::null_mut(), CString::into_raw),
+            None => std::ptr::null_mut(),
+        }
+    })
 }
 /// Cursor overlay sender. Holds its own session reference, like `VideoSender`,
 /// so it may be used from a thread other than the one that owns the session handle.
@@ -420,14 +506,16 @@ pub struct CursorSender {
 }
 #[no_mangle]
 pub unsafe extern "C" fn ss_cursor_sender_create(handle: *mut SessionInner) -> *mut CursorSender {
-    if handle.is_null() {
-        return std::ptr::null_mut();
-    }
-    let inner = inner_of(handle);
-    if inner.is_breaking_down() {
-        return std::ptr::null_mut();
-    }
-    Box::into_raw(Box::new(CursorSender { inner }))
+    guard(std::ptr::null_mut, || {
+        if handle.is_null() {
+            return std::ptr::null_mut();
+        }
+        let inner = inner_of(handle);
+        if inner.is_breaking_down() {
+            return std::ptr::null_mut();
+        }
+        Box::into_raw(Box::new(CursorSender { inner }))
+    })
 }
 /// Cursor position on the stream in encoded pixels. Returns 1 when queued.
 #[no_mangle]
@@ -437,10 +525,15 @@ pub unsafe extern "C" fn ss_cursor_sender_position(
     y: i32,
     visible: i32,
 ) -> i32 {
-    if sender.is_null() {
-        return 0;
-    }
-    crate::video::send_cursor(&(*sender).inner, x, y, visible != 0).into()
+    guard(
+        || 0,
+        || {
+            if sender.is_null() {
+                return 0;
+            }
+            crate::video::send_cursor(&(*sender).inner, x, y, visible != 0).into()
+        },
+    )
 }
 /// Cursor picture: premultiplied BGRA, rows from the top. Returns 1 when queued.
 #[no_mangle]
@@ -453,33 +546,43 @@ pub unsafe extern "C" fn ss_cursor_sender_image(
     bgra: *const u8,
     length: usize,
 ) -> i32 {
-    let edge = crate::video::MAX_CURSOR_EDGE;
-    if sender.is_null()
-        || bgra.is_null()
-        || width == 0
-        || height == 0
-        || width > edge
-        || height > edge
-        || length != (width * height * 4) as usize
-    {
-        return 0;
-    }
-    crate::video::send_cursor_image(
-        &(*sender).inner,
-        width,
-        height,
-        hot_x,
-        hot_y,
-        std::slice::from_raw_parts(bgra, length),
+    guard(
+        || 0,
+        || {
+            let edge = crate::video::MAX_CURSOR_EDGE;
+            if sender.is_null()
+                || bgra.is_null()
+                || width == 0
+                || height == 0
+                || width > edge
+                || height > edge
+                || length != (width * height * 4) as usize
+            {
+                return 0;
+            }
+            crate::video::send_cursor_image(
+                &(*sender).inner,
+                width,
+                height,
+                hot_x,
+                hot_y,
+                std::slice::from_raw_parts(bgra, length),
+            )
+            .into()
+        },
     )
-    .into()
 }
 /// Free exactly once, after no other thread uses the sender.
 #[no_mangle]
 pub unsafe extern "C" fn ss_cursor_sender_free(sender: *mut CursorSender) {
-    if !sender.is_null() {
-        drop(Box::from_raw(sender));
-    }
+    guard(
+        || (),
+        || {
+            if !sender.is_null() {
+                drop(Box::from_raw(sender));
+            }
+        },
+    )
 }
 pub struct VideoSender {
     inner: Arc<SessionInner>,
@@ -490,14 +593,28 @@ pub unsafe extern "C" fn ss_video_sender_create(
     handle: *mut SessionInner,
     stream: u64,
 ) -> *mut VideoSender {
-    if handle.is_null() {
-        return std::ptr::null_mut();
-    }
-    let inner = inner_of(handle);
-    if inner.video.status().stream_id != stream || inner.is_breaking_down() {
-        return std::ptr::null_mut();
-    }
-    Box::into_raw(Box::new(VideoSender { inner, stream }))
+    guard(std::ptr::null_mut, || {
+        if handle.is_null() {
+            return std::ptr::null_mut();
+        }
+        let inner = inner_of(handle);
+        if inner.video.status().stream_id != stream || inner.is_breaking_down() {
+            return std::ptr::null_mut();
+        }
+        Box::into_raw(Box::new(VideoSender { inner, stream }))
+    })
+}
+#[no_mangle]
+pub unsafe extern "C" fn ss_video_sender_ready(sender: *mut VideoSender) -> i32 {
+    guard(
+        || 0,
+        || {
+            sender
+                .as_ref()
+                .is_some_and(|s| s.inner.video.has_room(s.stream))
+                .into()
+        },
+    )
 }
 #[no_mangle]
 pub unsafe extern "C" fn ss_video_sender_frame(
@@ -506,29 +623,42 @@ pub unsafe extern "C" fn ss_video_sender_frame(
     length: usize,
     frame: u64,
 ) -> i32 {
-    if sender.is_null() || data.is_null() || length == 0 || length > crate::video::MAX_VIDEO {
-        return 0;
-    }
-    let sender = &*sender;
-    if sender.inner.is_breaking_down() || sender.inner.video.status().stream_id != sender.stream {
-        return 0;
-    }
-    sender
-        .inner
-        .video
-        .submit_for(
-            sender.stream,
-            frame,
-            std::slice::from_raw_parts(data, length).to_vec(),
-        )
-        .is_ok()
-        .into()
+    guard(
+        || 0,
+        || {
+            if sender.is_null() || data.is_null() || length == 0 || length > crate::video::MAX_VIDEO
+            {
+                return 0;
+            }
+            let sender = &*sender;
+            if sender.inner.is_breaking_down()
+                || sender.inner.video.status().stream_id != sender.stream
+            {
+                return 0;
+            }
+            sender
+                .inner
+                .video
+                .submit_for(
+                    sender.stream,
+                    frame,
+                    std::slice::from_raw_parts(data, length).to_vec(),
+                )
+                .is_ok()
+                .into()
+        },
+    )
 }
 #[no_mangle]
 pub unsafe extern "C" fn ss_video_sender_free(sender: *mut VideoSender) {
-    if !sender.is_null() {
-        drop(Box::from_raw(sender));
-    }
+    guard(
+        || (),
+        || {
+            if !sender.is_null() {
+                drop(Box::from_raw(sender));
+            }
+        },
+    )
 }
 
 // Main-loop-owned handle; its task owns a separate result Arc. Free aborts the read-only probe.
@@ -541,48 +671,57 @@ pub unsafe extern "C" fn ss_link_probe_start(
     handle: *mut SessionInner,
     address: *const c_char,
 ) -> *mut std::ffi::c_void {
-    if handle.is_null() {
-        return std::ptr::null_mut();
-    }
-    let Some(address) = opt_str(address).and_then(|s| s.parse::<std::net::SocketAddr>().ok())
-    else {
-        return std::ptr::null_mut();
-    };
-    Arc::increment_strong_count(handle);
-    let inner = Arc::from_raw(handle);
-    let result = Arc::new(std::sync::Mutex::new(None));
-    let output = result.clone();
-    let task = crate::session::runtime::shared().spawn(async move {
-        let reply = match crate::link_probe::probe(inner, address).await {
-            Ok(reply) => reply,
-            Err(e) => json!({"ok":false,"state":"error","error":e}),
+    guard(std::ptr::null_mut, || {
+        if handle.is_null() {
+            return std::ptr::null_mut();
+        }
+        let Some(address) = opt_str(address).and_then(|s| s.parse::<std::net::SocketAddr>().ok())
+        else {
+            return std::ptr::null_mut();
         };
-        *output.lock().unwrap() = Some(reply);
-    });
-    Box::into_raw(Box::new(LinkProbeHandle { result, task })).cast()
+        Arc::increment_strong_count(handle);
+        let inner = Arc::from_raw(handle);
+        let result = Arc::new(std::sync::Mutex::new(None));
+        let output = result.clone();
+        let task = crate::session::runtime::shared().spawn(async move {
+            let reply = match crate::link_probe::probe(inner, address).await {
+                Ok(reply) => reply,
+                Err(e) => json!({"ok":false,"state":"error","error":e}),
+            };
+            *output.lock().unwrap() = Some(reply);
+        });
+        Box::into_raw(Box::new(LinkProbeHandle { result, task })).cast()
+    })
 }
 #[no_mangle]
 pub unsafe extern "C" fn ss_link_probe_status(handle: *mut std::ffi::c_void) -> *mut c_char {
-    if handle.is_null() {
-        return fail("null-probe");
-    }
-    let probe = &*handle.cast::<LinkProbeHandle>();
-    to_c(
-        probe
-            .result
-            .lock()
-            .unwrap()
-            .clone()
-            .unwrap_or(json!({"state":"checking"}))
-            .to_string(),
-    )
+    guard(panic_json, || {
+        if handle.is_null() {
+            return fail("null-probe");
+        }
+        let probe = &*handle.cast::<LinkProbeHandle>();
+        to_c(
+            probe
+                .result
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or(json!({"state":"checking"}))
+                .to_string(),
+        )
+    })
 }
 #[no_mangle]
 pub unsafe extern "C" fn ss_link_probe_free(handle: *mut std::ffi::c_void) {
-    if !handle.is_null() {
-        let probe = Box::from_raw(handle.cast::<LinkProbeHandle>());
-        probe.task.abort();
-    }
+    guard(
+        || (),
+        || {
+            if !handle.is_null() {
+                let probe = Box::from_raw(handle.cast::<LinkProbeHandle>());
+                probe.task.abort();
+            }
+        },
+    )
 }
 
 /// Read-only probe of a Bonjour-advertised address; pin must already exist in local trust.
@@ -592,34 +731,36 @@ pub unsafe extern "C" fn ss_discovery_probe_start(
     address: *const c_char,
     fingerprint: *const c_char,
 ) -> *mut std::ffi::c_void {
-    let (Some(dir), Some(address), Some(expected)) = (
-        opt_str(directory),
-        opt_str(address).and_then(|s| s.parse::<std::net::SocketAddr>().ok()),
-        opt_str(fingerprint),
-    ) else {
-        return std::ptr::null_mut();
-    };
-    let dir = PathBuf::from(dir);
-    let identity = match Identity::load(&dir, crate::store::default_store()) {
-        Ok(i) => i,
-        Err(_) => return std::ptr::null_mut(),
-    };
-    let pins = match TrustStore::open(&dir).and_then(|s| s.pinned_leaf_fingerprints()) {
-        Ok(p) => p,
-        Err(_) => return std::ptr::null_mut(),
-    };
-    let expected = expected.to_ascii_lowercase();
-    let result = Arc::new(std::sync::Mutex::new(None));
-    let output = result.clone();
-    let task = crate::session::runtime::shared().spawn(async move {
-        let reply =
-            match crate::link_probe::discovery_probe(identity, pins, address, expected).await {
-                Ok(v) => v,
-                Err(e) => json!({"ok":false,"state":"error","error":e}),
-            };
-        *output.lock().unwrap() = Some(reply);
-    });
-    Box::into_raw(Box::new(LinkProbeHandle { result, task })).cast()
+    guard(std::ptr::null_mut, || {
+        let (Some(dir), Some(address), Some(expected)) = (
+            opt_str(directory),
+            opt_str(address).and_then(|s| s.parse::<std::net::SocketAddr>().ok()),
+            opt_str(fingerprint),
+        ) else {
+            return std::ptr::null_mut();
+        };
+        let dir = PathBuf::from(dir);
+        let identity = match Identity::load(&dir, crate::store::default_store()) {
+            Ok(i) => i,
+            Err(_) => return std::ptr::null_mut(),
+        };
+        let pins = match TrustStore::open(&dir).and_then(|s| s.pinned_leaf_fingerprints()) {
+            Ok(p) => p,
+            Err(_) => return std::ptr::null_mut(),
+        };
+        let expected = expected.to_ascii_lowercase();
+        let result = Arc::new(std::sync::Mutex::new(None));
+        let output = result.clone();
+        let task = crate::session::runtime::shared().spawn(async move {
+            let reply =
+                match crate::link_probe::discovery_probe(identity, pins, address, expected).await {
+                    Ok(v) => v,
+                    Err(e) => json!({"ok":false,"state":"error","error":e}),
+                };
+            *output.lock().unwrap() = Some(reply);
+        });
+        Box::into_raw(Box::new(LinkProbeHandle { result, task })).cast()
+    })
 }
 
 #[no_mangle]
@@ -627,39 +768,105 @@ pub unsafe extern "C" fn ss_attachment_offer(
     handle: *mut SessionInner,
     wire: *const c_char,
 ) -> i32 {
-    if handle.is_null() {
-        return 0;
-    }
-    let Some(value) = opt_str(wire) else { return 0 };
-    let inner = inner_of(handle);
-    (inner.clipboard.active(false)
-        && crate::clipboard::modern(&inner)
-        && inner.clipboard.attachments.offer(value.to_owned()))
-    .into()
+    guard(
+        || 0,
+        || {
+            if handle.is_null() {
+                return 0;
+            }
+            let Some(value) = opt_str(wire) else { return 0 };
+            let inner = inner_of(handle);
+            (inner.clipboard.active(false)
+                && crate::clipboard::modern(&inner)
+                && inner.clipboard.attachments.offer(value.to_owned()))
+            .into()
+        },
+    )
 }
 #[no_mangle]
 pub unsafe extern "C" fn ss_attachment_take(handle: *mut SessionInner) -> *mut c_char {
-    if handle.is_null() {
-        return std::ptr::null_mut();
-    }
-    inner_of(handle)
-        .clipboard
-        .attachments
-        .take()
-        .map_or(std::ptr::null_mut(), to_c)
+    guard(std::ptr::null_mut, || {
+        if handle.is_null() {
+            return std::ptr::null_mut();
+        }
+        inner_of(handle)
+            .clipboard
+            .attachments
+            .take()
+            .map_or(std::ptr::null_mut(), to_c)
+    })
 }
 #[no_mangle]
 pub unsafe extern "C" fn ss_image_sync(handle: *mut SessionInner, enabled: i32) -> i32 {
-    if handle.is_null() {
-        return 0;
-    }
-    let inner = inner_of(handle);
-    (inner.clipboard.active(false)
-        && crate::clipboard::modern(&inner)
-        && inner
-            .try_enqueue(sharescreen_protocol::ControlMsg::AttachmentMode {
-                images: enabled != 0,
-            })
-            .is_ok())
-    .into()
+    guard(
+        || 0,
+        || {
+            if handle.is_null() {
+                return 0;
+            }
+            let inner = inner_of(handle);
+            (inner.clipboard.active(false)
+                && crate::clipboard::modern(&inner)
+                && inner
+                    .try_enqueue(sharescreen_protocol::ControlMsg::AttachmentMode {
+                        images: enabled != 0,
+                    })
+                    .is_ok())
+            .into()
+        },
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ss_desk_command(
+    handle: *mut SessionInner,
+    action: i32,
+    json: *const c_char,
+) -> i32 {
+    guard(
+        || 0,
+        || {
+            if handle.is_null() {
+                return 0;
+            }
+            crate::desk::command(&inner_of(handle), action, opt_str(json).unwrap_or("null")).is_ok()
+                as i32
+        },
+    )
+}
+/// out must be a writable, exclusively borrowed buffer of at least 768 i32 words.
+#[no_mangle]
+pub unsafe extern "C" fn ss_desk_read(handle: *mut SessionInner, out: *mut i32, words: i32) -> i32 {
+    guard(
+        || -1,
+        || {
+            if handle.is_null() || out.is_null() || words < 768 {
+                return -1;
+            }
+            let s = inner_of(handle);
+            if s.is_breaking_down() {
+                return -1;
+            }
+            s.desk
+                .drain_into(unsafe { &mut *out.cast::<[[i32; 3]; 256]>() }) as i32
+        },
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn ss_desk_events(handle: *mut SessionInner) -> *mut c_char {
+    guard(std::ptr::null_mut, || {
+        if handle.is_null() {
+            return std::ptr::null_mut();
+        }
+        let inner = inner_of(handle);
+        if inner.is_breaking_down() {
+            return to_c("[[7,0,0]]".into());
+        }
+        let events = inner.desk.drain();
+        if events.is_empty() {
+            return std::ptr::null_mut();
+        }
+        to_c(serde_json::to_string(&events).unwrap())
+    })
 }

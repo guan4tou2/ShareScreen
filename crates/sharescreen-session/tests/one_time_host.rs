@@ -44,6 +44,20 @@ async fn receiver_only_accepts_selected_peer_once() {
     )
     .unwrap();
     assert!(wait_for_event(&backend, "key vk=65 down", deadline).await);
+    // Both transitions must arrive for repeated IME switches to work.
+    let mut expected = Vec::new();
+    for vk in [16, 16, 20, 20, 37] {
+        for down in [true, false] {
+            send_json(
+                &session,
+                serde_json::json!({"kind":"key","vk":vk,"down":down}),
+            )
+            .unwrap();
+            expected.push(format!("key vk={vk} {}", if down { "down" } else { "up" }));
+        }
+    }
+    assert!(wait_for_event(&backend, "key vk=37 up", deadline).await);
+    assert!(backend.events().ends_with(&expected));
     let before = release_count(&backend);
     session.teardown(Phase::Disconnected { reason: None });
     assert!(wait_release_after(&backend, before, deadline).await);

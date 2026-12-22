@@ -49,6 +49,32 @@ pub struct Envelope {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "kebab-case")]
 pub enum ControlMsg {
+    WorkspaceLayout {
+        revision: u64,
+        layout: String,
+    },
+    WorkspaceEdit {
+        revision: u64,
+        positions: Vec<[i32; 2]>,
+    },
+    WorkspaceAccess {
+        enabled: bool,
+    },
+    WorkspaceRequest {
+        action: u8,
+    },
+    DeskGrant {
+        epoch: u64,
+        edges: Vec<(String, i32, i32, i32)>,
+    },
+    DeskEvent {
+        epoch: u64,
+        data: [i32; 3],
+    },
+    DeskPause {
+        epoch: u64,
+        landing: Option<(String, i32, i32)>,
+    },
     /// 開場：雙端交換公開指紋 ID 與能力。
     Hello {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -61,6 +87,10 @@ pub enum ControlMsg {
         public_id: String,
         /// 應用層版本（顯示用）。
         app_version: String,
+        /// Sender operating system ("macos" or "windows"). Absent from peers
+        /// before 0.14.11; the UI then names the peer without assuming its OS.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        platform: Option<String>,
     },
     /// Hello 回覆：提供能力集。
     Capabilities(Capabilities),
@@ -113,12 +143,14 @@ pub enum ControlMsg {
         returning_to_mac: bool,
     },
     StreamPrepare {
+        inter: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<(u32, u32, u32, bool)>,
         stream_id: u64,
         monitor: String,
     },
     StreamReady {
+        inter: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<(u32, u32, u32, bool)>,
         stream_id: u64,
@@ -274,6 +306,26 @@ pub struct Capabilities {
     pub clipboard_text: bool,
 }
 
+/// Operating system of this build, sent in Hello so each side can name its peer.
+pub fn local_platform() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(windows) {
+        "windows"
+    } else {
+        "other"
+    }
+}
+
+/// Accepts only known platform names from a peer; anything else is unknown.
+pub fn known_platform(value: Option<&str>) -> Option<&'static str> {
+    match value? {
+        "macos" => Some("macos"),
+        "windows" => Some("windows"),
+        _ => None,
+    }
+}
+
 /// 單一顯示器描述（status JSON 與 Capabilities 共用形狀）。
 ///
 /// `x`/`y` 為全域虛擬桌面原點；`width`/`height` 為原生像素；
@@ -309,8 +361,8 @@ pub struct MonitorInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CodecConfig {
-    /// H.264（唯一第一版 support）。
     H264,
+    Jpeg,
 }
 
 /// Prepare 參數。
