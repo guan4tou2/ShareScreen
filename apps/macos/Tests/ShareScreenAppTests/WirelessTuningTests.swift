@@ -41,7 +41,7 @@ final class WirelessTuningTests: XCTestCase {
         let wired = try XCTUnwrap(WorkspaceIssue.explain("tcp connect: timed out"))
         let wireless = try XCTUnwrap(WorkspaceIssue.explain("tcp connect: timed out", wireless: true))
         XCTAssertFalse(wired.detail.contains("Wi-Fi"))
-        XCTAssertTrue(wireless.detail.contains("封鎖裝置互連"))
+        XCTAssertTrue(wireless.detail.contains("不允許裝置互連"))
     }
 
     func testWiFiOnlyIgnoresLinkLocalWiredAddresses() {

@@ -20,7 +20,7 @@ struct WorkspaceIssue: Equatable {
             return Self(
                 title: "無法連到對方的共享服務",
                 detail: "請確認對方已開始共享、位址正確，並確認系統允許 ShareScreen 接收連線。可改試另一個網路介面。"
-                    + (wireless ? "公共或校園 Wi-Fi 常封鎖裝置互連，若仍無法連線，請改用線材直連或家用網路。" : ""),
+                    + (wireless ? "目前的 Wi-Fi 可能不允許裝置互連，若仍無法連線，請改用線材直連或其他網路。" : ""),
                 action: .retryConnection)
         }
         if value.contains("handshake-timeout:tls") {
