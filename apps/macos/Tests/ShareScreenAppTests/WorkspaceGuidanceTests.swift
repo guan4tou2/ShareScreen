@@ -5,10 +5,10 @@ import XCTest
 final class WorkspaceGuidanceTests: XCTestCase {
     func testActionableErrorsDoNotExposeRawTokensInMainMessage() {
         let handshake = WorkspaceIssue.explain("transport: handshake-timeout")
-        XCTAssertEqual(handshake?.action, "重試連線")
+        XCTAssertEqual(handshake?.action, .retryConnection)
         XCTAssertFalse(handshake!.title.contains("timeout"))
-        XCTAssertEqual(WorkspaceIssue.explain("first-frame-timeout")?.action, "重試延伸模式")
-        XCTAssertEqual(WorkspaceIssue.explain("certificate rejected")?.action, "查看配對設定")
+        XCTAssertEqual(WorkspaceIssue.explain("first-frame-timeout")?.action, .retryExtension)
+        XCTAssertEqual(WorkspaceIssue.explain("certificate rejected")?.action, .reviewPairing)
         XCTAssertNil(WorkspaceIssue.explain("尚未連線"))
     }
     func testRecoveryDoesNotRetryIdentityProtocolOrBackendFailures() {
@@ -33,6 +33,8 @@ final class WorkspaceGuidanceTests: XCTestCase {
         app.videoSupported = false
         XCTAssertTrue(app.peerVersionMessage.contains("需更新"))
         app.videoSupported = true
+        XCTAssertTrue(app.peerVersionMessage.contains("需更新"))
+        app.peerAppVersion = StreamProfile.release
         XCTAssertFalse(app.peerVersionMessage.contains("需更新"))
     }
     func testSpeedPresetsAndPreferredModePersistWithoutControlling() {

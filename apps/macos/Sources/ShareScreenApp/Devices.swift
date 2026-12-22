@@ -1,9 +1,29 @@
 import AppKit
 import SwiftUI
 
+enum WindowsModifierMode: String, CaseIterable {
+    case standard = "⌘ 當 Win，Control 當 Ctrl"
+    case swapped = "⌘ 當 Ctrl，Control 當 Win"
+    case shared = "⌘ 和 Control 都當 Ctrl，右 Option 當 Win"
+}
+
 struct InputOptions: Codable, Equatable {
     var invert = false, accelerate = false, swap = false
+    // Optional for profiles written before the shared mode was introduced.
+    var sharedControl: Bool?
+    var modifierMode: WindowsModifierMode {
+        sharedControl == true ? .shared : (swap ? .swapped : .standard)
+    }
+
     func mapped(_ code: UInt16) -> UInt16 {
+        if sharedControl == true {
+            switch code {
+            case 54: return 62
+            case 55: return 59
+            case 61: return 54
+            default: return code
+            }
+        }
         guard swap else { return code }
         switch code {
         case 54: return 62
@@ -13,6 +33,20 @@ struct InputOptions: Codable, Equatable {
         default: return code
         }
     }
+    // Multiple physical modifiers can own one virtual key. Only the first press
+    // and final release should reach Windows.
+    func modifierChange(_ code: UInt16, flags: CGEventFlags, held: inout Set<UInt16>) -> (vk: UInt32, down: Bool)? {
+        guard let flag = KeyMapping.modifierFlag(code), let vk = KeyMapping.virtualKey(mapped(code)) else { return nil }
+        let down = flags.contains(flag) && !held.contains(code)
+        if down {
+            held.insert(code)
+        } else if held.remove(code) == nil {
+            return nil
+        }
+        guard !held.contains(where: { $0 != code && mapped($0) == mapped(code) }) else { return nil }
+        return (vk, down)
+    }
+
     func motion(_ gain: Double, dx: Int64, dy: Int64) -> Double {
         guard accelerate else { return gain }
         return gain * (1 + min(0.75, max(0, hypot(Double(dx), Double(dy)) - 4) / 32))
@@ -28,11 +62,15 @@ struct DeviceProfile: Codable, Equatable {
     var bindings, names: [String: String]
 }
 extension AppState {
-    var inputOptions: InputOptions { InputOptions(invert: invertScroll, accelerate: acceleration, swap: swapCommand) }
+    var inputOptions: InputOptions {
+        InputOptions(
+            invert: invertScroll, accelerate: acceleration, swap: windowsModifiers == .swapped,
+            sharedControl: windowsModifiers == .shared ? true : nil)
+    }
     func restoreInput(_ options: InputOptions) {
         invertScroll = options.invert
         acceleration = options.accelerate
-        swapCommand = options.swap
+        windowsModifiers = options.modifierMode
     }
     var currentProfile: DeviceProfile {
         DeviceProfile(
@@ -87,11 +125,10 @@ struct DevicesTab: View {
     let pair: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("已配對裝置").font(.headline)
-                Spacer()
-                Button("新增裝置", action: pair).disabled(!available)
+            PageTitle(WorkspaceUI.devices) {
+                Button("配對新的裝置", action: pair).buttonStyle(.borderedProminent).disabled(!available)
             }
+            Text("已配對的電腦").font(.headline)
             if !available { Hint("請先停止共享、中斷連線並套用或取消排列，再切換裝置。") }
             if ids.isEmpty { Hint("還沒有配對裝置。請先在對方電腦開啟共享。") }
             ForEach(ids, id: \.self) { id in
@@ -102,8 +139,8 @@ struct DevicesTab: View {
                         HStack {
                             Image(systemName: "desktopcomputer").font(.title2)
                             VStack(alignment: .leading) {
-                                Text(profile.name.isEmpty ? "電腦 · " + String(id.prefix(8)) : profile.name).bold()
-                                Text(profile.address + " · " + profile.stream.label).foregroundStyle(.secondary)
+                                Text(profile.name.isEmpty ? "電腦 " + String(id.prefix(8)) : profile.name).bold()
+                                Text(profile.address + "，" + profile.stream.label).foregroundStyle(.secondary)
                             }
                             Spacer()
                             if current {

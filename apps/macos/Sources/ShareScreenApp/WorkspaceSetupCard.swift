@@ -27,7 +27,8 @@ struct SetupCard: View {
                 Text(readiness.explanation).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button(readiness.button, action: performNextStep)
-                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(readiness.busy)
+                        .buttonStyle(.borderedProminent).tint(WorkspacePalette.accent).keyboardShortcut(.defaultAction)
+                        .disabled(readiness.busy)
                     if app.connectionState != "disconnected" {
                         Button("中斷連線") { app.disconnect() }
                     }
@@ -58,46 +59,76 @@ struct SetupCard: View {
         return app.expectedFingerprint.isEmpty ? "尚未選擇裝置" : "已配對的裝置"
     }
 
+    private var hasAddress: Bool { PairingBridge.endpoints(app.remoteAddress) != nil }
+
     @ViewBuilder private var pairingForm: some View {
+        let current = PairingGuide.current(hasAddress: hasAddress, phase: app.pairingPhase)
         Text("配對新的裝置").font(.subheadline).bold()
-        Text("1. 對方顯示配對碼　2. 在這裡輸入　3. 對方按允許").font(.callout)
-        HStack {
-            if app.discoveredWindows.isEmpty {
-                Button("尋找裝置") { app.findWindows() }.buttonStyle(.borderedProminent).disabled(pairingBusy)
-            } else {
-                Button("重新尋找") { app.findWindows() }.disabled(pairingBusy)
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(PairingGuide.Step.allCases) { step in
+                PairingStepRow(step: step, current: current)
             }
+        }
+        .onAppear {
+            // Opening the form is the request to look for devices.
+            if app.discoveredWindows.isEmpty && !pairingBusy { app.findWindows() }
+        }
+        .onChange(of: app.discoveredWindows) { devices in
+            if let only = PairingGuide.onlyChoice(devices, hasAddress: hasAddress) { app.chooseDiscovered(only) }
+            submitIfReady()
+        }
+        HStack {
+            Button(app.discoveredWindows.isEmpty ? WorkspaceUI.findDevice : "重新尋找") { app.findWindows() }
+                .disabled(pairingBusy)
             Hint(app.discoveryMessage)
         }
         ForEach(app.discoveredWindows) { device in
             HStack {
                 Label(device.name, systemImage: "laptopcomputer")
+                if let platform = device.platform {
+                    Text(PeerName.platformName(platform)).font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
-                Button("選擇") { app.chooseDiscovered(device) }.disabled(pairingBusy)
+                if device.preferredAddress(local: app.localNetwork) == app.remoteAddress {
+                    Text("已選擇").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Button("選擇") {
+                        app.chooseDiscovered(device)
+                        submitIfReady()
+                    }.disabled(pairingBusy)
+                }
             }
         }
         DisclosureGroup("找不到電腦？手動輸入對方位址") {
             TextField("對方 IPv4 位址", text: $app.remoteAddress).disabled(pairingBusy)
-            Hint("位址顯示在對方的連線詳情。")
+                .onSubmit(submitIfReady)
+            Hint("位址顯示在對方的「連線詳情」。")
         }
         HStack {
             TextField("六位配對碼", text: $app.pairingCode)
                 .font(.system(.title2, design: .monospaced)).frame(maxWidth: 190).disabled(pairingBusy)
                 .onChange(of: app.pairingCode) { value in
                     let digits = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6))
-                    if digits != value { app.pairingCode = digits }
+                    if digits != value { app.pairingCode = digits } else { submitIfReady() }
                 }
-            Button("配對此裝置") { app.beginQuickPair() }
-                .disabled(
-                    pairingBusy || app.pairingCode.count != 6 || PairingBridge.endpoints(app.remoteAddress) == nil)
+                .accessibilityHint(WorkspaceUI.pairStepCodeHint)
             if pairingBusy {
                 ProgressView().controlSize(.small)
                 Button("取消配對") { app.cancelQuickPair() }
-            } else if !app.expectedFingerprint.isEmpty {
-                Button("返回已配對電腦") { showPairing = false }
+            } else {
+                // Typing six digits starts pairing; the button stays for keyboard users.
+                Button(WorkspaceUI.pairDevice) { app.beginQuickPair() }
+                    .disabled(app.pairingCode.count != 6 || !hasAddress)
+                if !app.expectedFingerprint.isEmpty { Button("返回已配對電腦") { showPairing = false } }
             }
         }
         if app.pairingPhase != "idle" { Text(app.pairingMessage).font(.callout).textSelection(.enabled) }
+    }
+
+    private func submitIfReady() {
+        if PairingGuide.submits(code: app.pairingCode, hasAddress: hasAddress, phase: app.pairingPhase) {
+            app.beginQuickPair()
+        }
     }
 
     @ViewBuilder private var pairedDevices: some View {
@@ -112,6 +143,9 @@ struct SetupCard: View {
         ForEach(devices) { device in
             HStack {
                 Label(device.name, systemImage: "laptopcomputer")
+                if let platform = device.platform {
+                    Text(PeerName.platformName(platform)).font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button("選擇並連線") {
                     app.chooseDiscovered(device)
@@ -127,6 +161,30 @@ struct SetupCard: View {
             Button("收起") { showDevices = false }
         }
         Hint("探索結果只用來尋找位址，連線仍會核對已配對的身分。")
+    }
+}
+
+/// One pairing step; the current one says what to do and on which computer.
+private struct PairingStepRow: View {
+    let step: PairingGuide.Step
+    let current: PairingGuide.Step
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: icon).foregroundStyle(step == current ? WorkspacePalette.accent : .secondary)
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(step.rawValue + 1). \(step.title)")
+                    .fontWeight(step == current ? .semibold : .regular)
+                    .foregroundStyle(step.rawValue > current.rawValue ? Color.secondary : Color.primary)
+                if step == current { Text(step.detail).font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(step == current ? .isSelected : [])
+    }
+    private var icon: String {
+        step.rawValue < current.rawValue
+            ? "checkmark.circle.fill" : step == current ? "arrow.right.circle.fill" : "circle"
     }
 }
 
@@ -147,7 +205,7 @@ private struct SetupStepRow: View {
         switch step.state {
         case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
         case .busy: ProgressView().controlSize(.small)
-        case .current: Image(systemName: "arrow.right.circle.fill").foregroundStyle(Color.accentColor)
+        case .current: Image(systemName: "arrow.right.circle.fill").foregroundStyle(WorkspacePalette.accent)
         case .pending: Image(systemName: "circle").foregroundStyle(.secondary)
         }
     }

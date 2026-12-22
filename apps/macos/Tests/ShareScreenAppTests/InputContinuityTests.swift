@@ -96,3 +96,23 @@ final class InputContinuityTests: XCTestCase {
         wait(for: [done], timeout: 1)
     }
 }
+
+extension InputContinuityTests {
+    func testScrollTimerSleepsOnlyAfterAllBoundedDeltasAreDelivered() {
+        var delivery = ContinuousScrollDelivery()
+        XCTAssertFalse(delivery.pending)
+        delivery.append(x: 0, y: 0, at: 0)
+        XCTAssertFalse(delivery.pending)
+        delivery.append(x: 25001, y: -13000, at: 0)
+        XCTAssertTrue(delivery.pending)
+        let first = delivery.drain(at: 0.02)
+        XCTAssertEqual(first.x, 12000)
+        XCTAssertTrue(delivery.pending)
+        let second = delivery.drain(at: 0.03)
+        XCTAssertTrue(delivery.pending)
+        let third = delivery.drain(at: 0.04)
+        XCTAssertEqual(first.x + second.x + third.x, 25001)
+        XCTAssertEqual(first.y + second.y + third.y, -13000)
+        XCTAssertFalse(delivery.pending)
+    }
+}

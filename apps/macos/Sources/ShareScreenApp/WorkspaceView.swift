@@ -17,36 +17,38 @@ struct WorkspaceView: View {
 
     var body: some View {
         let presentation = app.workspacePresentation
-        VStack(alignment: .leading, spacing: 0) {
-            if app.receiverVisible {
-                ReceiverHeader(host: app.hostReceiver)
-            } else {
-                WorkspaceHeader(presentation: presentation) { openWindow(id: "connection-status") }
+        HStack(spacing: 8) {
+            WorkspaceSidebar(tab: $tab)
+            VStack(alignment: .leading, spacing: 0) {
+                toolbar(presentation).padding(.horizontal, 12)
+                Group {
+                    switch tab {
+                    case .workspace:
+                        ScrollView { workspace(presentation).padding(20) }
+                    case .displays:
+                        page(WorkspaceUI.displays, action: AnyView(Button("識別 Mac 螢幕") { identifyScreens() })) {
+                            if presentation.setupComplete && !app.receiverVisible && !app.reverseRequested
+                                && !app.textSession
+                            {
+                                SessionCard(
+                                    app: app, performNextStep: performNextStep, openArrangement: openArrangement)
+                            }
+                            ArrangementCard(app: app, openArrangement: openArrangement)
+                        }
+                    case .devices:
+                        ScrollView { DevicesTab(app: app, pair: startPairing).padding(20) }
+                    case .settings:
+                        page(WorkspaceUI.settings) { SettingsTab(app: app) }
+                    case .advanced:
+                        page(WorkspaceUI.diagnostics) {
+                            AdvancedTab(app: app, pairAnother: startPairing) { openWindow(id: "connection-status") }
+                        }
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            TabView(selection: $tab) {
-                ScrollView { workspace(presentation).padding(20) }
-                    .tabItem { Label("首頁", systemImage: "display.2") }.tag(WorkspaceTab.workspace)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Button("識別 Mac 螢幕") { identifyScreens() }
-                        ArrangementCard(app: app, openArrangement: openArrangement)
-                    }.padding(20)
-                }.tabItem { Label("螢幕", systemImage: "display") }.tag(WorkspaceTab.displays)
-                ScrollView { DevicesTab(app: app, pair: startPairing).padding(20) }.tabItem {
-                    Label("裝置", systemImage: "laptopcomputer")
-                }.tag(WorkspaceTab.devices)
-                ScrollView { SettingsTab(app: app).padding(20) }
-                    .tabItem { Label("設定", systemImage: "gearshape") }.tag(WorkspaceTab.settings)
-                ScrollView {
-                    AdvancedTab(app: app, pairAnother: startPairing) { openWindow(id: "connection-status") }
-                        .padding(20)
-                }
-                .tabItem { Label("診斷", systemImage: "wrench.and.screwdriver") }.tag(WorkspaceTab.advanced)
-            }
-            Text("Ctrl＋Option＋Escape 隨時停止遠端控制").font(.caption).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity).padding(.vertical, 10)
         }
-        .frame(minWidth: 640, minHeight: 540)
+        .padding(8)
+        .frame(minWidth: 860, minHeight: 600)
         .onAppear { app.refreshPermissions() }
         .onReceive(permissionTimer) { _ in app.refreshPermissionsInBackground() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -55,21 +57,65 @@ struct WorkspaceView: View {
         .onChange(of: app.pairingPhase) { phase in if phase == "complete" { showPairing = false } }
     }
 
+    /// A scrolling page with the shared title row.
+    private func page<Content: View>(
+        _ title: String, action: AnyView? = nil, @ViewBuilder content: () -> Content
+    ) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: WorkspaceUI.sectionGap) {
+                PageTitle(title) { action }
+                content()
+            }.padding(20)
+        }
+    }
+
+    @ViewBuilder private func toolbar(_ presentation: WorkspacePresentation) -> some View {
+        if app.receiverVisible {
+            let host = app.hostReceiver
+            WorkspaceToolbar(
+                status: ReceiverHeader.label(host.phase),
+                tone: host.phase == "connected" ? .active : host.phase == "idle" ? .neutral : .busy,
+                stopLabel: host.phase == "idle" ? nil : WorkspaceUI.stopSharing, stop: { host.stop() }
+            ) { openWindow(id: "connection-status") }
+        } else {
+            WorkspaceToolbar(
+                status: presentation.badge, tone: presentation.tone, stopLabel: app.remoteStopLabel,
+                stop: app.stopRemoteActivity
+            ) { openWindow(id: "connection-status") }
+        }
+    }
+
+    private var connectionModel: ConnectionModel {
+        if app.receiverVisible {
+            let host = app.hostReceiver
+            return .receiver(phase: host.phase, requester: host.name, code: host.code)
+        }
+        let snapshot = app.networkSnapshot
+        let rtt = (snapshot?.rtt_age_ms ?? .max) <= 15_000 ? snapshot?.rtt_ms : nil
+        return .controller(
+            peerName: app.peerDisplayName, peerPlatform: app.peerPlatform, paired: !app.expectedFingerprint.isEmpty,
+            pairing: ["connecting", "waiting_approval"].contains(app.pairingPhase), connection: app.connectionState,
+            controlling: app.controlling, address: app.remoteAddress, rtt: rtt)
+    }
+
+    private var stages: [(String, StageProgress.Mark)] {
+        let paired = !app.expectedFingerprint.isEmpty
+        if app.receiverVisible {
+            return StageProgress.receiver(phase: app.hostReceiver.phase, paired: !app.hostReceiver.peers.isEmpty)
+        }
+        return StageProgress.controller(
+            paired: paired, connected: app.connectionState == "connected", controlling: app.controlling)
+    }
+
     @ViewBuilder private func workspace(_ presentation: WorkspacePresentation) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if !app.receiverVisible && ["disconnected", "error"].contains(app.connectionState) && !Self.previewSession
-                && !["connecting", "waiting_approval"].contains(app.pairingPhase)
-            {
-                HStack {
-                    Label("控制其他電腦", systemImage: "desktopcomputer").font(.headline)
-                    Spacer()
-                    Button("接受控制") {
-                        app.disconnect()
-                        app.hostReceiver.prepare(app)
-                        app.receiverVisible = true
-                    }
-                }
+        VStack(alignment: .leading, spacing: WorkspaceUI.sectionGap) {
+            HStack(spacing: 16) {
+                Text(WorkspaceUI.home).font(.system(size: WorkspaceUI.fontTitle, weight: .semibold))
+                WorkspaceRoleSwitch(app: app, host: app.hostReceiver)
+                Spacer()
+                StageRow(stages: stages)
             }
+            ConnectionDiagram(model: connectionModel)
             if app.receiverVisible {
                 ReceiverCard(app: app, host: app.hostReceiver)
             } else if app.reverseRequested {
@@ -79,12 +125,12 @@ struct WorkspaceView: View {
                     Hint("本次只控制主螢幕，不傳送畫面與剪貼簿。")
                     HStack {
                         Button("結束控制") { app.disconnect() }
-                        Button("切回 Mac 主控") { app.connect() }
+                        Button("切回 本機主控") { app.connect() }
                     }
                 }
             } else if app.textSession {
                 DashboardCard {
-                    Label("Mac ↔ Windows · 僅剪貼簿", systemImage: "doc.on.clipboard").font(.headline)
+                    Label("本機 ↔ 對方，僅剪貼簿", systemImage: "doc.on.clipboard").font(.headline)
                     Toggle("雙向同步純文字", isOn: $app.clipboardSync)
                         .onChange(of: app.clipboardSync) { _ in app.updateClipboardSync() }
                     Hint(app.clipboardSync ? "純文字上限 256 KiB。可在設定傳送檔案或開啟 PNG 同步。" : "已暫停同步，連線仍保留。")
@@ -103,7 +149,9 @@ struct WorkspaceView: View {
                 if presentation.setupComplete || Self.previewSession {
                     SessionCard(app: app, performNextStep: performNextStep, openArrangement: openArrangement)
                 }
-                ArrangementCard(app: app, openArrangement: openArrangement)
+                if presentation.setupComplete || Self.previewSession {
+                    ArrangementCard(app: app, openArrangement: openArrangement)
+                }
             }
         }
     }
@@ -156,30 +204,10 @@ struct WorkspaceView: View {
 
     private func perform(_ issue: WorkspaceIssue) {
         switch issue.action {
-        case "重試連線": app.connect()
-        case "重試延伸模式": app.startMacMode()
-        default: tab = .advanced
+        case .retryConnection: app.connect()
+        case .retryExtension: app.startMacMode()
+        case .reviewPairing: tab = .advanced
         }
-    }
-}
-
-private struct WorkspaceHeader: View {
-    let presentation: WorkspacePresentation
-    let openStatus: () -> Void
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: presentation.menuSymbol).font(.title).foregroundStyle(presentation.tone.color)
-                .frame(width: 40)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(presentation.headline).font(.title3).bold()
-                Text("ShareScreen").font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            StatusPill(text: presentation.badge, tone: presentation.tone)
-            Button("連線詳情", action: openStatus)
-        }
-        .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 10)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -195,7 +223,7 @@ private struct IssueBanner: View {
                 Text(issue.detail).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
-            Button(issue.action, action: action)
+            Button(issue.action.rawValue, action: action)
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 12).fill(Color.orange.opacity(0.12)))
@@ -215,32 +243,13 @@ extension WorkspacePresentation.Tone {
     }
 }
 
-struct StatusPill: View {
-    let text: String
-    let tone: WorkspacePresentation.Tone
-    var body: some View {
-        HStack(spacing: 5) {
-            if tone == .busy {
-                ProgressView().controlSize(.mini)
-            } else {
-                Circle().fill(tone.color).frame(width: 7, height: 7)
-            }
-            Text(text).font(.caption).fontWeight(.medium)
-        }
-        .padding(.horizontal, 9).padding(.vertical, 4)
-        .background(Capsule().fill(tone.color.opacity(0.14)))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("狀態：\(text)")
-    }
-}
-
 struct DashboardCard<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) { content }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(nsColor: .controlBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.15)))
+        VStack(alignment: .leading, spacing: 14) { content }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(WorkspaceUI.cardPadding)
+            .background(RoundedRectangle(cornerRadius: WorkspaceUI.radiusCard).fill(WorkspacePalette.card))
+            .overlay(RoundedRectangle(cornerRadius: WorkspaceUI.radiusCard).stroke(WorkspacePalette.line))
     }
 }
 
@@ -255,13 +264,19 @@ struct Hint: View {
 
 private struct ReceiverHeader: View {
     @ObservedObject var host: ReceiverState
+    static func label(_ phase: String) -> String {
+        switch phase {
+        case "connected": return "已連線"
+        case "waiting": return "等待連線"
+        case "idle": return "未啟用"
+        default: return "配對中"
+        }
+    }
     var body: some View {
         HStack {
-            Label("ShareScreen · 接收端", systemImage: "display").font(.title3).bold()
+            Label("ShareScreen，接收端", systemImage: "display").font(.title3).bold()
             Spacer()
-            Text(
-                host.phase == "connected"
-                    ? "已連線" : (host.phase == "waiting" ? "等待連線" : (host.phase == "idle" ? "未啟用" : "配對中")))
+            Text(Self.label(host.phase))
         }.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 10)
     }
 }

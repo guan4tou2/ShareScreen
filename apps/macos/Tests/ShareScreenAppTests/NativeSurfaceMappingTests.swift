@@ -1,3 +1,4 @@
+import ShareScreenFFI
 import XCTest
 
 @testable import ShareScreenApp

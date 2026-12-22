@@ -6,29 +6,34 @@ struct SpeedControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("速度")
+                Text(WorkspaceUI.speed)
                 ForEach(SpeedPreset.allCases) { preset in Button(preset.rawValue) { app.applySpeedPreset(preset) } }
                 Spacer()
+                Button(WorkspaceUI.resetSpeed) { app.applySpeedPreset(.standard) }
             }
             HStack {
-                Text("游標移動")
+                Text(WorkspaceUI.pointer)
                 Spacer()
                 Text(String(format: "%.1f×", app.pointerGain)).monospacedDigit()
             }
-            Slider(value: $app.pointerGain, in: 0.5...3, step: 0.1).accessibilityLabel("Windows 游標移動速度")
+            Slider(
+                value: $app.pointerGain, in: Double(WorkspaceUI.pointerMin) / 10...Double(WorkspaceUI.pointerMax) / 10,
+                step: 0.1
+            ).accessibilityLabel("\(app.peerName)游標移動速度")
                 .onChange(of: app.pointerGain) { _ in app.updateInputTuning() }
             HStack {
-                Text("捲動")
+                Text(WorkspaceUI.scroll)
                 Spacer()
                 Text(String(format: "%.2g×", app.scrollGain)).monospacedDigit()
             }
-            Slider(value: $app.scrollGain, in: 0.1...1.5, step: 0.05).accessibilityLabel("Windows 捲動速度")
+            Slider(
+                value: $app.scrollGain, in: Double(WorkspaceUI.scrollMin) / 20...Double(WorkspaceUI.scrollMax) / 20,
+                step: 0.05
+            ).accessibilityLabel("\(app.peerName)捲動速度")
                 .onChange(of: app.scrollGain) { _ in app.updateInputTuning() }
             HStack {
-                Text("立即套用並保存，只影響 Windows 上的游標與捲動。Mac 畫面使用 macOS 自己的游標速度。").font(.caption).foregroundStyle(
+                Text("立即套用並保存，只影響\(app.peerName)上的游標與捲動。本機使用 macOS 自己的游標速度。").font(.caption).foregroundStyle(
                     .secondary)
-                Spacer()
-                Button("恢復建議速度") { app.applySpeedPreset(.standard) }
             }
         }
     }
@@ -49,7 +54,7 @@ struct ScreenMapPreview: View {
                     VStack(spacing: 3) {
                         Text(app.displayName(for: block)).font(.caption).lineLimit(2)
                         if block.id == app.receiverMonitor || block.dell {
-                            Text(app.videoPhase == "active" ? "Mac 延伸桌面" : "接收螢幕").font(.caption2)
+                            Text(app.videoPhase == "active" ? "延伸桌面" : "接收螢幕").font(.caption2)
                         } else {
                             Text(app.displaySource(for: block)).font(.caption2).foregroundStyle(.secondary)
                         }
@@ -102,7 +107,7 @@ struct HardwarePanel: View {
                     Image(systemName: "cable.connector")
                     VStack(alignment: .leading, spacing: 3) {
                         Text(port.name).font(.callout)
-                        Text(port.statusLabel + (port.speed.map { " · 系統回報：" + $0 } ?? "")).font(.caption)
+                        Text(port.statusLabel + (port.speed.map { "，系統回報：" + $0 } ?? "")).font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()

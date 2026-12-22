@@ -36,7 +36,8 @@ struct FileTransferView: View {
             && app.peerAppVersion?.hasPrefix("0.14.") == true
     }
     var body: some View {
-        GroupBox("檔案與圖片") {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("檔案與圖片").font(.headline)
             VStack(alignment: .leading, spacing: 10) {
                 Hint("兩端 0.14 開啟共用剪貼簿後，拖入或選取一個檔案（最多 16 MiB）。接收端只保留最新一份，另存後再傳下一份。")
                 Toggle("本次連線自動同步 PNG（最多 4 MiB）", isOn: $app.shareImages).disabled(!ready).onChange(of: app.shareImages)
@@ -65,7 +66,7 @@ struct FileTransferView: View {
                 }.disabled(!ready)
                 if let item = app.receivedFile {
                     HStack {
-                        Text(item.displayName + " · " + String(item.bytes.count) + " B").lineLimit(1)
+                        Text(item.displayName + "，" + String(item.bytes.count) + " B").lineLimit(1)
                         Spacer()
                         Button("另存…") {
                             let panel = NSSavePanel()

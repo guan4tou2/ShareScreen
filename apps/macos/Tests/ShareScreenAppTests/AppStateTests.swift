@@ -72,3 +72,30 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: store.fileURL), original)
     }
 }
+
+extension AppStateTests {
+    func testWindowsDeskInvitationDoesNotGrantScreenSharing() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = AppState(store: ConfigStore(directory: dir.path), demoProvider: { self.demo() })
+        app.connectionState = "connected"
+        app.controlling = true
+        app.expectedFingerprint = String(repeating: "a", count: 64)
+        app.routeFingerprint = "different"
+        app.handleWorkspaceRequest(3)
+        XCTAssertFalse(app.windowsDeskRequest)
+        app.routeFingerprint = app.expectedFingerprint
+        app.videoPhase = "preparing"
+        app.handleWorkspaceRequest(3)
+        XCTAssertFalse(app.windowsDeskRequest)
+        app.videoPhase = "active"
+        app.handleWorkspaceRequest(3)
+        XCTAssertTrue(app.windowsDeskRequest)
+        XCTAssertFalse(app.allowWindowsModes)
+        app.handleWorkspaceRequest(1)
+        XCTAssertEqual(app.videoPhase, "active")
+        app.stopControl()
+        XCTAssertFalse(app.windowsDeskRequest)
+        XCTAssertNil(app.deskStatus)
+    }
+}

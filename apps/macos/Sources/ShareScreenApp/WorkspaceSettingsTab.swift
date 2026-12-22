@@ -4,31 +4,60 @@ import SwiftUI
 /// Things a person changes now and then: names, typing, speed, permissions, updates.
 struct SettingsTab: View {
     @ObservedObject var app: AppState
+    /// One page grouped by topic, as in the design; nothing hides behind sub-tabs.
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            dailyCard
-            FileTransferView(app: app)
-            QualitySettings(app: app)
+        VStack(alignment: .leading, spacing: WorkspaceUI.sectionGap) {
+            generalCard
+            inputCard
+            DashboardCard {
+                SectionHeading(WorkspaceUI.displayTitle, icon: "display.2")
+                if !["off", "error"].contains(app.videoPhase) {
+                    Hint("切回「各自顯示」後即可調整解析度、更新率和編碼方式。")
+                }
+                QualitySettings(app: app)
+                if app.peerPlatform == "macos" {
+                    Hint("對方是 Mac：延伸桌面固定使用 1080p、30 fps、H.264 低延遲，上方畫質設定只套用到 Windows 接收端。")
+                }
+                Divider()
+                Text("跨螢幕視窗").font(.headline)
+                if NSScreen.screensHaveSeparateSpaces {
+                    Hint("目前各螢幕使用獨立桌面。如需同一視窗跨兩個 Mac 畫面，請到「系統設定」的「桌面與 Dock」，在「指揮中心」關閉「顯示器具有獨立的 Spaces」，再登出並重新登入。")
+                } else {
+                    Hint("螢幕共用桌面。一般視窗可跨越兩個相鄰的 Mac 畫面。")
+                }
+            }
+            DashboardCard {
+                SectionHeading(WorkspaceUI.filesTitle, icon: "doc.on.clipboard")
+                Toggle("與對方共用剪貼簿（純文字）", isOn: $app.clipboardSync)
+                    .onChange(of: app.clipboardSync) { _ in app.updateClipboardSync() }
+                Hint(
+                    app.connectionState == "connected" && !app.clipboardSupported
+                        ? "目前的接收端版本不支援共用剪貼簿，請更新對方的 ShareScreen。"
+                        : "連線期間，在一台電腦複製的文字可以在另一台貼上。自動同步純文字，上限 256 KiB；另可傳檔與選擇同步 PNG；密碼管理工具標記為機密的內容不會傳送。"
+                )
+                Divider()
+                FileTransferView(app: app)
+            }
             permissionsCard
             installationCard
-        }
+        }.toggleStyle(.switch)
     }
 
-    private var dailyCard: some View {
+    private var generalCard: some View {
         DashboardCard {
-            Text("日常設定").font(.headline)
+            SectionHeading(WorkspaceUI.generalTitle, icon: "link")
             Picker("連線用途", selection: $app.clipboardOnly) {
                 Text("自動協商").tag(false)
                 Text("僅剪貼簿").tag(true)
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.segmented).tint(WorkspacePalette.accent)
             .disabled(
                 !["disconnected", "error"].contains(app.connectionState) || app.recoveryActive || app.checkingLink
             )
             .onChange(of: app.clipboardOnly) { _ in app.saveConnectionSettings() }
             Hint("自動協商會選擇雙方支援的功能。僅剪貼簿要求兩端 0.10.0 以上，仍可單獨暫停同步。請先中斷連線再切換用途。")
-            LabeledContent("Windows 名稱") {
-                TextField("這台 Windows 的名稱", text: $app.peerDisplayName)
+            LabeledContent("對方裝置名稱") {
+                TextField("這台裝置的名稱", text: $app.peerDisplayName)
                     .onChange(of: app.peerDisplayName) { value in
                         let name = String(
                             value.filter { !$0.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) }
@@ -37,21 +66,7 @@ struct SettingsTab: View {
                         app.saveConnectionSettings()
                     }
             }
-            Picker("Caps Lock／Fn 切換 Windows 中英文", selection: $app.inputMethodShortcut) {
-                ForEach(InputMethodShortcut.allCases) { Text($0.title).tag($0) }
-            }.disabled(app.controlling).onChange(of: app.inputMethodShortcut) { _ in app.saveConnectionSettings() }
-            Hint("微軟注音使用 Shift。Fn 組合鍵與 Mac 本機輸入法維持原功能。")
-            Divider()
-            SpeedControls(app: app)
-            Toggle("反轉 Windows 捲動方向", isOn: $app.invertScroll).onChange(of: app.invertScroll) { _ in
-                app.updateInputTuning()
-            }
-            Toggle("快速移動時加速游標", isOn: $app.acceleration).onChange(of: app.acceleration) { _ in app.updateInputTuning() }
-            Toggle("交換 Command 與 Control（Windows）", isOn: $app.swapCommand).disabled(app.controlling).onChange(
-                of: app.swapCommand
-            ) { _ in app.updateInputTuning() }
-            Divider()
-            Toggle("自動尋找已配對的 Windows（有線優先）", isOn: $app.automaticConnection)
+            Toggle("自動尋找已配對裝置（有線優先）", isOn: $app.automaticConnection)
                 .onChange(of: app.automaticConnection) { enabled in
                     if enabled {
                         app.saveConnectionSettings()
@@ -60,15 +75,32 @@ struct SettingsTab: View {
                         app.cancelAutomaticRouting()
                     }
                 }
-            Hint("睡眠喚醒或暫時斷線後，自動尋找同一台 Windows。恢復連線後仍需要你按開始控制。")
+            Hint("睡眠喚醒或暫時斷線後，自動尋找同一台裝置。恢復連線後仍需要你按開始控制。")
+        }
+    }
+
+    private var inputCard: some View {
+        DashboardCard {
+            SectionHeading(WorkspaceUI.inputTitle, icon: "keyboard")
+            Picker("Caps Lock／Fn 切換 Windows 中英文", selection: $app.inputMethodShortcut) {
+                ForEach(InputMethodShortcut.allCases) { Text($0.title).tag($0) }
+            }.disabled(app.controlling).onChange(of: app.inputMethodShortcut) { _ in app.saveConnectionSettings() }
+            Hint("微軟注音使用 Shift。Fn 組合鍵與 Mac 本機輸入法維持原功能。")
             Divider()
-            Toggle("與 Windows 共用剪貼簿（純文字）", isOn: $app.clipboardSync)
-                .onChange(of: app.clipboardSync) { _ in app.updateClipboardSync() }
-            Hint(
-                app.connectionState == "connected" && !app.clipboardSupported
-                    ? "目前的 Windows 版本不支援共用剪貼簿，請更新 Windows 上的 ShareScreen。"
-                    : "連線期間，在一台電腦複製的文字可以在另一台貼上。自動同步純文字，上限 256 KiB；另可傳檔與選擇同步 PNG；密碼管理工具標記為機密的內容不會傳送。"
-            )
+            SpeedControls(app: app)
+            Toggle(WorkspaceUI.reverseScroll, isOn: $app.invertScroll).onChange(of: app.invertScroll) { _ in
+                app.updateInputTuning()
+            }
+            Toggle(WorkspaceUI.acceleration, isOn: $app.acceleration).onChange(of: app.acceleration) { _ in
+                app.updateInputTuning()
+            }
+            Picker("Windows 修飾鍵", selection: $app.windowsModifiers) {
+                ForEach(WindowsModifierMode.allCases, id: \.self) { mode in Text(mode.rawValue).tag(mode) }
+            }.disabled(app.controlling).onChange(of: app.windowsModifiers) { _ in app.updateInputTuning() }
+            if app.windowsModifiers == .shared {
+                Hint("在 Windows 可用 ⌘C 或 Ctrl+C 複製，左 Option 是 Alt。回到 Mac 後維持原本快捷鍵。")
+            }
+            if app.controlling { Hint("請先停止鍵鼠控制再變更修飾鍵。") }
         }
     }
 
@@ -79,10 +111,10 @@ struct SettingsTab: View {
                 Spacer()
                 Button("重新檢查") { app.refreshPermissions() }
             }
-            permissionRow("鍵鼠控制", detail: "用 Mac 的鍵盤與觸控板操作 Windows", granted: app.accessibilityGranted, capture: false)
+            permissionRow("鍵鼠控制", detail: "用本機的鍵盤與觸控板操作對方電腦", granted: app.accessibilityGranted, capture: false)
             Divider()
             permissionRow(
-                "螢幕錄製", detail: "只用於 Mac 延伸模式：擷取新建的延伸畫面並傳到所選螢幕", granted: app.screenCaptureGranted, capture: true)
+                "螢幕錄製", detail: "只用於 延伸桌面：擷取新建的延伸畫面並傳到所選螢幕", granted: app.screenCaptureGranted, capture: true)
             if !app.accessibilityGranted || !app.screenCaptureGranted {
                 DisclosureGroup("設定頁找不到 ShareScreen，或開關已開卻仍未授權？") {
                     Hint("在對應的權限頁按「加入」，選擇目前的 ShareScreen 並開啟。若舊項目已開啟卻仍被拒絕，先移除舊項目再重新加入。")
@@ -103,7 +135,7 @@ struct SettingsTab: View {
             Image(systemName: granted ? "checkmark.circle.fill" : "lock.fill")
                 .foregroundStyle(granted ? Color.green : Color.orange).frame(width: 18)
             VStack(alignment: .leading, spacing: 3) {
-                Text(name + (granted ? " · 已授權" : " · 待授權"))
+                Text(name + (granted ? "，已授權" : "，待授權"))
                 Hint(detail)
             }
             Spacer()
@@ -149,6 +181,7 @@ struct AdvancedTab: View {
     @ObservedObject var app: AppState
     let pairAnother: () -> Void
     let openStatus: () -> Void
+    @State var section = 0
     @State private var peerFingerprintDraft = ""
     @State private var confirmForget = false
     private var busy: Bool { app.setupReadiness.busy }
@@ -156,14 +189,33 @@ struct AdvancedTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            connectionCard
-            DashboardCard { HardwarePanel(app: app) }
-            diagnosticsCard
-            manualTrustCard
+            DiagnosticTabs(section: $section)
+            switch section {
+            case 1:
+                DashboardCard {
+                    SectionHeading(WorkspaceUI.network, icon: "cable.connector")
+                    Text(app.linkMessage).font(.callout)
+                    Button(WorkspaceUI.refreshNetwork) {
+                        app.refreshNetwork()
+                        app.refreshHardware()
+                    }
+                    HardwarePanel(app: app)
+                }
+            case 2:
+                diagnosticsCard
+                connectionCard
+                manualTrustCard
+            default:
+                DiagnosticOverview(app: app)
+                HStack {
+                    Button("連線詳情", action: openStatus).buttonStyle(.borderedProminent).tint(WorkspacePalette.accent)
+                    Button(WorkspaceUI.inspectDebug) { section = 2 }
+                }
+            }
         }
         .onAppear { peerFingerprintDraft = app.expectedFingerprint }
-        .confirmationDialog("忘記已配對的 Windows？之後需要重新配對才能連線。", isPresented: $confirmForget) {
-            Button("忘記此 Windows", role: .destructive) { app.revokePeer() }
+        .confirmationDialog("忘記已配對裝置？之後需要重新配對才能連線。", isPresented: $confirmForget) {
+            Button("忘記此裝置", role: .destructive) { app.revokePeer() }
             Button("取消", role: .cancel) {}
         }
     }
@@ -171,16 +223,16 @@ struct AdvancedTab: View {
     private var connectionCard: some View {
         DashboardCard {
             Text("連線與配對").font(.headline)
-            LabeledContent("Windows 連線位址") {
+            LabeledContent("對方連線位址") {
                 TextField("例如 192.168.1.20:53001", text: $app.remoteAddress)
                     .disabled(app.connectionState == "connected" || busy || app.controlling)
                     .onSubmit { app.saveConnectionSettings() }
             }
-            Hint("平常由「尋找 Windows」自動填入。連線中無法修改。")
+            Hint("平常由「尋找裝置」自動填入。連線中無法修改。")
             HStack {
-                Button("配對其他 Windows", action: pairAnother)
+                Button("配對其他裝置", action: pairAnother)
                     .disabled(sessionActive || ["connecting", "waiting_approval"].contains(app.pairingPhase))
-                Button("忘記此 Windows", role: .destructive) { confirmForget = true }
+                Button("忘記此裝置", role: .destructive) { confirmForget = true }
                     .disabled(app.expectedFingerprint.isEmpty || sessionActive)
                 Spacer()
                 Button("連線詳情", action: openStatus)
@@ -190,8 +242,18 @@ struct AdvancedTab: View {
 
     private var diagnosticsCard: some View {
         DashboardCard {
-            Text("診斷").font(.headline)
-            DiagnosticCopyView(app: app)
+            HStack {
+                SectionHeading(WorkspaceUI.reportTitle, icon: "stethoscope")
+                Spacer()
+                Button(WorkspaceUI.refresh) {
+                    app.refreshPermissions()
+                    app.refreshNetwork()
+                    app.refreshHardware()
+                }
+            }
+            Text(app.connectionMessage).textSelection(.enabled)
+            Text(app.videoMessage).textSelection(.enabled)
+            DiagnosticCopyView(app: app, alwaysVisible: true)
         }
     }
 
@@ -208,7 +270,7 @@ struct AdvancedTab: View {
                     }
                 }
                 HStack {
-                    TextField("Windows 公開憑證路徑", text: $app.peerCertificate)
+                    TextField("對方公開憑證路徑", text: $app.peerCertificate)
                     Button("選擇檔案") {
                         let panel = NSOpenPanel()
                         panel.canChooseDirectories = false
@@ -216,9 +278,9 @@ struct AdvancedTab: View {
                         if panel.runModal() == .OK, let url = panel.url { app.peerCertificate = url.path }
                     }
                 }
-                TextField("已核對的 Windows 指紋", text: $peerFingerprintDraft)
+                TextField("已核對的裝置指紋", text: $peerFingerprintDraft)
                     .font(.system(.caption, design: .monospaced))
-                Button("核對後信任此 Windows") {
+                Button("核對後信任此裝置") {
                     app.trustPeer(certificate: app.peerCertificate, fingerprint: peerFingerprintDraft)
                 }
                 .disabled(

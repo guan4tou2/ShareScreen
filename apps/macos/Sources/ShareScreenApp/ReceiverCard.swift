@@ -1,10 +1,6 @@
 import AppKit
+import ShareScreenFFI
 import SwiftUI
-
-@_silgen_name("ss_host_action")
-private func ss_host_action(_ dir: UnsafePointer<CChar>, _ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<
-    CChar
->?
 
 final class ReceiverState: ObservableObject {
     @Published var address = ""
@@ -13,10 +9,20 @@ final class ReceiverState: ObservableObject {
     @Published var peers: [String] = []
     @Published var selected = ""
     @Published var phase = "idle"
+    var menuStatus: String? {
+        switch phase {
+        case "idle": return nil
+        case "waiting": return "接收端，等待連線"
+        case "connected": return "接收端，對方已連線"
+        default: return "接收端，配對中"
+        }
+    }
     @Published var message = ""
     @Published var code = ""
     @Published var request = ""
     @Published var name = ""
+    @Published var video = false
+    private var viewer: WindowsViewer?
     private var timer: Timer?
     private var directory = ""
     private var advertisement: NetService?
@@ -41,7 +47,7 @@ final class ReceiverState: ObservableObject {
             for ip in adapter.addresses where !ip.hasPrefix("127.") && PairingBridge.endpoints(ip) != nil {
                 let priority = wired && ip.hasPrefix("169.254.") ? 0 : (adapter.kind == "wifi" ? 1 : (wired ? 2 : 3))
                 let name = String(adapter.name.prefix(24))
-                rows.append((ip, "\(name) · \(ip)", priority))
+                rows.append((ip, "\(name)，\(ip)", priority))
             }
         }
         var seen = Set<String>()
@@ -59,6 +65,9 @@ final class ReceiverState: ObservableObject {
         if !peers.contains(selected) { selected = peers.count == 1 ? peers[0] : "" }
     }
     func stop() {
+        viewer?.close()
+        viewer = nil
+        video = false
         timer?.invalidate()
         timer = nil
         input.finish()
@@ -87,7 +96,9 @@ final class ReceiverState: ObservableObject {
     }
     func begin(_ app: AppState, pair: Bool) {
         guard !address.isEmpty, phase == "idle", !app.controlling, app.connectionState != "connected" else { return }
+        let requestedVideo = video && !pair
         app.disconnect()
+        video = requestedVideo
         app.receiverVisible = true
         let identity = app.session.identity()
         guard let fp = identity["fingerprint"] as? String else {
@@ -101,7 +112,10 @@ final class ReceiverState: ObservableObject {
         }
         let reply = action(
             pair ? "pair" : "start",
-            ["address": address, "peer": selected, "width": Int(bounds.width), "height": Int(bounds.height)])
+            [
+                "video": video, "address": address, "peer": selected, "width": Int(bounds.width),
+                "height": Int(bounds.height),
+            ])
         if let error = reply["error"] as? String {
             message = error
             return
@@ -109,7 +123,8 @@ final class ReceiverState: ObservableObject {
         phase = pair ? "offering" : "waiting"
         let service = NetService(
             domain: "local.", type: "_sharescreen._tcp.", name: Host.current().localizedName ?? "Mac", port: 53001)
-        service.setTXTRecord(NetService.data(fromTXTRecord: ["fp": Data(fp.utf8)]))
+        service.setTXTRecord(
+            NetService.data(fromTXTRecord: ["fp": Data(fp.utf8), "ip": Data(address.utf8), "os": Data("macos".utf8)]))
         service.publish()
         advertisement = service
         if !pair {
@@ -122,6 +137,7 @@ final class ReceiverState: ObservableObject {
                 message = "無法建立緊急停止快捷鍵"
                 return
             }
+            if video { viewer = WindowsViewer() }
             message = "等待主控端連線，兩分鐘內有效"
             return
         }
@@ -154,10 +170,18 @@ final class ReceiverState: ObservableObject {
             message = error
             return []
         }
+        if let viewer {
+            viewer.presentation = WindowsViewer.Presentation.forController(platform: r["peer_platform"] as? String)
+        }
         if r["phase"] as? String == "connected" && phase != "connected" {
             phase = "connected"
-            message = "對方正在控制這台 Mac 的主螢幕"
+            message = "對方正在控制這台 Mac 的主螢幕。單按 Shift 或 Caps Lock 切換 Mac 的 ABC／注音。"
             advertisement?.stop()
+        }
+        if let viewer, !viewer.poll() {
+            stop()
+            message = "已關閉畫面或收到無效影格"
+            return []
         }
         return r["events"] as? [[Int]] ?? []
     }
@@ -171,9 +195,9 @@ struct ReceiverCard: View {
     var body: some View {
         DashboardCard {
             HStack {
-                Label("接受控制", systemImage: "keyboard").font(.headline)
+                Label("本機共享", systemImage: "keyboard").font(.headline)
                 Spacer()
-                Button("返回主控") { app.disconnect() }
+                if host.phase != "idle" { Button(WorkspaceUI.stopSharing) { host.stop() } }
             }
             if host.phase == "idle" {
                 HStack {
@@ -182,22 +206,24 @@ struct ReceiverCard: View {
                         ForEach(host.addresses, id: \.self) { Text(host.labels[$0] ?? $0).tag($0) }
                     }
                     Button("重新整理") { host.prepare(app) }
-                    Button("顯示配對碼") { host.begin(app, pair: true) }.disabled(host.address.isEmpty)
+                    Button(WorkspaceUI.showCode) { host.begin(app, pair: true) }.disabled(host.address.isEmpty)
                 }
                 if host.addresses.isEmpty { Hint("請連接有線網路或 Wi-Fi，再按重新整理。") }
                 if !host.peers.isEmpty {
                     Picker("已配對裝置", selection: $host.selected) {
                         Text("選擇裝置").tag("")
-                        ForEach(host.peers, id: \.self) { Text("裝置 · " + String($0.prefix(16))).tag($0) }
+                        ForEach(host.peers, id: \.self) { Text("裝置 " + String($0.prefix(16))).tag($0) }
                     }
+                    Toggle("本次也允許對方傳送畫面", isOn: $host.video)
+                        .help("Mac 主控時顯示為這台 Mac 的延伸桌面，Windows 主控時顯示為分享畫面視窗")
                     HStack {
-                        Button("接受本次控制") { confirm = true }.buttonStyle(.borderedProminent).disabled(
+                        Button(WorkspaceUI.startSharing) { confirm = true }.buttonStyle(.borderedProminent).disabled(
                             host.selected.isEmpty || host.address.isEmpty
                         )
                         .confirmationDialog("允許所選裝置操作主螢幕？", isPresented: $confirm, titleVisibility: .visible) {
                             Button("僅允許本次") { host.begin(app, pair: false) }
                         } message: {
-                            Text("裝置 " + host.selected + "。允許後請勿開啟敏感資料。")
+                            Text((host.video ? "畫面與鍵鼠控制" : "僅鍵鼠控制，不接收畫面") + "，裝置 " + host.selected + "。允許後請勿開啟敏感資料。")
                         }
                         Button("撤銷配對", role: .destructive) { revoke = true }.disabled(host.selected.isEmpty)
                             .confirmationDialog("撤銷所選裝置的信任？", isPresented: $revoke, titleVisibility: .visible) {
@@ -205,21 +231,28 @@ struct ReceiverCard: View {
                             }
                     }
                 }
-                Hint("先在主控端輸入上方位址和配對碼。配對後再允許本次控制，對方即可連線。")
+                Hint(host.peers.isEmpty ? "首次使用請顯示配對碼，讓對方輸入本機位址與配對碼。" : "選擇裝置並開始共享，對方必須在兩分鐘內連入。")
             } else {
                 Text("本機位址  " + host.address).textSelection(.enabled)
-                if !host.code.isEmpty { Text(host.code).font(.system(.largeTitle, design: .monospaced)) }
+                if !host.code.isEmpty && host.request.isEmpty {
+                    Text(host.code).font(.system(.largeTitle, design: .monospaced))
+                        .accessibilityLabel("配對碼 " + host.code.map(String.init).joined(separator: " "))
+                    Hint(WorkspaceUI.receiverCodeHint)
+                }
                 if !host.request.isEmpty {
+                    Text("「\(host.name)」要求配對").font(.headline)
+                    Hint(WorkspaceUI.receiverApproveHint)
                     HStack {
-                        Text(host.name)
-                        Button("允許配對") { host.decide(true) }
-                        Button("拒絕") { host.decide(false) }
+                        Button(WorkspaceUI.allowDevice) { host.decide(true) }.buttonStyle(.borderedProminent)
+                        Button(WorkspaceUI.denyDevice) { host.decide(false) }
                     }
                 }
-                Button("停止並釋放輸入") { host.stop() }
+                Hint("停止共享會結束本次連線並釋放鍵鼠。")
             }
             if !host.message.isEmpty { Text(host.message) }
-            Hint("Ctrl＋Option＋Escape 可緊急停止。只接收鍵鼠，不共享畫面或剪貼簿。")
+            Hint(
+                host.video
+                    ? "本次可接收對方畫面與鍵鼠控制。按 Ctrl＋Option＋Escape 可緊急停止。" : "本次只接收鍵鼠控制。按 Ctrl＋Option＋Escape 可緊急停止。")
         }
     }
 }

@@ -4,6 +4,14 @@ import CoreGraphics
 
 /// Native event tap on the main run loop; the transport callback must never block.
 final class RemoteInputController {
+    private weak var deskSession: SessionBridge?
+    private var deskTimer: Timer?
+    private var deskBuffer = [Int32](repeating: 0, count: 768)
+    private var deskStatus: ((String?) -> Void)?
+    private var deskEdges = [DeskEdge]()
+    private var deskAccepted = false
+    private var deskActive = false
+    private let deskInput = ReverseInput()
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var router: NativeInputRouter?
@@ -116,7 +124,7 @@ final class RemoteInputController {
             Set(nativeSurfaces.keys).isDisjoint(with: Set(monitors.map(\.id))),
             blocks.count == monitors.count + nativeSurfaces.count
         else {
-            throw ControlError.message("排列需包含本機 Mac 與已連線的 Windows 螢幕，請重新載入遠端配置並套用")
+            throw ControlError.message("排列需包含本機 Mac 與已連線的 對方螢幕，請重新載入遠端配置並套用")
         }
         self.router = try NativeInputRouter(layout: layout, ids: blocks.map(\.id))
         layoutJSON = layout
@@ -131,7 +139,7 @@ final class RemoteInputController {
                         && $0.height == max(1, monitor.height * 100 / Int64(monitor.scale))
                 })
             })
-        else { throw ControlError.message("Windows 螢幕配置已變更，請重新載入並套用排列") }
+        else { throw ControlError.message("對方螢幕配置已變更，請重新載入並套用排列") }
         self.local = local
         self.macSurfaces = nativeSurfaces
         self.physicalDisplays = physicalDisplays
@@ -198,12 +206,11 @@ final class RemoteInputController {
                 if !self.recoverTap() { self.stop(reason: "切換桌面後輸入擷取尚未就緒；連線保留，請重新啟用鍵鼠控制", disposition: .pause) }
             }
         }
-        let timer = Timer(timeInterval: 0.008, repeats: true) { [weak self] _ in self?.flushScroll() }
-        RunLoop.main.add(timer, forMode: .common)
-        scrollTimer = timer
+
     }
 
     func stop(reason: String? = nil, disposition: InputStopDisposition = .disconnect) {
+        stopDesk()
         if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
         spaceObserver = nil
         if displayObserverRegistered {
@@ -367,6 +374,12 @@ final class RemoteInputController {
         if IsSecureEventInputEnabled() {
             stop(reason: "安全輸入已啟用，已恢復本機操作")
             return pass
+        }
+        if deskActive
+            && (measuresMotion || type == .keyDown || type == .leftMouseDown || type == .rightMouseDown
+                || type == .scrollWheel)
+        {
+            pauseDesk()
         }
         let code = UInt16(clamping: event.getIntegerValueField(.keyboardEventKeycode))
         if type == .keyDown && KeyMapping.isEmergency(code: code, flags: event.flags) {
@@ -628,13 +641,12 @@ final class RemoteInputController {
     }
 
     private func sendModifier(_ code: UInt16, flags: CGEventFlags) {
-        guard let flag = KeyMapping.modifierFlag(code), let vk = KeyMapping.virtualKey(options.mapped(code)) else {
+        guard KeyMapping.modifierFlag(code) != nil else {
             notice("此修飾鍵尚未支援（鍵碼 \(code)），已略過；鍵鼠控制繼續")
             return
         }
-        let down = flags.contains(flag) && !remoteModifiers.contains(code)
-        if down { remoteModifiers.insert(code) } else { remoteModifiers.remove(code) }
-        _ = transmit(["kind": "key", "vk": vk, "down": down])
+        guard let change = options.modifierChange(code, flags: flags, held: &remoteModifiers) else { return }
+        _ = transmit(["kind": "key", "vk": change.vk, "down": change.down])
     }
 
     // MARK: - Scroll
@@ -661,10 +673,24 @@ final class RemoteInputController {
                 return
             }
         }
-        if continuous { scrollDelivery.append(x: x, y: y, at: ProcessInfo.processInfo.systemUptime) }
+        if continuous {
+            scrollDelivery.append(x: x, y: y, at: ProcessInfo.processInfo.systemUptime)
+            if scrollDelivery.pending && scrollTimer == nil {
+                let timer = Timer(timeInterval: 0.008, repeats: true) { [weak self] _ in self?.flushScroll() }
+                scrollTimer = timer
+                RunLoop.main.add(timer, forMode: .common)
+            }
+        }
     }
 
     private func flushScroll(completing: Bool = false) {
+        defer {
+            if !scrollDelivery.pending {
+                scrollTimer?.invalidate()
+                scrollTimer = nil
+            }
+        }
+        guard scrollDelivery.pending || completing else { return }
         guard remote, tap != nil else {
             scrollDelivery.reset()
             return
@@ -682,6 +708,7 @@ final class RemoteInputController {
         if delta.x != 0 { _ = transmit(["kind": "scroll", "horizontal": true, "delta": delta.x]) }
     }
     private func recoverTap() -> Bool {
+        stopDesk()
         guard let tap,
             recoveryBudget.allow(
                 at: ProcessInfo.processInfo.systemUptime, trusted: AXIsProcessTrusted(),
@@ -728,5 +755,163 @@ final class RemoteInputController {
             if case .message(let value) = self { return value }
             return nil
         }
+    }
+}
+
+extension RemoteInputController {
+    func startDesk(_ session: SessionBridge, status: @escaping (String?) -> Void) {
+        guard tap != nil, deskSession == nil, !IsSecureEventInputEnabled(), AXIsProcessTrusted() else {
+            return
+        }
+        let edges = DeskEdge.edges(blocks, monitors: monitors, surfaces: Set(macSurfaces.keys))
+        guard !edges.isEmpty, session.deskCommand(1, edges.map { $0.wire }) else {
+            status("無法啟用，請檢查螢幕是否相接。")
+            deskStatus = status
+            return
+        }
+        deskSession = session
+        deskEdges = edges
+        deskInput.tag = injectionTag
+        deskStatus = status
+        status("請在 Windows 點選雙向鍵鼠視窗確認")
+        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in self?.drainDesk() }
+        deskTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func stopDesk() {
+        deskAccepted = false
+        deskTimer?.invalidate()
+        deskTimer = nil
+        deskActive = false
+        deskInput.finish()
+        deskSession?.deskCommand(0)
+        deskSession = nil
+        deskEdges = []
+        deskStatus?(nil)
+        deskStatus = nil
+    }
+
+    private func pauseDesk(_ landing: [Any]? = nil) {
+        deskInput.finish()
+        deskActive = false
+        guard deskSession?.deskCommand(2, landing) == true else {
+            stopDesk()
+            return
+        }
+        deskStatus?("雙向鍵鼠已就緒，從 Windows 藍邊進入")
+    }
+
+    private func deskMove(_ position: CGPoint, _ block: AppState.Block) {
+        guard let rect = macSurfaces[block.id] else {
+            stopDesk()
+            return
+        }
+        point = position
+        nativeSurfaceID = block.id
+        let native = NativeSurfaceMapping.nativePoint(position, block: block, bounds: rect)
+        deskInput.move(to: native)
+        onMacPointer?(native)
+    }
+
+    private func drainDesk() {
+        guard let deskSession, tap != nil else {
+            stopDesk()
+            return
+        }
+        let count = deskSession.readDesk(into: &deskBuffer)
+        guard count >= 0 && count <= 256 else {
+            stopDesk()
+            return
+        }
+        guard count > 0 else { return }
+        guard displayInventoryValid(), !IsSecureEventInputEnabled(), AXIsProcessTrusted() else {
+            stopDesk()
+            return
+        }
+        for index in 0..<count {
+            let i = index * 3
+            let kind = Int(deskBuffer[i])
+            let a = Int(deskBuffer[i + 1])
+            let b = Int(deskBuffer[i + 2])
+            guard self.deskSession != nil else {
+                stopDesk()
+                return
+            }
+            switch kind {
+            case 7:
+                stopDesk()
+                return
+            case 0, 6:
+                if kind == 6 { deskAccepted = true }
+                deskInput.finish()
+                deskActive = false
+                deskStatus?("雙向鍵鼠已就緒，從 Windows 藍邊進入")
+            case 5:
+                guard deskEdges.indices.contains(a), let entry = deskEdges[a].entry(Int64(b)) else {
+                    stopDesk()
+                    return
+                }
+                guard localKeys.isEmpty, localButtons.isEmpty, remoteKeys.isEmpty, remoteModifiers.isEmpty else {
+                    pauseDesk()
+                    continue
+                }
+                if remote && !(releaseWindows() && restoreMacCursor()) { return }
+                deskActive = true
+                deskStatus?("Windows 正在控制 Mac，按 Esc 返回")
+                deskMove(entry, deskEdges[a].target)
+            case 1 where deskActive:
+                guard let step = router?.step(x: Int64(point.x), y: Int64(point.y), dx: Int64(a), dy: Int64(b)),
+                    let block = blocks.first(where: { $0.id == step.id })
+                else {
+                    stopDesk()
+                    return
+                }
+                if let m = monitors[step.id] {
+                    if deskInput.dragging { continue }
+                    let x = max(10, min(m.width - 11, step.localX * m.width / block.width))
+                    let y = max(10, min(m.height - 11, step.localY * m.height / block.height))
+                    pauseDesk([step.id, x, y])
+                } else {
+                    deskMove(CGPoint(x: Double(step.x), y: Double(step.y)), block)
+                }
+            case 2...4 where deskActive: deskInput.apply([kind, a, b])
+            default: break
+            }
+        }
+    }
+}
+
+extension RemoteInputController {
+    var deskGranted: Bool { deskSession != nil && deskAccepted }
+    func capturePointer(peer: String, layout: String) -> ModePointer? {
+        guard tap != nil, let location = remote ? point : CGEvent(source: nil)?.location else { return nil }
+        return ModePointer.capture(
+            blocks: blocks, surfaces: macSurfaces, remote: remote, location: location, peer: peer, layout: layout)
+    }
+    func restorePointer(_ saved: ModePointer) {
+        guard tap != nil, !remote, let block = blocks.first(where: { $0.id == saved.id }),
+            displayInventoryValid(force: true)
+        else { return }
+        if let bounds = macSurfaces[saved.id] {
+            let target = NativeSurfaceMapping.nativePoint(saved.position, block: block, bounds: bounds)
+            guard CGWarpMouseCursorPosition(target) == .success else { return }
+            Self.endWarpSuppression()
+            nativeSurfaceID = saved.id
+            onMacPointer?(target)
+        } else if let m = monitors[saved.id] {
+            let target = NativeSurfaceMapping.nativePoint(
+                saved.position, block: block,
+                bounds: CGRect(x: 0, y: 0, width: Double(m.width), height: Double(m.height)))
+            guard enterWindows(flags: []),
+                transmit([
+                    "kind": "move", "monitor": saved.id, "x": Int64(target.x.rounded()), "y": Int64(target.y.rounded()),
+                ])
+            else { return }
+            nativeSurfaceID = nil
+        } else {
+            return
+        }
+        point = saved.position
     }
 }

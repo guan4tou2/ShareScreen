@@ -1,7 +1,8 @@
 import AppKit
+import ShareScreenFFI
 import SwiftUI
 
-/// 螢幕排列：預設配置、拖曳、命名、套用／取消，以及載入已驗證的 Windows 螢幕。
+/// 螢幕排列：預設配置、拖曳、命名、套用／取消，以及載入已驗證的 對方螢幕。
 extension AppState {
     func updateDefault() {
         struct Reply: Decodable {
@@ -53,7 +54,7 @@ extension AppState {
         }
         layout = LayoutState(baseline: json, working: json)
         reloadWorking()
-        statusMessage = "排列預覽 · Windows 螢幕為示範；連線後載入實際配置"
+        statusMessage = "排列預覽，對方螢幕為示範；連線後載入實際配置"
     }
 
     /// Refresh discovery without erasing saved or in-progress arrangements.
@@ -167,14 +168,14 @@ extension AppState {
             monitor != nil || block.dell || block.demo || displayBindings.values.contains(block.id)
             || block.name.contains("\\")
         return DisplayLabels.name(
-            raw: block.name, windows: windows, internalDisplay: monitor?.is_internal,
+            raw: monitor?.name ?? block.name, windows: windows, internalDisplay: monitor?.is_internal,
             external: monitor?.is_internal == false, hostName: windows ? "" : localDisplayHostName)
     }
     func displayName(for block: Block) -> String {
         if let custom = displayNames[nameKey(id: block.id)], !custom.isEmpty { return custom }
         let name = automaticDisplayName(block)
         let same = blocks.filter { automaticDisplayName($0) == name }.sorted { nameKey(id: $0.id) < nameKey(id: $1.id) }
-        if same.count > 1, let index = same.firstIndex(where: { $0.id == block.id }) { return "\(name) · \(index+1)" }
+        if same.count > 1, let index = same.firstIndex(where: { $0.id == block.id }) { return "\(name) \(index+1)" }
         return name
     }
     func displayIcon(for block: Block) -> String {
@@ -191,13 +192,13 @@ extension AppState {
                 internalDisplay: monitor.is_internal, external: monitor.is_internal == false, hostName: "")
     }
     func displaySource(for block: Block) -> String {
-        if block.id == receiverMonitor && videoPhase == "active" { return "Mac 延伸桌面" }
+        if block.id == receiverMonitor && videoPhase == "active" { return "延伸桌面" }
         if remoteMonitors.contains(where: { $0.id == block.id }) || displayBindings.values.contains(block.id)
             || block.name.contains("\\") || block.dell || block.demo
         {
-            return "Windows"
+            return "對方桌面"
         }
-        return "Mac"
+        return "本機桌面"
     }
     func renameDisplay(id: String, name: String) {
         let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -245,7 +246,7 @@ extension AppState {
     /// Replace demo inventory with authenticated Windows monitors. Saved positions survive if IDs match.
     func loadRemoteLayout() {
         guard connectionState == "connected", !remoteMonitors.isEmpty else {
-            connectionMessage = "請先連線並取得 Windows 螢幕資訊"
+            connectionMessage = "請先連線並取得 對方螢幕資訊"
             return
         }
         let native = physicalDisplays
@@ -292,7 +293,7 @@ extension AppState {
                 (-1_073_741_824...1_073_741_824).contains(monitor.y),
                 (50...400).contains(monitor.scale)
             else {
-                connectionMessage = "Windows 螢幕資料無效"
+                connectionMessage = "對方螢幕資料無效"
                 return
             }
             let width = max(1, monitor.width * 100 / Int64(monitor.scale))
@@ -324,8 +325,38 @@ extension AppState {
                 defaultJSON = value
             }
             reloadWorking()
-            statusMessage = "已載入 \(local.count) 個 Mac 螢幕與 \(remoteMonitors.count) 個 Windows 螢幕；拖曳後按套用"
+            statusMessage = "已載入 \(local.count) 個 Mac 螢幕與 \(remoteMonitors.count) 個 對方螢幕；拖曳後按套用"
             connectionMessage = statusMessage
         }
+    }
+}
+
+extension AppState {
+    func receiveProposal(_ edit: LayoutProposal) {
+        guard allowWindowsModes, controlling, !switchingMode, edit.revision == layoutRevision,
+            sentLayout == layout.baseline, layout.working == layout.baseline,
+            var draft = (try? JSONDecoder().decode(Arrangement.self, from: Data(layout.baseline.utf8)))?.blocks,
+            edit.positions.count == draft.count
+        else { return }
+        for i in draft.indices {
+            let pair = edit.positions[i]
+            guard pair.count == 2, pair.allSatisfy({ $0.magnitude <= 1_000_000 }) else { return }
+            draft[i].x = pair[0]
+            draft[i].y = pair[1]
+        }
+        guard let data = try? JSONEncoder().encode(Arrangement(blocks: draft)) else { return }
+        let json = String(decoding: data, as: UTF8.self)
+        if Self.validationError(json) == nil { layoutProposal = json }
+    }
+    func acceptProposal() {
+        guard let draft = layoutProposal, allowWindowsModes, controlling, !switchingMode,
+            sentLayout == layout.baseline, layout.working == layout.baseline, Self.validationError(draft) == nil
+        else {
+            layoutProposal = nil
+            return
+        }
+        layout.working = draft
+        reloadWorking()
+        apply()
     }
 }

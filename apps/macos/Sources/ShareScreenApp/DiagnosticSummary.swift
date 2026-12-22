@@ -40,7 +40,7 @@ enum DiagnosticSummary {
                 "error": "連線失敗",
             ][app.connectionState] ?? "未知狀態"
         let mode =
-            ["off": "Windows 模式", "active": "Mac 延伸模式", "error": "延伸失敗，已回到 Windows"][app.videoPhase] ?? "顯示模式切換中"
+            ["off": "各自顯示", "active": "延伸桌面", "error": "延伸失敗，已恢復各自顯示"][app.videoPhase] ?? "顯示模式切換中"
         var lines = [
             "ShareScreen 診斷摘要", "版本：\(version)", "macOS：\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)",
             "配對：\(app.expectedFingerprint.isEmpty ? "未配對" : "已記住 Windows")", "連線：\(connection)",
@@ -55,16 +55,16 @@ enum DiagnosticSummary {
             lines.append("Mac 螢幕 \(index+1)：\(block.width)×\(block.height)（邏輯尺寸）")
         }
         if connected {
-            lines.append("Windows 螢幕數：\(app.remoteMonitors.count)")
+            lines.append("對方螢幕數：\(app.remoteMonitors.count)")
             for (index, monitor) in app.remoteMonitors.prefix(7).enumerated() {
                 let size =
                     (1...32768).contains(monitor.width) && (1...32768).contains(monitor.height)
                     ? "\(monitor.width)×\(monitor.height)" : "尺寸未確認"
                 let scale = (50...400).contains(monitor.scale) ? "\(monitor.scale)%" : "未確認"
-                lines.append("Windows 螢幕 \(index+1)：\(size)，縮放 \(scale)")
+                lines.append("對方螢幕 \(index+1)：\(size)，縮放 \(scale)")
             }
         } else {
-            lines.append("Windows 螢幕：尚未連線，未確認")
+            lines.append("對方螢幕：尚未連線，未確認")
         }
         func adapters(_ title: String, _ report: NetworkInventory) {
             for (index, adapter) in report.adapters.prefix(24).enumerated() {
@@ -90,12 +90,15 @@ enum DiagnosticSummary {
         }
         if app.videoPhase == "active" {
             if let elapsed = app.startupElapsedMS {
-                lines.append("延伸就緒：\(elapsed) ms · \(app.startupRetried ? "自動重試一次" : "首次成功")")
+                lines.append("延伸就緒：\(elapsed) ms，\(app.startupRetried ? "重試後成功" : "首次成功")")
+            }
+            if let fps = app.networkSnapshot?.video_written_fps {
+                lines.append(String(format: "完成連線寫入：%.1f fps", fps))
             }
             let perf = app.streamPerformance
             lines.append(
                 String(
-                    format: "Mac 擷取／送出：%.1f／%.1f fps，編碼 %.1f ms，捨棄 %.1f fps", perf.capturedFPS, perf.sentFPS,
+                    format: "Mac 擷取／編碼入列：%.1f／%.1f fps，編碼 %.1f ms，捨棄 %.1f fps", perf.capturedFPS, perf.sentFPS,
                     perf.averageEncodeMS, perf.droppedFPS))
             if let receiver = app.networkSnapshot?.receiver, receiver.stream_id == app.activeStreamID {
                 lines.append(
@@ -144,12 +147,13 @@ enum DiagnosticSummary {
 struct DiagnosticCopyView: View {
     @ObservedObject var app: AppState
     @State private var copyResult = ""
+    var alwaysVisible = false
     @State private var expanded = false
     @State private var summary = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Button("複製診斷摘要") {
+                Button(WorkspaceUI.copyReport) {
                     app.refreshPermissions()
                     let generation = NSPasteboard.general.changeCount
                     copyResult = "正在更新診斷摘要…"
@@ -168,10 +172,23 @@ struct DiagnosticCopyView: View {
                 }
                 Text(copyResult).font(.caption).foregroundStyle(.secondary)
             }
-            Text("摘要含版本、權限、螢幕尺寸與 IP；不包含配對碼或金鑰。").font(.caption).foregroundStyle(.secondary)
-            DisclosureGroup("查看摘要", isExpanded: $expanded) {
-                Text(summary).font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            Text(WorkspaceUI.reportHint).font(.caption).foregroundStyle(.secondary)
+            Group {
+                if alwaysVisible {
+                    Text(summary).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    DisclosureGroup("查看摘要", isExpanded: $expanded) {
+                        Text(summary).font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .onAppear {
+                if alwaysVisible {
+                    expanded = true
+                    summary = DiagnosticSummary.render(app)
+                }
             }
             .onChange(of: expanded) { open in summary = open ? DiagnosticSummary.render(app) : "" }
             .onReceive(app.telemetry) { _ in if expanded { summary = DiagnosticSummary.render(app) } }

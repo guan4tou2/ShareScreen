@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ConnectionStatusView: View {
     @ObservedObject var app: AppState
+    @State var section = 0
     @State private var refreshID: UInt = 0
     @State private var panel = DiagnosticsWindow.Reference()
     @ViewBuilder private func adapters(_ inventory: NetworkInventory, endpoint: String?) -> some View {
@@ -13,7 +14,7 @@ struct ConnectionStatusView: View {
                     Text(adapter.name).fontWeight(.medium)
                     if inventory.adapter(endpoint: endpoint)?.id == adapter.id { Text("目前使用").foregroundStyle(.green) }
                     Spacer()
-                    Text("\(adapter.typeLabel) · \(adapter.up ? "已啟用":"未啟用")").foregroundStyle(.secondary)
+                    Text("\(adapter.typeLabel)，\(adapter.up ? "已啟用":"未啟用")").foregroundStyle(.secondary)
                 }
                 Text(adapter.addresses.isEmpty ? "尚無 IP 位址" : adapter.addresses.joined(separator: "、")).font(.caption)
                     .textSelection(.enabled)
@@ -26,189 +27,212 @@ struct ConnectionStatusView: View {
     }
     var body: some View {
         let _ = refreshID
-        Form {
-            Section("診斷摘要") { DiagnosticCopyView(app: app) }
-            Section("目前連線") {
-                Text(
-                    app.connectionState == "connected"
-                        ? "已配對並建立加密連線" : (WorkspaceIssue.explain(app.connectionMessage)?.title ?? app.connectionMessage)
-                )
-                Text(app.peerVersionMessage)
-                if let roles = app.sessionRoles { Text(roles.summary) }
-                DisclosureGroup("原始狀態與錯誤代碼") {
-                    Text(app.connectionMessage).textSelection(.enabled)
-                    Text(app.videoMessage).textSelection(.enabled)
-                }
-                if let snapshot = app.networkSnapshot, app.connectionState == "connected" {
-                    Text("Mac \(snapshot.local_endpoint ?? "未知") → Windows \(snapshot.peer_endpoint ?? "未知")")
-                        .textSelection(.enabled)
-                    if let rtt = snapshot.rtt_ms {
-                        Text("往返延遲：\(rtt,specifier:"%.1f") ms")
-                    } else {
-                        Text(snapshot.supported ? "延遲：等待量測／樣本已過期" : "此 Agent 版本不支援連線診斷").foregroundStyle(.secondary)
-                    }
-                    if let rate = snapshot.video_mbps { Text("近期送出影像：\(rate,specifier:"%.1f") Mbps") }
-                    Text("延遲是加密訊息的往返時間；影像速率不是線材最高速度。").font(.caption).foregroundStyle(.secondary)
-                }
-                Toggle("自動選擇已配對連線（有線優先，Wi-Fi 備援）", isOn: $app.automaticConnection)
-                    .onChange(of: app.automaticConnection) { enabled in
-                        if !enabled {
-                            app.cancelAutomaticRouting()
-                        } else {
-                            app.saveConnectionSettings()
-                            app.findWindows()
-                        }
-                    }
-                Text(app.linkMessage).font(.callout)
-                Text("切換會先停止鍵鼠與串流。重新連線後，需手動啟用控制或 Mac 延伸模式。").font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Mac 延伸畫面") {
-                if app.videoPhase == "active" {
-                    if let elapsed = app.startupElapsedMS {
-                        Text("延伸就緒：\(elapsed) ms · \(app.startupRetried ? "自動重試一次" : "首次成功")")
-                    }
-                    Text(app.virtualDisplayPlacementMessage)
-                    Text(app.cursorOverlayMessage)
-                    Text("\(app.displayStream.profile.label) · 目標 \(app.displayStream.targetRate/1_000_000) Mbps")
-                    Text(
-                        "Mac 擷取：\(app.streamPerformance.capturedFPS,specifier:"%.1f") fps · 送出：\(app.streamPerformance.sentFPS,specifier:"%.1f") fps"
-                    )
-                    Text(
-                        "編碼平均耗時：\(app.streamPerformance.averageEncodeMS,specifier:"%.1f") ms · 捨棄過期／忙碌影格：\(app.streamPerformance.droppedFPS,specifier:"%.1f") fps"
-                    )
-                    if let receiver = app.networkSnapshot?.receiver, receiver.stream_id == app.activeStreamID {
-                        if let gpu = receiver.gpu_presenting {
-                            Text(gpu ? "Windows 使用 D3D11 影像路徑" : "Windows 使用 CPU 解碼與相容顯示")
-                        }
-                        let output = receiver.gpu_presenting == true ? "提交呈現" : "顯示"
+        VStack(spacing: 0) {
+            DiagnosticTabs(section: $section).padding(.horizontal, 20).padding(.top, 16)
+            Form {
+                if section == 0 {
+                    Section("目前連線") {
                         Text(
-                            "Windows 收到：\(Double(receiver.received_fps_milli)/1000,specifier:"%.1f") fps · \(output)：\(Double(receiver.painted_fps_milli)/1000,specifier:"%.1f") fps"
+                            app.connectionState == "connected"
+                                ? "已配對並建立加密連線"
+                                : (WorkspaceIssue.explain(app.connectionMessage)?.title ?? app.connectionMessage)
                         )
-                        if receiver.gpu_presenting == true {
+                        Text(app.peerVersionMessage)
+                        if let roles = app.sessionRoles { Text(roles.summary) }
+                        DisclosureGroup("原始狀態與錯誤代碼") {
+                            Text(app.connectionMessage).textSelection(.enabled)
+                            Text(app.videoMessage).textSelection(.enabled)
+                        }
+                        if let snapshot = app.networkSnapshot, app.connectionState == "connected" {
                             Text(
-                                "接收畫布：\(receiver.width)×\(receiver.height) · 解碼呼叫：\(Double(receiver.decode_us)/1000,specifier:"%.1f") ms · GPU 提交：\(Double(receiver.paint_us)/1000,specifier:"%.1f") ms"
+                                "本機 \(snapshot.local_endpoint ?? "未知")，\(app.peerName) \(snapshot.peer_endpoint ?? "未知")"
                             )
-                        } else {
-                            Text(
-                                "接收畫布：\(receiver.width)×\(receiver.height) · 解碼：\(Double(receiver.decode_us)/1000,specifier:"%.1f") ms · 色彩轉換：\(Double(receiver.convert_us)/1000,specifier:"%.1f") ms · 顯示：\(Double(receiver.paint_us)/1000,specifier:"%.1f") ms"
-                            )
-                        }
-                        if let received = receiver.cursor_received_hz_milli,
-                            let painted = receiver.cursor_painted_hz_milli,
-                            let wait = receiver.cursor_latency_us, let longest = receiver.cursor_latency_max_us,
-                            received > 0
-                        {
-                            Text(
-                                "游標：Windows 每秒收到 \(Double(received)/1000,specifier:"%.0f") 次 · 重畫 \(Double(painted)/1000,specifier:"%.0f") 次 · 收到至重畫平均 \(Double(wait)/1000,specifier:"%.1f") ms · 最長 \(Double(longest)/1000,specifier:"%.1f") ms"
-                            )
-                        }
-                    } else {
-                        Text("Windows 處理量測：等待近期樣本／接收端未提供").foregroundStyle(.secondary)
-                    }
-                    Text("靜止畫面可能不持續更新；請在捲動時比較。送出影格不代表 Windows 已顯示。").font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text("啟用 Mac 延伸模式後，這裡會顯示游標繪製方式、延伸畫面位置與影像處理量測。").foregroundStyle(.secondary)
-                }
-            }
-            if app.controlling || app.pointerRoutingStats.moves > 0 {
-                Section("游標跨邊界檢查") {
-                    Text(
-                        "Mac 移動處理：平均 \(app.pointerRoutingStats.moveMeanMS,specifier:"%.2f") ms · 最長 \(Double(app.pointerRoutingStats.moveMaxUS)/1000,specifier:"%.2f") ms"
-                    )
-                    Text(app.pointerRoutingStats.waitSummary)
-                    Text(
-                        "超過 20 ms：\(app.pointerRoutingStats.waitsOver20MS) 次 · 超過 50 ms：\(app.pointerRoutingStats.waitsOver50MS) 次"
-                    )
-                    if app.pointerRoutingStats.entrySamples > 0 {
-                        let stats = app.pointerRoutingStats
-                        Text(
-                            "進入 Windows：平均 \(stats.entryMeanMS,specifier:"%.1f") ms · 最長 \(Double(stats.entryMaxUS)/1000,specifier:"%.1f") ms（接管至首筆移動入列）"
-                        )
-                        Text(
-                            "各階段最長：事件等待 \(Double(stats.entryWaitMaxUS)/1000,specifier:"%.1f") ms · 接管 \(Double(stats.entryCaptureMaxUS)/1000,specifier:"%.1f") ms · 入列 \(Double(stats.entrySendMaxUS)/1000,specifier:"%.1f") ms"
-                        )
-                    }
-                    if app.pointerRoutingStats.returnSamples > 0 {
-                        Text(
-                            "Windows → Mac 交接：平均 \(app.pointerRoutingStats.returnMeanMS,specifier:"%.1f") ms · 最長 \(Double(app.pointerRoutingStats.returnMaxUS)/1000,specifier:"%.1f") ms"
-                        )
-                    }
-                    if let input = app.networkSnapshot?.input, app.connectionState == "connected" {
-                        Text(
-                            "Windows 移動處理：平均 \(Double(input.mean_us)/1000,specifier:"%.2f") ms · 最長 \(Double(input.max_us)/1000,specifier:"%.2f") ms（\(input.samples) 次）"
-                        )
-                        Text("包含驗證、螢幕檢查與輸入注入；不包含網路排隊與螢幕更新。停止移動後樣本會過期。").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Text("移動事件：\(app.pointerRoutingStats.moves) · 到達邊界：\(app.pointerRoutingStats.edges)")
-                    Text(
-                        "來源未辨認：\(app.pointerRoutingStats.missingSource) · Windows 接管：\(app.pointerRoutingStats.windowsEntries) · 返回 Mac：\(app.pointerRoutingStats.macReturns) · Mac 拖曳：\(app.pointerRoutingStats.macDrags)"
-                    )
-                    Text("桌面切換／輸入擷取復原：\(app.pointerRoutingStats.tapRecoveries) 次")
-                    Text("螢幕交接後略過舊移動事件：\(app.pointerRoutingStats.staleMoves) 次")
-                    Text("以上僅計算事件次數；每次啟動控制重新計算。").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Section("游標軌跡錄製（除錯用）") {
-                HStack {
-                    if app.pointerTraceActive {
-                        Button("停止並儲存") { app.stopPointerTrace() }
-                    } else {
-                        Button("錄製 60 秒") { app.startPointerTrace() }.disabled(!app.controlling)
-                    }
-                    if let file = app.pointerTraceFile, !app.pointerTraceActive {
-                        Button("在 Finder 顯示") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
-                    }
-                }
-                if !app.pointerTraceMessage.isEmpty { Text(app.pointerTraceMessage).font(.callout) }
-                Text("預設關閉，每次需手動開始，60 秒或 10,000 筆後自動停止。只記錄游標位置、螢幕排列與路由決策；不記錄按鍵、文字或畫面。檔案只存在這台 Mac，不會傳送。").font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section("Mac 網路介面") {
-                adapters(
-                    app.localNetwork,
-                    endpoint: app.connectionState == "connected" ? app.networkSnapshot?.local_endpoint : nil)
-            }
-            Section("Windows 網路介面") {
-                if let remote = app.networkSnapshot?.remote, app.connectionState == "connected" {
-                    adapters(remote, endpoint: app.networkSnapshot?.peer_endpoint)
-                    if let age = app.networkSnapshot?.report_age_ms, age > 15_000 {
-                        Text("資訊已過期，等待 Windows 更新").foregroundStyle(.orange)
-                    }
-                    ForEach(app.linkCandidates) { candidate in
-                        HStack {
-                            Text("\(candidate.adapter.typeLabel)：\(candidate.address)").textSelection(.enabled)
-                            Spacer()
-                            if candidate.address == app.networkSnapshot?.peer_endpoint {
-                                Text("已連線")
+                            .textSelection(.enabled)
+                            if let rtt = snapshot.rtt_ms {
+                                Text("往返延遲：\(rtt,specifier:"%.1f") ms")
                             } else {
-                                Button("檢查並切換") { app.checkLink(candidate) }.disabled(app.checkingLink)
+                                Text(snapshot.supported ? "延遲：等待量測／樣本已過期" : "此 Agent 版本不支援連線診斷").foregroundStyle(
+                                    .secondary)
+                            }
+                            if let fps = snapshot.video_written_fps { Text("完成連線寫入：\(fps,specifier:"%.1f") fps") }
+                            if let rate = snapshot.video_mbps { Text("近期送出影像：\(rate,specifier:"%.1f") Mbps") }
+                            Text("延遲是加密訊息的往返時間；影像速率不是線材最高速度。").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Toggle("自動選擇已配對連線（有線優先，Wi-Fi 備援）", isOn: $app.automaticConnection)
+                            .onChange(of: app.automaticConnection) { enabled in
+                                if !enabled {
+                                    app.cancelAutomaticRouting()
+                                } else {
+                                    app.saveConnectionSettings()
+                                    app.findWindows()
+                                }
+                            }
+                        Text(app.linkMessage).font(.callout)
+                        Text("切換會先停止鍵鼠與串流。重新連線後，需手動啟用控制或 延伸桌面。").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Section("延伸畫面") {
+                        if app.videoPhase == "active" {
+                            if let failure = app.lastCodecFailure {
+                                Text("上次啟動未成功：" + failure).foregroundStyle(.secondary)
+                            }
+                            if let elapsed = app.startupElapsedMS {
+                                Text("延伸就緒：\(elapsed) ms，\(app.startupRetried ? "重試後成功" : "首次成功")")
+                            }
+                            Text(app.virtualDisplayPlacementMessage)
+                            Text(app.cursorOverlayMessage)
+                            Text(
+                                "\(app.displayStream.profile.label)，目標 \(app.displayStream.targetRate/1_000_000) Mbps"
+                            )
+                            Text(
+                                "Mac 擷取：\(app.streamPerformance.capturedFPS,specifier:"%.1f") fps，編碼入列：\(app.streamPerformance.sentFPS,specifier:"%.1f") fps"
+                            )
+                            Text(
+                                "編碼平均耗時：\(app.streamPerformance.averageEncodeMS,specifier:"%.1f") ms，捨棄過期／忙碌影格：\(app.streamPerformance.droppedFPS,specifier:"%.1f") fps"
+                            )
+                            if let receiver = app.networkSnapshot?.receiver, receiver.stream_id == app.activeStreamID {
+                                if let gpu = receiver.gpu_presenting {
+                                    Text(gpu ? "Windows 使用 D3D11 影像路徑" : "Windows 使用 CPU 解碼與相容顯示")
+                                }
+                                let output = receiver.gpu_presenting == true ? "提交呈現" : "顯示"
+                                Text(
+                                    "Windows 收到：\(Double(receiver.received_fps_milli)/1000,specifier:"%.1f") fps，\(output)：\(Double(receiver.painted_fps_milli)/1000,specifier:"%.1f") fps"
+                                )
+                                if receiver.gpu_presenting == true {
+                                    Text(
+                                        "接收畫布：\(receiver.width)×\(receiver.height)，解碼呼叫：\(Double(receiver.decode_us)/1000,specifier:"%.1f") ms，GPU 提交：\(Double(receiver.paint_us)/1000,specifier:"%.1f") ms"
+                                    )
+                                } else {
+                                    Text(
+                                        "接收畫布：\(receiver.width)×\(receiver.height)，解碼：\(Double(receiver.decode_us)/1000,specifier:"%.1f") ms，色彩轉換：\(Double(receiver.convert_us)/1000,specifier:"%.1f") ms，顯示：\(Double(receiver.paint_us)/1000,specifier:"%.1f") ms"
+                                    )
+                                }
+                                if let received = receiver.cursor_received_hz_milli,
+                                    let painted = receiver.cursor_painted_hz_milli,
+                                    let wait = receiver.cursor_latency_us, let longest = receiver.cursor_latency_max_us,
+                                    received > 0
+                                {
+                                    Text(
+                                        "游標：Windows 每秒收到 \(Double(received)/1000,specifier:"%.0f") 次，重畫 \(Double(painted)/1000,specifier:"%.0f") 次，收到至重畫平均 \(Double(wait)/1000,specifier:"%.1f") ms，最長 \(Double(longest)/1000,specifier:"%.1f") ms"
+                                    )
+                                }
+                            } else {
+                                Text("Windows 處理量測：等待近期樣本／接收端未提供").foregroundStyle(.secondary)
+                            }
+                            Text("靜止畫面可能不持續更新；請在捲動時比較。送出影格不代表 Windows 已顯示。").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text("啟用延伸桌面後，這裡會顯示游標繪製方式、延伸畫面位置與影像處理量測。").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if section == 2 {
+                    Section("診斷摘要") { DiagnosticCopyView(app: app) }
+                    if app.controlling || app.pointerRoutingStats.moves > 0 {
+                        Section("游標跨邊界檢查") {
+                            Text(
+                                "Mac 移動處理：平均 \(app.pointerRoutingStats.moveMeanMS,specifier:"%.2f") ms，最長 \(Double(app.pointerRoutingStats.moveMaxUS)/1000,specifier:"%.2f") ms"
+                            )
+                            Text(app.pointerRoutingStats.waitSummary)
+                            Text(
+                                "超過 20 ms：\(app.pointerRoutingStats.waitsOver20MS) 次，超過 50 ms：\(app.pointerRoutingStats.waitsOver50MS) 次"
+                            )
+                            if app.pointerRoutingStats.entrySamples > 0 {
+                                let stats = app.pointerRoutingStats
+                                Text(
+                                    "進入 Windows：平均 \(stats.entryMeanMS,specifier:"%.1f") ms，最長 \(Double(stats.entryMaxUS)/1000,specifier:"%.1f") ms（接管至首筆移動入列）"
+                                )
+                                Text(
+                                    "各階段最長：事件等待 \(Double(stats.entryWaitMaxUS)/1000,specifier:"%.1f") ms，接管 \(Double(stats.entryCaptureMaxUS)/1000,specifier:"%.1f") ms，入列 \(Double(stats.entrySendMaxUS)/1000,specifier:"%.1f") ms"
+                                )
+                            }
+                            if app.pointerRoutingStats.returnSamples > 0 {
+                                Text(
+                                    "Windows → Mac 交接：平均 \(app.pointerRoutingStats.returnMeanMS,specifier:"%.1f") ms，最長 \(Double(app.pointerRoutingStats.returnMaxUS)/1000,specifier:"%.1f") ms"
+                                )
+                            }
+                            if let input = app.networkSnapshot?.input, app.connectionState == "connected" {
+                                Text(
+                                    "Windows 移動處理：平均 \(Double(input.mean_us)/1000,specifier:"%.2f") ms，最長 \(Double(input.max_us)/1000,specifier:"%.2f") ms（\(input.samples) 次）"
+                                )
+                                Text("包含驗證、螢幕檢查與輸入注入；不包含網路排隊與螢幕更新。停止移動後樣本會過期。").font(.caption).foregroundStyle(
+                                    .secondary)
+                            }
+                            Text("移動事件：\(app.pointerRoutingStats.moves)，到達邊界：\(app.pointerRoutingStats.edges)")
+                            Text(
+                                "來源未辨認：\(app.pointerRoutingStats.missingSource)，Windows 接管：\(app.pointerRoutingStats.windowsEntries)，返回 Mac：\(app.pointerRoutingStats.macReturns)，Mac 拖曳：\(app.pointerRoutingStats.macDrags)"
+                            )
+                            Text("桌面切換／輸入擷取復原：\(app.pointerRoutingStats.tapRecoveries) 次")
+                            Text("螢幕交接後略過舊移動事件：\(app.pointerRoutingStats.staleMoves) 次")
+                            Text("以上僅計算事件次數；每次啟動控制重新計算。").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Section("游標軌跡錄製（除錯用）") {
+                        HStack {
+                            if app.pointerTraceActive {
+                                Button("停止並儲存") { app.stopPointerTrace() }
+                            } else {
+                                Button("錄製 60 秒") { app.startPointerTrace() }.disabled(!app.controlling)
+                            }
+                            if let file = app.pointerTraceFile, !app.pointerTraceActive {
+                                Button("在 Finder 顯示") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
                             }
                         }
+                        if !app.pointerTraceMessage.isEmpty { Text(app.pointerTraceMessage).font(.callout) }
+                        Text("預設關閉，每次需手動開始，60 秒或 10,000 筆後自動停止。只記錄游標位置、螢幕排列與路由決策；不記錄按鍵、文字或畫面。檔案只存在這台 Mac，不會傳送。").font(
+                            .caption
+                        )
+                        .foregroundStyle(.secondary)
                     }
-                    if app.linkCandidates.count < 2 {
-                        Text("要使用備援連線，Windows Agent 必須同時監聽 Wi-Fi 與有線 IP；只有一個位址時無法切換。").font(.caption).foregroundStyle(
-                            .secondary)
+                }
+                if section == 1 {
+                    Section("Mac 網路介面") {
+                        adapters(
+                            app.localNetwork,
+                            endpoint: app.connectionState == "connected" ? app.networkSnapshot?.local_endpoint : nil)
                     }
-                } else {
-                    Text(
-                        app.connectionState == "connected"
-                            ? "目前 Agent 未提供介面資訊，請更新 Windows 開發版。" : "完成配對並連線後顯示，尚未連線時不掃描區網。"
-                    ).foregroundStyle(.secondary)
+                    Section("\(app.peerName)網路介面") {
+                        if let remote = app.networkSnapshot?.remote, app.connectionState == "connected" {
+                            adapters(remote, endpoint: app.networkSnapshot?.peer_endpoint)
+                            if let age = app.networkSnapshot?.report_age_ms, age > 15_000 {
+                                Text("資訊已過期，等待\(app.peerName)更新").foregroundStyle(.orange)
+                            }
+                            ForEach(app.linkCandidates) { candidate in
+                                HStack {
+                                    Text("\(candidate.adapter.typeLabel)：\(candidate.address)").textSelection(.enabled)
+                                    Spacer()
+                                    if candidate.address == app.networkSnapshot?.peer_endpoint {
+                                        Text("已連線")
+                                    } else {
+                                        Button("檢查並切換") { app.checkLink(candidate) }.disabled(app.checkingLink)
+                                    }
+                                }
+                            }
+                            if app.linkCandidates.count < 2 {
+                                Text("要使用備援連線，\(app.peerName)必須同時監聽 Wi-Fi 與有線 IP；只有一個位址時無法切換。").font(.caption)
+                                    .foregroundStyle(
+                                        .secondary)
+                            }
+                        } else {
+                            Text(
+                                app.connectionState == "connected"
+                                    ? "\(app.peerName)未提供介面資訊，請更新對方的 ShareScreen。" : "完成配對並連線後顯示，尚未連線時不掃描區網。"
+                            ).foregroundStyle(.secondary)
+                        }
+                    }
+                    Section("線材與連接埠偵測") { HardwarePanel(app: app) }
+                    Section("螢幕與連接埠") {
+                        if app.remoteMonitors.isEmpty { Text("連線後顯示 對方螢幕與連接資訊").foregroundStyle(.secondary) }
+                        ForEach(app.remoteMonitors) { monitor in
+                            Text(
+                                "\(app.monitorName(monitor))，\(monitor.connector ?? "連接類型未確認")，\(monitor.width)×\(monitor.height)"
+                            )
+                        }
+                        Text("顯示系統回報的訊號類型。線材品牌、額定規格與機身插孔位置目前無法確認；USB-C 外形不代表 Thunderbolt 網路已可用。").font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Button("重新偵測本機介面") { app.refreshNetwork() }
                 }
-            }
-            Section("線材與連接埠偵測") { HardwarePanel(app: app) }
-            Section("螢幕與連接埠") {
-                if app.remoteMonitors.isEmpty { Text("連線後顯示 Windows 螢幕與連接資訊").foregroundStyle(.secondary) }
-                ForEach(app.remoteMonitors) { monitor in
-                    Text(
-                        "\(app.monitorName(monitor)) · \(monitor.connector ?? "連接類型未確認") · \(monitor.width)×\(monitor.height)"
-                    )
-                }
-                Text("顯示系統回報的訊號類型。線材品牌、額定規格與機身插孔位置目前無法確認；USB-C 外形不代表 Thunderbolt 網路已可用。").font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Button("重新偵測本機介面") { app.refreshNetwork() }
-        }.formStyle(.grouped).padding(16).frame(minWidth: 740, minHeight: 600)
+            }.formStyle(.grouped)
+        }.frame(minWidth: 640, minHeight: 520)
             .background(DiagnosticsWindow(reference: panel))
             .onReceive(app.telemetry) { _ in
                 if let window = panel.window, window.isVisible && !window.isMiniaturized && window.alphaValue != 0 {

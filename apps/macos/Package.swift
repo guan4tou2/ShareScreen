@@ -8,12 +8,14 @@ let package = Package(
     name: "ShareScreenApp",
     platforms: [.macOS(.v13)],
     targets: [
+        // C declarations of the Rust static libraries; the linker settings below provide them.
+        .target(name: "ShareScreenFFI", path: "Sources/ShareScreenFFI", publicHeadersPath: "include"),
         .target(
             name: "VirtualDisplayBridge", path: "Sources/VirtualDisplayBridge", publicHeadersPath: "include",
             cSettings: [.unsafeFlags(["-fobjc-arc"])]),
         .executableTarget(
             name: "ShareScreenApp",
-            dependencies: ["VirtualDisplayBridge"],
+            dependencies: ["VirtualDisplayBridge", "ShareScreenFFI"],
             path: "Sources/ShareScreenApp",
             // 以 static archives 綁定 → binary 自帶核心，不需 rpath。
             linkerSettings: [

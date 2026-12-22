@@ -15,7 +15,7 @@ final class PairingUXTests: XCTestCase {
                     adapter("external", "ethernet", "8.8.8.8"),
                 ], listeners: [], error: nil))
         XCTAssertEqual(options.map { $0.ip }, ["169.254.3.4", "10.0.0.1"])
-        XCTAssertEqual(options.first?.label, "Thunderbolt Bridge · 169.254.3.4")
+        XCTAssertEqual(options.first?.label, "Thunderbolt Bridge，169.254.3.4")
     }
     func testSeparateHandshakeErrorsAndReceiverCleanup() {
         let stages = ["resolve", "tcp", "tls", "capabilities"]

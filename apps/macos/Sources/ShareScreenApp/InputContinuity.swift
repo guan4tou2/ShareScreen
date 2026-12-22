@@ -9,6 +9,7 @@ struct ContinuousScrollDelivery {
         var delivered = 0.0
     }
     private var slices: [Slice] = []
+    var pending: Bool { !slices.isEmpty || abs(remainderX) >= 1 || abs(remainderY) >= 1 }
     private var remainderX = 0.0, remainderY = 0.0
     static let duration = 0.016
     mutating func reset() { self = Self() }
