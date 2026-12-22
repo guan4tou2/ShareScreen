@@ -16,6 +16,7 @@
 - Display Share 曾是 streaming adapter 的早期候選。它不能取代整套輸入路由，最後沒有整合。
 - 虛擬顯示器使用固定 [VirtualDisplayKit revision](https://github.com/xocialize/VirtualDisplayKit/tree/32227f2ccdbc982f8568dcee33ead2878a9698a6) 的 private declaration header，保留 MIT 授權與 attribution（見 `vendor/VirtualDisplayKit/`）。
 - Windows 介面採原生 Win32，不加入 WebView／Tauri 依賴。
+- Windows 裝置探索採用 [mdns-sd](https://github.com/keepsimple1/mdns-sd)（Apache-2.0 OR MIT）取代手寫 DNS-SD（2026-12-22）。授權與專案相同，透過 Cargo 相依引入，授權文字由 `scripts/collect_licenses.py` 收入安裝包。
 
 ## 規則
 
