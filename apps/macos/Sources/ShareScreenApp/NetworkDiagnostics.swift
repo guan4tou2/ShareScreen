@@ -25,6 +25,14 @@ struct NetworkInventory: Codable, Equatable {
     let listeners: [String]
     let error: String?
     static let empty = NetworkInventory(adapters: [], listeners: [], error: nil)
+    /// Wi-Fi is up and no wired adapter has a routable address.
+    var onWiFiOnly: Bool {
+        let routable = { (a: NetworkAdapter) in
+            a.up && a.addresses.contains { !$0.hasPrefix("169.254.") && !$0.hasPrefix("fe80") }
+        }
+        return adapters.contains { $0.kind == "wifi" && routable($0) }
+            && !adapters.contains { ["ethernet", "thunderbolt"].contains($0.kind) && routable($0) }
+    }
     func adapter(endpoint: String?) -> NetworkAdapter? {
         guard let endpoint, let host = NetworkEndpoint(endpoint)?.host else { return nil }
         let matches = adapters.filter { a in
@@ -60,6 +68,8 @@ struct NetworkSnapshot: Decodable {
     let report_age_ms: UInt64?
     let video_mbps: Double?
     var video_written_fps: Double? = nil
+    /// Average time the session took to write one video frame to the socket.
+    var video_write_ms: Double? = nil
     var receiver: ReceiverPerformance? = nil
     var input: PointerPerformance? = nil
 }

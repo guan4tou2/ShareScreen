@@ -362,7 +362,15 @@ final class AppState: ObservableObject {
         LinkOverview.current(connected: connectionState == "connected", snapshot: networkSnapshot, local: localNetwork)
     }
     var workspaceIssue: WorkspaceIssue? {
-        WorkspaceIssue.explain(videoPhase == "error" ? videoMessage : connectionMessage)
+        WorkspaceIssue.explain(
+            videoPhase == "error" ? videoMessage : connectionMessage,
+            wireless: !attemptedAddress.hasPrefix("169.254.") && localNetwork.onWiFiOnly)
+    }
+    /// The connected session runs over Wi-Fi on this Mac or on the other computer.
+    var wirelessRoute: Bool {
+        guard let network = networkSnapshot else { return false }
+        return localNetwork.adapter(endpoint: network.local_endpoint)?.kind == "wifi"
+            || network.remote?.adapter(endpoint: network.peer_endpoint)?.kind == "wifi"
     }
     func applySpeedPreset(_ preset: SpeedPreset) {
         pointerGain = preset.pointer

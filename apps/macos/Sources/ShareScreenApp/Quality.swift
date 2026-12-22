@@ -31,6 +31,18 @@ struct StreamProfile: Codable, Equatable {
         [1080, 1440, 2160].contains(height) && [30, 60].contains(fps) ? self : Self()
     }
     var width: Int { height * 16 / 9 }
+    /// Frames between forced key frames. Ordered (low-latency) streams run over TCP and lose no
+    /// frames, so a key frame is only a safety refresh: every 10 s instead of every second keeps
+    /// the large key-frame bursts from causing a stall each second on Wi-Fi.
+    var keyFrameInterval: Int { inter == true ? fps * 10 : 1 }
+    /// Over Wi-Fi the extended desktop is limited to 1080p: 1440p and 4K need 26 to 216 Mbps,
+    /// more than a shared Wi-Fi link holds steadily.
+    func limited(wireless: Bool) -> Self {
+        guard wireless, height > 1080 else { return self }
+        var profile = self
+        profile.height = 1080
+        return profile
+    }
     var label: String { "\(height)p，\(fps) fps，\(hevc ? "HEVC" : "H.264")，\(inter == true ? "低延遲" : "獨立幀")" }
     var bitrate: Int {
         if inter == true {
@@ -52,7 +64,7 @@ struct RateControl {
     private var bad = 0, good = 0
     mutating func target(
         base: Int, current: Int, rtt: Double?, sent: Double, dropped: Double,
-        writtenFPS: Double? = nil
+        writtenFPS: Double? = nil, writeMS: Double? = nil, frameMS: Double = 1000.0 / 30
     ) -> Int {
         guard sent + dropped >= 5 else {
             bad = 0
@@ -66,8 +78,11 @@ struct RateControl {
             writtenFPS.flatMap { fps in
                 sent >= 15 && fps.isFinite && fps >= 0 ? fps / sent : nil
             } ?? 1
-        bad = delivery < 0.75 || loss > 0.12 || (rtt ?? 0) > 80 ? bad + 1 : 0
-        good = delivery >= 0.90 && loss < 0.025 && (rtt ?? 0) < 40 ? good + 1 : 0
+        // Writes that block for half a frame mean the socket buffer is full: the link is
+        // slower than the bitrate. This shows before frames are lost or RTT climbs.
+        let write = writeMS ?? 0
+        bad = delivery < 0.75 || loss > 0.12 || (rtt ?? 0) > 80 || write > frameMS / 2 ? bad + 1 : 0
+        good = delivery >= 0.90 && loss < 0.025 && (rtt ?? 0) < 40 && write < frameMS / 4 ? good + 1 : 0
         if bad >= 3 {
             bad = 0
             return max(base / 4, current * 3 / 4)

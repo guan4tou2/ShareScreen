@@ -29,6 +29,8 @@ struct Data {
     receiver: Option<(sharescreen_protocol::VideoStats, Instant)>,
     input: Option<(sharescreen_protocol::InputStats, Instant)>,
     input_samples: VecDeque<(Instant, u32)>,
+    /// Time to hand each video frame to the socket, in microseconds, over the last two seconds.
+    video_writes: VecDeque<(Instant, u32)>,
 }
 impl Diagnostics {
     pub fn configure(&self, enabled: bool, inventory: Option<NetworkInventory>) {
@@ -154,6 +156,31 @@ impl Diagnostics {
             data.video.push_back((Instant::now(), bytes as u64, 1));
         }
     }
+    pub fn record_video_write(&self, took: Duration) {
+        let mut data = self.data.lock().unwrap();
+        while data
+            .video_writes
+            .front()
+            .is_some_and(|(t, _)| t.elapsed() > Duration::from_secs(2))
+        {
+            data.video_writes.pop_front();
+        }
+        if data.video_writes.len() >= 512 {
+            data.video_writes.pop_front();
+        }
+        let us = u32::try_from(took.as_micros()).unwrap_or(u32::MAX);
+        data.video_writes.push_back((Instant::now(), us));
+    }
+    /// Average time to write one video frame over the last two seconds, in milliseconds.
+    fn video_write_ms(data: &Data) -> Option<f64> {
+        let recent = data
+            .video_writes
+            .iter()
+            .filter(|(t, _)| t.elapsed() < Duration::from_secs(2))
+            .map(|(_, us)| f64::from(*us))
+            .collect::<Vec<_>>();
+        (!recent.is_empty()).then(|| recent.iter().sum::<f64>() / recent.len() as f64 / 1000.)
+    }
     pub fn snapshot(&self) -> serde_json::Value {
         let data = self.data.lock().unwrap();
         let rtt = data
@@ -173,7 +200,7 @@ impl Diagnostics {
                 / 1_000_000.0
                 / t.elapsed().as_secs_f64().clamp(1.0, 2.0)
         });
-        serde_json::json!({"supported":self.enabled.load(Ordering::SeqCst),"local_endpoint":data.local.map(|a|a.to_string()),"peer_endpoint":data.peer.map(|a|a.to_string()),"rtt_ms":rtt.map(|(ms,_)|ms),"rtt_age_ms":data.rtt.map(|(_,t)|t.elapsed().as_millis() as u64),"remote":data.inventory.as_ref().map(|(i,_)|i),"report_age_ms":data.inventory.as_ref().map(|(_,t)|t.elapsed().as_millis() as u64),"video_written_fps":fps,"video_mbps":mbps,"receiver":data.receiver.as_ref().filter(|(_,t)|t.elapsed()<Duration::from_secs(3)).map(|(v,_)|v),"input":data.input.as_ref().filter(|(_,t)|t.elapsed()<Duration::from_secs(3)).map(|(v,_)|v)})
+        serde_json::json!({"supported":self.enabled.load(Ordering::SeqCst),"local_endpoint":data.local.map(|a|a.to_string()),"peer_endpoint":data.peer.map(|a|a.to_string()),"rtt_ms":rtt.map(|(ms,_)|ms),"rtt_age_ms":data.rtt.map(|(_,t)|t.elapsed().as_millis() as u64),"remote":data.inventory.as_ref().map(|(i,_)|i),"report_age_ms":data.inventory.as_ref().map(|(_,t)|t.elapsed().as_millis() as u64),"video_written_fps":fps,"video_mbps":mbps,"video_write_ms":Self::video_write_ms(&data),"receiver":data.receiver.as_ref().filter(|(_,t)|t.elapsed()<Duration::from_secs(3)).map(|(v,_)|v),"input":data.input.as_ref().filter(|(_,t)|t.elapsed()<Duration::from_secs(3)).map(|(v,_)|v)})
     }
 }
 #[cfg(test)]
@@ -285,5 +312,17 @@ mod tests {
         d.data.lock().unwrap().video[0].0 = Instant::now() - Duration::from_secs(3);
         assert!(d.snapshot()["video_mbps"].is_null());
         assert!(d.snapshot()["video_written_fps"].is_null());
+    }
+    #[test]
+    fn video_write_time_is_averaged_and_expires() {
+        let d = Diagnostics::default();
+        assert!(d.snapshot()["video_write_ms"].is_null());
+        d.record_video_write(Duration::from_millis(2));
+        d.record_video_write(Duration::from_millis(6));
+        assert_eq!(d.snapshot()["video_write_ms"], 4.0);
+        for entry in d.data.lock().unwrap().video_writes.iter_mut() {
+            entry.0 = Instant::now() - Duration::from_secs(3);
+        }
+        assert!(d.snapshot()["video_write_ms"].is_null());
     }
 }
