@@ -69,6 +69,11 @@ pub trait VideoBackend: Send + Sync + 'static {
     fn submit(&self, packet: &Packet) -> Result<(), String>;
     /// Only returns a frame ID after its pixels have actually been painted.
     fn presented(&self) -> Result<Option<u64>, String>;
+    /// True once after the receiver lost its reference frames (for example a new decoder),
+    /// so the sender should send a key frame now instead of at the next scheduled one.
+    fn take_refresh(&self) -> bool {
+        false
+    }
     fn stop(&self) -> Result<(), String>;
     fn stats(&self) -> Option<sharescreen_protocol::VideoStats> {
         None
@@ -131,6 +136,8 @@ impl State {
 }
 pub struct VideoHub {
     pub failed_shutdown: AtomicBool,
+    /// Sender side: the receiver asked for a key frame on this stream id (0 = none).
+    refresh: std::sync::atomic::AtomicU64,
     state: Mutex<State>,
     pub backend: Option<Arc<dyn VideoBackend>>,
     pub link: Mutex<Option<VideoLink>>,
@@ -142,6 +149,7 @@ impl VideoHub {
         let (latest, _) = watch::channel(None);
         Self {
             failed_shutdown: AtomicBool::new(false),
+            refresh: std::sync::atomic::AtomicU64::new(0),
             state: Mutex::new(State {
                 ordered: None,
                 profile: STANDARD,
@@ -165,6 +173,14 @@ impl VideoHub {
     }
     pub fn status(&self) -> Status {
         self.state.lock().unwrap().status.clone()
+    }
+    /// Sender side: true once after the receiver of `stream` asked for a key frame.
+    pub fn take_refresh(&self, stream: u64) -> bool {
+        stream != 0
+            && self
+                .refresh
+                .compare_exchange(stream, 0, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
     }
     pub fn receiver_stats(&self) -> Option<sharescreen_protocol::VideoStats> {
         let state = self.state.lock().unwrap();
@@ -591,7 +607,18 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
         }
         ControlMsg::StreamPresented {
             stream_id,
+            refresh: true,
+            ..
+        } if client => {
+            let st = inner.video.state.lock().unwrap();
+            if st.status.stream_id == stream_id && st.status.phase == "active" {
+                inner.video.refresh.store(stream_id, Ordering::SeqCst);
+            }
+        }
+        ControlMsg::StreamPresented {
+            stream_id,
             frame_id,
+            ..
         } if client => {
             let mut st = inner.video.state.lock().unwrap();
             if st.status.stream_id != stream_id
@@ -772,32 +799,53 @@ pub fn stop(inner: &Arc<SessionInner>) -> Result<(), String> {
 }
 async fn receiver_watch(inner: Arc<SessionInner>, id: u64) {
     let mut tick = tokio::time::interval(Duration::from_millis(20));
+    let mut last_refresh: Option<std::time::Instant> = None;
     loop {
         tick.tick().await;
         if inner.is_breaking_down() {
             break;
         }
-        let presented = {
+        let (presented, refresh) = {
             let mut state = inner.video.state.lock().unwrap();
             if state.status.stream_id != id
                 || matches!(state.status.phase.as_str(), "off" | "error" | "stopping")
             {
                 break;
             }
-            inner
+            let backend = inner.video.backend.as_ref().unwrap();
+            // Ask again at most every 250 ms: one key frame is on its way meanwhile.
+            let refresh = state.status.phase == "active"
+                && last_refresh.is_none_or(|t| t.elapsed() >= Duration::from_millis(250))
+                && backend.take_refresh();
+            let presented = inner
                 .video
                 .backend
                 .as_ref()
                 .unwrap()
                 .presented()
-                .and_then(|frame| state.observe_frame(frame))
+                .and_then(|frame| state.observe_frame(frame));
+            (presented, refresh.then_some(state.last_frame.max(1)))
         };
+        if let Some(frame) = refresh {
+            last_refresh = Some(std::time::Instant::now());
+            if inner
+                .try_enqueue(ControlMsg::StreamPresented {
+                    stream_id: id,
+                    frame_id: frame,
+                    refresh: true,
+                })
+                .is_err()
+            {
+                break;
+            }
+        }
         match presented {
             Ok(Some(frame)) => {
                 if inner
                     .try_enqueue(ControlMsg::StreamPresented {
                         stream_id: id,
                         frame_id: frame,
+                        refresh: false,
                     })
                     .is_err()
                 {

@@ -142,6 +142,7 @@ extension AppState {
                 return
             }
             displayStream.writable = { sender.ready }
+            displayStream.refreshRequested = { sender.takeRefresh() }
             displayStream.onFrame = { data, frame in sender.send(data, frame: frame) }
             // A receiver that draws the cursor itself gets it on the control channel,
             // so it must not also be captured into the video.

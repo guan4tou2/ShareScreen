@@ -50,9 +50,13 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     private let lock = NSLock()
     private let frameGate = EncodedFrameGate()
     var performance: EncodedFrameGate.Snapshot { frameGate.snapshot() }
+    /// Key frames the receiver asked for in this stream.
+    var refreshRequests: Int { frameGate.refreshRequests }
     private var running = false
     private var nextFrame: UInt64 = 0
     var writable: (() -> Bool)?
+    /// The receiver lost its reference frames and asked for a key frame.
+    var refreshRequested: (() -> Bool)?
     private var submitted: UInt64 = 0
     // Accessed on the serial capture queue. Retain at most one surface.
     private var tail: (buffer: CVPixelBuffer, time: CMTime)?
@@ -315,6 +319,7 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             encoder = nil
         }
         writable = nil
+        refreshRequested = nil
         frameGate.reset()
         if keepDisplay { return }
         if let displayHandle { ss_virtual_destroy(displayHandle) }
@@ -381,7 +386,9 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let token = frameGate.acquire(generation: generation) else { return false }
         let pts = Self.monotonicTime(time, after: lastPTS, fps: profile.fps)
         lastPTS = pts
-        let refresh = submitted % UInt64(profile.keyFrameInterval) == 0
+        let requested = refreshRequested?() == true
+        if requested { frameGate.recordRefreshRequest() }
+        let refresh = submitted % UInt64(profile.keyFrameInterval) == 0 || requested
         submitted &+= 1
         let result = VTCompressionSessionEncodeFrame(
             encoder, imageBuffer: buffer, presentationTimeStamp: pts,

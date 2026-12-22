@@ -31,8 +31,13 @@ struct Receiver {
     draws_cursor: AtomicBool,
     cursor: Mutex<Vec<(i32, i32, bool)>>,
     cursor_images: Mutex<Vec<CursorPicture>>,
+    /// Simulates a decoder that was replaced and needs a key frame.
+    wants_refresh: AtomicBool,
 }
 impl VideoBackend for Receiver {
+    fn take_refresh(&self) -> bool {
+        self.wants_refresh.swap(false, Ordering::SeqCst)
+    }
     fn jpeg(&self) -> bool {
         self.mac_viewer || self.requested == Some(sharescreen_session::video::JPEG)
     }
@@ -193,6 +198,21 @@ async fn presentation_commit_stop_and_hidden_input_guard() {
     })
     .await
     .expect("sender measures queueing delay from the receiver's arrival report");
+    // A receiver that lost its reference frames gets a key frame request through to the sender.
+    let stream = session.video.status().stream_id;
+    assert!(!session.video.take_refresh(stream));
+    receiver.wants_refresh.store(true, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !session.video.take_refresh(stream) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("sender learns that the receiver wants a key frame");
+    assert!(
+        !session.video.take_refresh(stream),
+        "one request, one key frame"
+    );
     send_json(
         &session,
         serde_json::json!({"kind":"move","monitor":ID1,"x":10,"y":10}),

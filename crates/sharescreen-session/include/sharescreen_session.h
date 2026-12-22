@@ -132,6 +132,7 @@ char *ss_clipboard_take(ss_session_handle_t *handle);
 void *ss_video_sender_create(ss_session_handle_t *handle, uint64_t stream);
 const char *ss_stream_release(void);
 int32_t ss_video_sender_ready(void *sender);
+int32_t ss_video_sender_take_refresh(void *sender);
 int32_t ss_video_sender_frame(void *sender,const uint8_t *data,size_t length,uint64_t frame);
 void ss_video_sender_free(void *sender);
 /* 0.4 quick pairing: async and cancellable; only creates identity/trust, never input.

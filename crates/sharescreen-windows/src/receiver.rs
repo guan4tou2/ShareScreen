@@ -24,6 +24,7 @@ unsafe extern "C" {
     ) -> i32;
     fn ss_receiver_presented(handle: *mut std::ffi::c_void, id: *mut u64) -> i32;
     fn ss_receiver_stats(handle: *mut std::ffi::c_void, output: *mut u32) -> i32;
+    fn ss_receiver_take_refresh(handle: *mut std::ffi::c_void) -> i32;
     fn ss_receiver_close(handle: *mut std::ffi::c_void) -> i32;
     fn ss_receiver_cursor(handle: *mut std::ffi::c_void, x: i32, y: i32, visible: i32) -> i32;
     fn ss_receiver_cursor_image(
@@ -109,6 +110,12 @@ impl VideoBackend for NativeReceiver {
         } else {
             Ok((id != 0).then_some(id))
         }
+    }
+    fn take_refresh(&self) -> bool {
+        let Ok(guard) = self.0.lock() else {
+            return false;
+        };
+        guard.is_some_and(|handle| unsafe { ss_receiver_take_refresh(handle as *mut _) != 0 })
     }
     fn stats(&self) -> Option<sharescreen_protocol::VideoStats> {
         let guard = self.0.lock().ok()?;
