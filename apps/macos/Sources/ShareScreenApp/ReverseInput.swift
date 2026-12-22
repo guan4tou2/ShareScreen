@@ -12,6 +12,10 @@ final class ReverseInput {
     private var globalStop: Any?
     private var localStop: Any?
     private var timer: Timer?
+    /// When remote input was last applied; nil after a release.
+    private var lastInput: Date?
+    /// Remote input arrived in the last three seconds, so the other computer controls this one now.
+    var active: Bool { lastInput.map { Date().timeIntervalSince($0) < 3 } ?? false }
     private static let mapping = Dictionary(
         KeyMapping.virtualKeys.map { ($1, $0) }, uniquingKeysWith: { min($0, $1) })
 
@@ -95,6 +99,7 @@ final class ReverseInput {
         let a = event[1]
         let b = event[2]
         if event[0] != 3 { inputSource.cancelTap() }
+        lastInput = event[0] == 0 ? nil : Date()
         switch event[0] {
         case 0: release()
         case 1:
@@ -136,6 +141,7 @@ final class ReverseInput {
     func finish() {
         timer?.invalidate()
         timer = nil
+        lastInput = nil
         if let globalStop { NSEvent.removeMonitor(globalStop) }
         if let localStop { NSEvent.removeMonitor(localStop) }
         globalStop = nil

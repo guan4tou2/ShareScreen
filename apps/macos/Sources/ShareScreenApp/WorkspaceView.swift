@@ -88,7 +88,8 @@ struct WorkspaceView: View {
     private var connectionModel: ConnectionModel {
         if app.receiverVisible {
             let host = app.hostReceiver
-            return .receiver(phase: host.phase, requester: host.name, code: host.code)
+            return .receiver(
+                phase: host.phase, requester: host.name, code: host.code, controlling: host.controlling)
         }
         let snapshot = app.networkSnapshot
         let rtt = (snapshot?.rtt_age_ms ?? .max) <= 15_000 ? snapshot?.rtt_ms : nil
