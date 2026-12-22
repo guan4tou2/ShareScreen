@@ -128,7 +128,7 @@ extension Notification.Name {
 }
 
 @MainActor
-private enum ReleaseCheck {
+enum ReleaseCheck {
     static var running = false
 
     static func start() {
