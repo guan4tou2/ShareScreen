@@ -1,38 +1,73 @@
+import ShareScreenFFI
 import SwiftUI
 
 struct StreamProfile: Codable, Equatable {
+    static var release: String { String(cString: ss_stream_release()) }
     var height = 1080
     var fps = 30
     var hevc = false
     var adaptive = true
+    // nil migrates existing preferences to auto. Runtime profiles are always explicit.
+    var inter: Bool?
+    /// The one format a macOS receiver decodes: 1080p30 H.264 with inter frames.
+    static let macReceiver = Self(height: 1080, fps: 30, hevc: false, adaptive: true, inter: true)
+
+    func candidates(peer: String?, platform: String? = nil) -> [Self] {
+        guard compatible(peer) else { return [] }
+        if platform == "macos" { return [Self.macReceiver] }
+        var independent = self
+        independent.inter = false
+        independent.hevc = false
+        guard inter != false else { return [independent] }
+        var avc = self
+        avc.inter = true
+        avc.hevc = false
+        var high = avc
+        high.hevc = true
+        return hevc || inter == nil ? [high, avc, independent] : [avc, independent]
+    }
+    static let responsive = Self(height: 1080, fps: 60, hevc: false, adaptive: true)
     var normalized: Self {
         [1080, 1440, 2160].contains(height) && [30, 60].contains(fps) ? self : Self()
     }
     var width: Int { height * 16 / 9 }
-    var label: String { "\(height)p · \(fps) fps · \(hevc ? "HEVC" : "H.264")" }
+    var label: String { "\(height)p，\(fps) fps，\(hevc ? "HEVC" : "H.264")，\(inter == true ? "低延遲" : "獨立幀")" }
     var bitrate: Int {
+        if inter == true {
+            let mbps = height == 2160 ? 48 : height == 1440 ? 26 : 16
+            return mbps * (fps == 60 ? 10 : 7) * (hevc ? 75_000 : 100_000)
+        }
         let base = height == 2160 ? 144 : height == 1440 ? 80 : 48
         return base * (fps == 60 ? 15 : 10) * (hevc ? 75_000 : 100_000)
     }
     func compatible(_ peer: String?) -> Bool {
-        if height == 1080 && fps == 30 && !hevc { return true }
-        guard let version = AppRelease(peer) else { return false }
-        guard let minimum = AppRelease("0.13.0") else { return false }
-        return version >= minimum
+        guard let version = AppRelease(peer),
+            let local = AppRelease(String(cString: ss_stream_release()))
+        else { return false }
+        return version == local
     }
 }
 
 struct RateControl {
     private var bad = 0, good = 0
-    mutating func target(base: Int, current: Int, rtt: Double?, sent: Double, dropped: Double) -> Int {
+    mutating func target(
+        base: Int, current: Int, rtt: Double?, sent: Double, dropped: Double,
+        writtenFPS: Double? = nil
+    ) -> Int {
         guard sent + dropped >= 5 else {
             bad = 0
             good = 0
             return current
         }
         let loss = dropped / (sent + dropped)
-        bad = loss > 0.12 || (rtt ?? 0) > 80 ? bad + 1 : 0
-        good = loss < 0.025 && (rtt ?? 0) < 40 ? good + 1 : 0
+        // The latest-frame slot can overwrite encoded frames even at low control RTT.
+        // Ignore sparse updates and tolerate skew between the two sampling windows.
+        let delivery =
+            writtenFPS.flatMap { fps in
+                sent >= 15 && fps.isFinite && fps >= 0 ? fps / sent : nil
+            } ?? 1
+        bad = delivery < 0.75 || loss > 0.12 || (rtt ?? 0) > 80 ? bad + 1 : 0
+        good = delivery >= 0.90 && loss < 0.025 && (rtt ?? 0) < 40 ? good + 1 : 0
         if bad >= 3 {
             bad = 0
             return max(base / 4, current * 3 / 4)
@@ -48,7 +83,8 @@ struct RateControl {
 struct QualitySettings: View {
     @ObservedObject var app: AppState
     var body: some View {
-        GroupBox("Mac 延伸畫質") {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("延伸畫質").font(.headline)
             VStack(alignment: .leading, spacing: 10) {
                 Picker("解析度", selection: $app.streamProfile.height) {
                     Text("1080p").tag(1080)
@@ -59,10 +95,29 @@ struct QualitySettings: View {
                     Text("30 fps").tag(30)
                     Text("60 fps").tag(60)
                 }.pickerStyle(.segmented)
-                Toggle("使用 HEVC 硬體編碼", isOn: $app.streamProfile.hevc)
+                Picker(
+                    "編碼方式",
+                    selection: Binding(
+                        get: {
+                            app.streamProfile.inter == false
+                                ? 2 : app.streamProfile.inter == true && !app.streamProfile.hevc ? 1 : 0
+                        },
+                        set: { choice in
+                            app.streamProfile.hevc = choice == 0
+                            app.streamProfile.inter = choice != 2
+                        })
+                ) {
+                    Text("自動，優先 HEVC").tag(0)
+                    Text("H.264 低延遲").tag(1)
+                    Text("H.264 獨立幀").tag(2)
+                }
                 Toggle("依延遲與丟幀調整位元率", isOn: $app.streamProfile.adaptive)
-                Hint("初始目標 \(app.streamProfile.bitrate/1_000_000) Mbps。請先停止延伸再調整。高畫質需兩端 0.13 以上，HEVC 需 Windows 解碼器。")
-                Button("恢復相容設定") { app.streamProfile = StreamProfile() }
+                Hint("兩端須使用相同版本。自動模式會在 HEVC 無法啟動時改用 H.264。")
+                HStack {
+                    Button("流暢捲動，1080p 60 fps") { app.streamProfile = .responsive }
+                    Button("使用獨立幀") { app.streamProfile = StreamProfile(inter: false) }
+                }
+                Hint("有線連線捲動或拖曳不順時，可先試 60 fps。若 Windows 顯示幀率跟不上，請改回 30 fps。")
             }.padding(8)
         }.disabled(!["off", "error"].contains(app.videoPhase)).onChange(of: app.streamProfile) { _ in
             app.saveConnectionSettings()

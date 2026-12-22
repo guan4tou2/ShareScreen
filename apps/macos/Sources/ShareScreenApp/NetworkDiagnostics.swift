@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ShareScreenFFI
 import SystemConfiguration
 
 struct NetworkAdapter: Codable, Equatable, Identifiable {
@@ -58,6 +59,7 @@ struct NetworkSnapshot: Decodable {
     let remote: NetworkInventory?
     let report_age_ms: UInt64?
     let video_mbps: Double?
+    var video_written_fps: Double? = nil
     var receiver: ReceiverPerformance? = nil
     var input: PointerPerformance? = nil
 }
@@ -197,12 +199,6 @@ enum LocalNetworkInventory {
     }
 }
 
-@_silgen_name("ss_link_probe_start") func ss_link_probe_start(
-    _ handle: UnsafeMutableRawPointer?, _ address: UnsafePointer<CChar>
-) -> UnsafeMutableRawPointer?
-@_silgen_name("ss_link_probe_status") func ss_link_probe_status(_ probe: UnsafeMutableRawPointer?)
-    -> UnsafeMutablePointer<CChar>?
-@_silgen_name("ss_link_probe_free") func ss_link_probe_free(_ probe: UnsafeMutableRawPointer?)
 struct ProbeSnapshot: Decodable {
     let state: String
     var ok: Bool? = nil

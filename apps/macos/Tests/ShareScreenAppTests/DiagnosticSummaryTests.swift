@@ -51,7 +51,7 @@ final class DiagnosticSummaryTests: XCTestCase {
         let summary = DiagnosticSummary.render(app, os: os)
         XCTAssertFalse(summary.contains("10.0.0.2"))
         XCTAssertFalse(summary.contains("3.0 ms"))
-        XCTAssertTrue(summary.contains("Windows 螢幕：尚未連線，未確認"))
+        XCTAssertTrue(summary.contains("對方螢幕：尚未連線，未確認"))
         XCTAssertFalse(summary.contains("3111×1999"))
         XCTAssertFalse(summary.contains("Mac 螢幕 2"))
         XCTAssertTrue(summary.contains("Mac 螢幕：目前未取得原生資訊"))

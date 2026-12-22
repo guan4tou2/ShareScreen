@@ -5,7 +5,7 @@ import SwiftUI
 extension AppState {
     func connect() {
         guard !remoteAddress.trimmingCharacters(in: .whitespaces).isEmpty else {
-            connectionMessage = "請輸入對方 IP:port"
+            connectionMessage = "請先尋找裝置，或輸入對方顯示的區網位址"
             return
         }
         disconnect()
@@ -87,7 +87,7 @@ extension AppState {
             if videoPhase == "active" {
                 displayStream.adapt(
                     rtt: (snapshot.network?.rtt_age_ms ?? UInt64.max) <= 15000 ? snapshot.network?.rtt_ms : nil,
-                    performance: performance)
+                    writtenFPS: snapshot.network?.video_written_fps, performance: performance)
             }
             if pointerRoutingStats != input.routingStats { pointerRoutingStats = input.routingStats }
             if streamPerformance != performance { streamPerformance = performance }
@@ -98,6 +98,7 @@ extension AppState {
             connectionRetries = 0
             if previousState != "connected" && !recoveryActive { linkMessage = "已建立安全連線；下方會標示目前使用的網路介面" }
             if peerAppVersion != snapshot.peer_app_version { peerAppVersion = snapshot.peer_app_version }
+            if peerPlatform != snapshot.peer_platform { peerPlatform = snapshot.peer_platform }
             routeFingerprint = snapshot.peer_fingerprint
             if let saved = receiverStableID, let match = snapshot.monitors.first(where: { $0.stable_id == saved }),
                 snapshot.monitors.filter({ $0.stable_id == saved }).count == 1, receiverMonitor != match.id
@@ -115,7 +116,7 @@ extension AppState {
                 resumeAvailable = !textSession
                 remoteAddress = attemptedAddress
                 saveConnectionSettings()
-                linkMessage = textSession ? "已恢復僅剪貼簿連線" : "已重新建立加密連線。鍵鼠與 Mac 延伸模式已停止，請確認後重新啟用"
+                linkMessage = textSession ? "已恢復僅剪貼簿連線" : "已重新建立加密連線。鍵鼠與 延伸桌面已停止，請確認後重新啟用"
             }
             if previousState != "connected" || remoteMonitors != snapshot.monitors {
                 connectionMessage = "已建立加密連線；對方回報 \(snapshot.monitors.count) 台螢幕"
@@ -139,7 +140,10 @@ extension AppState {
                     }
                 }
             }
+            if let proposal = snapshot.workspace_edit { receiveProposal(proposal) }
+            if let action = snapshot.workspace_request, action != 0 { handleWorkspaceRequest(action) }
         } else {
+            clearWorkspaceAccess()
             stopControl()
             remoteMonitors = []
             connectionMessage = snapshot.error ?? (snapshot.state == "connecting" ? "正在連線…" : "連線已中斷")
@@ -152,7 +156,7 @@ extension AppState {
                 streamStarting = false
                 resumeWindowsControl = false
                 videoPhase = "off"
-                videoMessage = "Windows 模式"
+                videoMessage = "各自顯示"
                 deniedUntil[attemptedAddress] = Date().addingTimeInterval(30)
                 if !RecoveryPolicy.retryable(snapshot.error) {
                     recoveryBlocked = true
@@ -215,6 +219,7 @@ extension AppState {
         }
     }
     func disconnect() {
+        clearWorkspaceAccess()
         shareImages = false
         imageAgreement = false
         receivedFile = nil
@@ -230,6 +235,7 @@ extension AppState {
         resumeAvailable = false
         connectionRetries = 0
         peerAppVersion = nil
+        peerPlatform = nil
         sessionRoles = nil
         recoveryBlocked = false
         cancelQuickPair()
@@ -259,7 +265,7 @@ extension AppState {
         streamStarting = false
         resumeWindowsControl = false
         videoPhase = "off"
-        videoMessage = "Windows 模式"
+        videoMessage = "各自顯示"
     }
 
     func findWindows() {
@@ -401,7 +407,7 @@ extension AppState {
         streamStarting = false
         resumeWindowsControl = false
         videoPhase = "off"
-        videoMessage = "Windows 模式"
+        videoMessage = "各自顯示"
         recoveryCandidates = Array(candidates.prefix(8))
         recoveryDeadline = Date().addingTimeInterval(30)
         nextAttempt = Date().addingTimeInterval(0.5)
@@ -414,6 +420,6 @@ extension AppState {
         }
         connectionState = "reconnecting"
         connectionMessage = "鍵鼠與串流已停止，正在重新選擇連線…"
-        linkMessage = "只連向同一台已配對電腦；不重送之前的按鍵或自動恢復 Mac 模式"
+        linkMessage = "只連向同一台已配對電腦；不重送之前的按鍵或自動恢復延伸桌面"
     }
 }

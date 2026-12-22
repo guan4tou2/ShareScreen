@@ -1,11 +1,14 @@
 import Darwin
 import Foundation
+import ShareScreenFFI
 
 struct DiscoveredWindows: Identifiable, Equatable {
     let id: String
     let name: String
     let fingerprint: String
     let addresses: [String]
+    /// Unverified TXT hint ("macos" / "windows"); the TLS Hello is authoritative.
+    var platform: String? = nil
     func preferredAddresses(local: NetworkInventory) -> [String] {
         // A Bridge is a distinct OS type, not proof of Thunderbolt. Its active
         // IPv4 link-local address still provides a direct-link candidate.
@@ -29,7 +32,8 @@ struct DiscoveredWindows: Identifiable, Equatable {
     }
     func preferredAddress(local: NetworkInventory) -> String? { preferredAddresses(local: local).first }
     static func from(name: String, txt: Data?, addresses: [Data]) -> DiscoveredWindows? {
-        guard let txt, let value = NetService.dictionary(fromTXTRecord: txt)["fp"],
+        let record = txt.map(NetService.dictionary(fromTXTRecord:)) ?? [:]
+        guard let value = record["fp"],
             let fingerprint = String(data: value, encoding: .utf8), fingerprint.count == 64,
             fingerprint.allSatisfy({ "0123456789abcdefABCDEF".contains($0) })
         else { return nil }
@@ -47,8 +51,10 @@ struct DiscoveredWindows: Identifiable, Equatable {
             }
         }
         guard !endpoints.isEmpty else { return nil }
+        let os = record["os"].flatMap { String(data: $0, encoding: .utf8) }
         return DiscoveredWindows(
-            id: name, name: name, fingerprint: fingerprint.lowercased(), addresses: Array(Set(endpoints)).sorted())
+            id: name, name: name, fingerprint: fingerprint.lowercased(), addresses: Array(Set(endpoints)).sorted(),
+            platform: ["macos", "windows"].contains(os ?? "") ? os : nil)
     }
 }
 /// Browser runs only after an explicit user request or previously enabled automatic routing.
@@ -149,7 +155,3 @@ final class DeviceDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDele
         }
     }
 }
-@_silgen_name("ss_discovery_probe_start")
-func ss_discovery_probe_start(
-    _ directory: UnsafePointer<CChar>, _ address: UnsafePointer<CChar>, _ fingerprint: UnsafePointer<CChar>
-) -> UnsafeMutableRawPointer?

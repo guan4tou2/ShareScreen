@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import ShareScreenFFI
 import SwiftUI
 
 func withFFI(_ pointer: UnsafeMutablePointer<CChar>?) -> String {
@@ -44,7 +45,7 @@ final class AppState: ObservableObject {
     }
     struct Arrangement: Codable { let blocks: [Block] }
     @Published var statusToken = "unpaired"
-    @Published var statusMessage = "未配對 · 排列預覽"
+    @Published var statusMessage = "未配對，排列預覽"
     @Published var alertMessage: String?
     @Published var blocks: [Block] = []
     @Published var displayNames: [String: String] = [:]
@@ -65,13 +66,14 @@ final class AppState: ObservableObject {
     @Published var connectionState = "disconnected"
     @Published var connectionMessage = "尚未連線"
     @Published var remoteMonitors: [RemoteMonitor] = []
+    @Published var deskStatus: String?
     @Published var controlling = false
     @Published var remoteOwnership = false
     @Published var accessibilityGranted = false
     @Published var screenCaptureGranted = false
     @Published var videoSupported = false
     @Published var videoPhase = "off"
-    @Published var videoMessage = "Windows 模式"
+    @Published var videoMessage = "各自顯示"
     @Published var receiverMonitor = ""
     @Published var localNetwork = NetworkInventory.empty
     // High-frequency telemetry is sampled by the diagnostics UI. It must not
@@ -102,7 +104,7 @@ final class AppState: ObservableObject {
     @Published var deviceProfiles: [String: DeviceProfile] = [:]
     @Published var invertScroll = false
     @Published var acceleration = false
-    @Published var swapCommand = false
+    @Published var windowsModifiers: WindowsModifierMode = .standard
     @Published var pointerGain = InputTuning.recommended.pointer
     @Published var scrollGain = InputTuning.recommended.scroll
     @Published var linkMessage = "首次請手動輸入 Windows 位址並配對"
@@ -110,6 +112,8 @@ final class AppState: ObservableObject {
     @Published var hardwareReport = HardwareReport()
     @Published var checkingHardware = false
     @Published var peerAppVersion: String?
+    /// Peer OS reported in Hello; nil before connecting or for older peers.
+    @Published var peerPlatform: String?
     @Published var resumeAvailable = false
     @Published var preferredMode = "windows"
     @Published var peerDisplayName = ""
@@ -149,7 +153,10 @@ final class AppState: ObservableObject {
     var streamRequest: UInt64?
     var activeStreamID: UInt64? { videoPhase == "active" ? streamRequest : nil }
     var streamStarting = false
+    var codecFallbacks: [StreamProfile] = []
+    var retryLocalEncoder = false
     var startupRetry: StreamStartupRetry?
+    var lastCodecFailure: String?
     var startupRetried = false
     var startupBegan: UInt64?
     var startupElapsedMS: UInt64?
@@ -172,6 +179,13 @@ final class AppState: ObservableObject {
     var clipboardAnnounced = false
     /// Sends the Mac cursor to a receiver that draws it itself; nil while it is captured into the video.
     var cursorOverlay: CursorOverlaySender?
+    var sentLayout: String?
+    var layoutRevision: UInt32 = 0
+    @Published var layoutProposal: String?
+    @Published var allowWindowsModes = false
+    @Published var windowsDeskRequest = false
+    var modePointer: ModePointer?
+    var resumeDeskForPeer: String?
     var resumeWindowsControl = false
     lazy var session = SessionBridge(directory: store.directory + "/identity")
     let input = RemoteInputController()
@@ -287,7 +301,7 @@ final class AppState: ObservableObject {
             if let saved = config.layout, Self.validationError(saved) == nil {
                 layout = LayoutState(baseline: saved, working: saved)
                 reloadWorking()
-                statusMessage = "已讀取保存的排列 · 遠端螢幕仍為示範"
+                statusMessage = "已讀取保存的排列，遠端螢幕仍為示範"
             } else if config.layout == nil {
                 useDefault()
             } else {
@@ -323,7 +337,7 @@ final class AppState: ObservableObject {
             && (resumeAfterWake || connectionState == "connected" || connectionState == "connecting" || recoveryActive)
         disconnect()
         resumeAfterWake = shouldResume
-        connectionMessage = shouldResume ? "Mac 已睡眠或鎖定；回來後會重新尋找 Windows，不會自動接管輸入" : "Mac 已睡眠或鎖定，遠端控制已停止；回來後可重新連線"
+        connectionMessage = shouldResume ? "Mac 已睡眠或鎖定；回來後會重新尋找裝置，不會自動接管輸入" : "Mac 已睡眠或鎖定，遠端控制已停止；回來後可重新連線"
     }
     func resumeAfterSleep() {
         guard resumeAfterWake, automaticConnection else { return }
@@ -363,12 +377,17 @@ final class AppState: ObservableObject {
     func continueWorkspace() {
         if preferredMode == "mac" { startMacMode() } else { startControl() }
     }
+    /// One name for the other computer across the UI. Only claims an OS the peer reported.
+    var peerName: String { PeerName.label(platform: peerPlatform) }
     var peerVersionMessage: String {
-        guard connectionState == "connected" else { return "連線後檢查 Windows 版本與功能；不要求無關的更新。" }
+        guard connectionState == "connected" else { return "連線後檢查對方電腦的版本與功能；不要求無關的更新。" }
         guard let peer = AppRelease(peerAppVersion), peer != AppRelease("0.1.0") else {
-            return "Windows 未提供可辨識的發行版本；目前依實際支援功能連線，不強制更新。"
+            return "\(peerName)未提供可辨識的發行版本；目前依實際支援功能連線，不強制更新。"
         }
-        return "Windows \(peer.label) · 已通過通訊相容性檢查" + (videoSupported ? "" : "；延伸桌面需更新 Windows")
+        if !streamProfile.compatible(peerAppVersion) { return "\(peerName) \(peer.label)：分享畫面需更新至與本機相同的版本" }
+        return "\(peerName) \(peer.label)：已通過通訊相容性檢查"
+            + (videoSupported
+                ? "" : peerPlatform == "macos" ? "；對方未允許接收畫面" : "；延伸桌面需更新\(peerName)")
     }
     deinit {
         statusTimer?.invalidate()

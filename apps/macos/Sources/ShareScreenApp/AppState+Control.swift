@@ -55,6 +55,7 @@ extension AppState {
     }
 
     func handleInputStop(reason: String, disposition: InputStopDisposition) {
+        setWorkspaceAccess(false)
         controlling = false
         remoteOwnership = false
         connectionMessage = reason
@@ -101,7 +102,8 @@ extension AppState {
             pointerTraceMessage = "游標軌跡儲存失敗：\(error.localizedDescription)"
         }
     }
-    func stopControl() {
+    func stopControl(preservingMode: Bool = false) {
+        if !preservingMode { setWorkspaceAccess(false) }
         controlGeneration &+= 1
         input.stop()
         if controlling && connectionState == "connected" {
@@ -109,5 +111,95 @@ extension AppState {
         }
         controlling = false
         remoteOwnership = false
+    }
+}
+
+extension AppState {
+    func clearWorkspaceAccess() {
+        sentLayout = nil
+        layoutProposal = nil
+        allowWindowsModes = false
+        windowsDeskRequest = false
+        resumeDeskForPeer = nil
+        modePointer = nil
+    }
+    func setWorkspaceAccess(_ enabled: Bool) {
+        if !enabled {
+            if allowWindowsModes { session.deskCommand(4) }
+            clearWorkspaceAccess()
+            return
+        }
+        guard controlling, connectionState == "connected", !switchingMode, macModeTargetReady, screenCaptureGranted,
+            routeFingerprint == expectedFingerprint, !expectedFingerprint.isEmpty, sessionRoles?.send_video == true,
+            let version = AppRelease(peerAppVersion), version >= AppRelease("0.14.6")!
+        else { return }
+        allowWindowsModes = session.deskCommand(3)
+        if allowWindowsModes, version >= AppRelease("0.14.8")!, layout.working == layout.baseline {
+            layoutRevision = UInt32.random(in: 1...UInt32.max)
+            var copy = blocks
+            for i in copy.indices {
+                let b = blocks[i]
+                copy[i] = Block(
+                    id: "panel-\(i)", name: String(displayName(for: b).prefix(48)), x: b.x, y: b.y, width: b.width,
+                    height: b.height, ppi: b.ppi, dell: b.dell)
+            }
+            if let data = try? JSONEncoder().encode(Arrangement(blocks: copy)),
+                session.deskCommand(5, [layoutRevision, String(decoding: data, as: UTF8.self)])
+            {
+                sentLayout = layout.baseline
+            }
+        }
+    }
+    func handleWorkspaceRequest(_ action: Int) {
+        guard (allowWindowsModes || action == 3), controlling, !switchingMode, routeFingerprint == expectedFingerprint,
+            !expectedFingerprint.isEmpty,
+            connectionState == "connected"
+        else { return }
+        switch action {
+        case 1 where videoPhase == "active": chooseWindowsMode()
+        case 2 where videoPhase != "active" && macModeTargetReady && screenCaptureGranted && accessibilityGranted:
+            startMacMode()
+        case 3 where deskStatus == nil: windowsDeskRequest = true
+        default: break
+        }
+    }
+    func enableDesk() {
+        windowsDeskRequest = false
+        input.startDesk(session) { [weak self] in self?.deskStatus = $0 }
+    }
+    func rememberModePointer() {
+        modePointer = nil
+        resumeDeskForPeer = nil
+        guard controlling, let peer = routeFingerprint else { return }
+        modePointer = input.capturePointer(peer: peer, layout: layout.baseline)
+        if input.deskGranted { resumeDeskForPeer = peer }
+    }
+    func restoreModePointer() {
+        defer {
+            modePointer = nil
+            resumeDeskForPeer = nil
+        }
+        guard controlling, let peer = routeFingerprint else { return }
+        if let saved = modePointer, saved.peer == peer, saved.layout == layout.baseline {
+            input.restorePointer(saved)
+        }
+        if resumeDeskForPeer == peer { enableDesk() }
+    }
+}
+
+extension AppState {
+    /// Label for the header stop button, or nil when nothing remote is active.
+    var remoteStopLabel: String? {
+        if reverseRequested && connectionState == "connected" { return "結束對方控制" }
+        if controlling { return "停止控制" }
+        return nil
+    }
+    /// Same outcome as Ctrl＋Option＋Escape: release input and return control locally.
+    func stopRemoteActivity() {
+        if reverseRequested {
+            disconnect()
+        } else if controlling {
+            stopControl()
+        }
     }
 }

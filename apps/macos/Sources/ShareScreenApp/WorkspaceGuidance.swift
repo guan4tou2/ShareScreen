@@ -1,43 +1,52 @@
 import Foundation
 
+/// What the issue banner's button does. The raw value is only its label.
+enum IssueAction: String, Equatable {
+    case retryConnection = "重試連線"
+    case retryExtension = "重試延伸模式"
+    case reviewPairing = "查看配對設定"
+}
+
 struct WorkspaceIssue: Equatable {
-    let title: String, detail: String, action: String
+    let title: String, detail: String, action: IssueAction
     static func explain(_ raw: String) -> Self? {
         let value = raw.lowercased()
         if value.contains("clipboard-only-needs-updated-peer") {
-            return Self(title: "Windows 無法使用僅剪貼簿模式", detail: "請更新 Windows 至 0.10.0 以上，或在設定改用自動協商。", action: "重試連線")
+            return Self(
+                title: "對方無法使用僅剪貼簿模式", detail: "請更新對方的 ShareScreen 至 0.10.0 以上，或在設定改用自動協商。", action: .retryConnection)
         }
         if value.contains("handshake-timeout:tcp") || value.contains("tcp connect:") {
             return Self(
-                title: "無法連到對方的共享服務", detail: "請確認對方已開始共享、位址正確，並確認系統允許 ShareScreen 接收連線。可改試另一個網路介面。", action: "重試連線")
+                title: "無法連到對方的共享服務", detail: "請確認對方已開始共享、位址正確，並確認系統允許 ShareScreen 接收連線。可改試另一個網路介面。",
+                action: .retryConnection)
         }
         if value.contains("handshake-timeout:tls") {
-            return Self(title: "裝置身分驗證逾時", detail: "已建立 TCP 連線，請確認對方已解鎖、版本相容，再重試。", action: "重試連線")
+            return Self(title: "裝置身分驗證逾時", detail: "已建立 TCP 連線，請確認對方已解鎖、版本相容，再重試。", action: .retryConnection)
         }
         if value.contains("handshake-timeout:capabilities") {
-            return Self(title: "功能協商逾時", detail: "裝置已驗證，請確認對方程式仍有回應。", action: "重試連線")
+            return Self(title: "功能協商逾時", detail: "裝置已驗證，請確認對方程式仍有回應。", action: .retryConnection)
         }
         if value.contains("handshake-timeout:resolve") {
-            return Self(title: "解析位址逾時", detail: "請改用對方列出的區網 IPv4 位址。", action: "重試連線")
+            return Self(title: "解析位址逾時", detail: "請改用對方列出的區網 IPv4 位址。", action: .retryConnection)
         }
         if value.contains("handshake-timeout") {
             return Self(
-                title: "Windows 尚未完成安全連線", detail: "請確認 Windows 已解鎖並啟動共享。可先重試；若持續失敗，再於 Windows 停止並重新啟動共享。",
-                action: "重試連線")
+                title: "對方尚未完成安全連線", detail: "請確認對方已解鎖並啟動共享。可先重試；若持續失敗，再於對方電腦停止並重新啟動共享。",
+                action: .retryConnection)
         }
         if value.contains("first-frame") {
             return Self(
-                title: "尚未收到延伸桌面的第一張畫面", detail: "連線可能仍正常。請確認 Windows 已解鎖，再重試延伸模式；尚未成功前不會切換畫面。", action: "重試延伸模式")
+                title: "尚未收到延伸桌面的第一張畫面", detail: "連線可能仍正常。請確認對方已解鎖，再重試延伸模式；尚未成功前不會切換畫面。", action: .retryExtension)
         }
         if value.contains("身分不同") || value.contains("trust") || value.contains("fingerprint")
             || value.contains("certificate")
         {
-            return Self(title: "電腦身分無法確認", detail: "請核對已配對的電腦。身分不同時不會自動重試或接管輸入。", action: "查看配對設定")
+            return Self(title: "電腦身分無法確認", detail: "請核對已配對的電腦。身分不同時不會自動重試或接管輸入。", action: .reviewPairing)
         }
         if value.contains("heartbeat") || value.contains("transport:") || value.contains("write-failed")
             || value.contains("connect-timeout")
         {
-            return Self(title: "與 Windows 的連線中斷", detail: "輸入已釋放。請確認兩台電腦與線路就緒，再重試；已開啟自動連線時會尋找原本的電腦。", action: "重試連線")
+            return Self(title: "與對方的連線中斷", detail: "輸入已釋放。請確認兩台電腦與線路就緒，再重試；已開啟自動連線時會尋找原本的電腦。", action: .retryConnection)
         }
         return nil
     }
@@ -81,17 +90,16 @@ enum SpeedPreset: String, CaseIterable, Identifiable {
     case slow = "慢", standard = "標準", fast = "快"
     var id: String { rawValue }
     var pointer: Double {
-        switch self {
-        case .slow: return 1
-        case .standard: return 1.5
-        case .fast: return 2.2
-        }
+        Double([WorkspaceUI.pointerSlow, WorkspaceUI.pointerStandard, WorkspaceUI.pointerFast][index]) / 10
     }
     var scroll: Double {
+        Double([WorkspaceUI.scrollSlow, WorkspaceUI.scrollStandard, WorkspaceUI.scrollFast][index]) / 20
+    }
+    private var index: Int {
         switch self {
-        case .slow: return 0.25
-        case .standard: return 0.5
-        case .fast: return 0.8
+        case .slow: return 0
+        case .standard: return 1
+        case .fast: return 2
         }
     }
 }

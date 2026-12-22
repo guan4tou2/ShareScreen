@@ -1,6 +1,7 @@
 import AppKit
 import CoreMedia
 import ScreenCaptureKit
+import ShareScreenFFI
 import VideoToolbox
 import VirtualDisplayBridge
 
@@ -14,11 +15,11 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     private var rateControl = RateControl()
     private(set) var targetRate = StreamProfile().bitrate
-    func adapt(rtt: Double?, performance: EncodedFrameGate.Snapshot) {
+    func adapt(rtt: Double?, writtenFPS: Double?, performance: EncodedFrameGate.Snapshot) {
         guard profile.adaptive else { return }
         let next = rateControl.target(
             base: profile.bitrate, current: targetRate, rtt: rtt, sent: performance.sentFPS,
-            dropped: performance.droppedFPS)
+            dropped: performance.droppedFPS, writtenFPS: writtenFPS)
         guard next != targetRate else { return }
         if let encoder,
             VTSessionSetProperty(encoder, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: next))
@@ -40,12 +41,19 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     private var originalMain: CGDirectDisplayID = 0
     private var capture: SCStream?
     private var encoder: VTCompressionSession?
-    private let queue = DispatchQueue(label: "dev.sharescreen.encode")
+    private let queue = DispatchQueue(label: "dev.sharescreen.encode", qos: .userInitiated)
+    private var activity: NSObjectProtocol?
     private let lock = NSLock()
     private let frameGate = EncodedFrameGate()
     var performance: EncodedFrameGate.Snapshot { frameGate.snapshot() }
     private var running = false
     private var nextFrame: UInt64 = 0
+    var writable: (() -> Bool)?
+    private var submitted: UInt64 = 0
+    // Accessed on the serial capture queue. Retain at most one surface.
+    private var tail: (buffer: CVPixelBuffer, time: CMTime)?
+    private var captureRevision: UInt64 = 0
+    private var lastPTS = CMTime.invalid
     private var epoch: UInt = 1
     private var frameCallback: ((Data, UInt64) -> Bool)?
     private var errorCallback: ((String) -> Void)?
@@ -182,10 +190,11 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         let config = SCStreamConfiguration()
         config.width = profile.width
         config.height = profile.height
-        config.minimumFrameInterval = CMTime(value: 1, timescale: Int32(profile.fps))
+        // The virtual display already paces 60 Hz. A second interval gate can skip early refreshes.
+        config.minimumFrameInterval = profile.fps == 60 ? .zero : CMTime(value: 1, timescale: Int32(profile.fps))
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.colorMatrix = kCVImageBufferYCbCrMatrix_ITU_R_709_2
-        config.queueDepth = 3
+        config.queueDepth = profile.fps == 60 ? 5 : 3
         config.showsCursor = capturesCursor
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
@@ -223,9 +232,8 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         for (key, value) in [
             (kVTCompressionPropertyKey_RealTime, kCFBooleanTrue as CFTypeRef),
             (kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse as CFTypeRef),
-            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: 1)),
-            // Every packet is an independent IDR. Preserve desktop text during
-            // motion rather than applying a video-oriented 12 Mbps budget.
+            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: profile.inter == true ? profile.fps : 1)),
+            // Refresh once per second in ordered mode. Compatibility mode stays all-IDR.
             (kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: profile.bitrate)),
             (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: profile.fps)),
             (kVTCompressionPropertyKey_ColorPrimaries, kCMFormatDescriptionColorPrimaries_ITU_R_709_2 as CFTypeRef),
@@ -254,7 +262,8 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     private func acceptsFrame(_ generation: UInt, ageMS: Double) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return running && generation == epoch && EncodedFrameGate.accepts(ageMS, first: nextFrame == 0)
+        return running && generation == epoch
+            && (profile.inter == true || EncodedFrameGate.accepts(ageMS, first: nextFrame == 0))
     }
     private func currentEpoch() -> UInt {
         lock.lock()
@@ -274,23 +283,36 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     private func enable() {
         frameGate.reset()
         lock.lock()
+        if activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "ShareScreen live display")
+        }
         running = true
         nextFrame = 0
+        submitted = 0
         lock.unlock()
     }
-    func stop() {
+    func stop(keepDisplay: Bool = false) {
         lock.lock()
         running = false
+        let ending = activity
+        activity = nil
         epoch += 1
         let previous = capture
         capture = nil
         lock.unlock()
+        if let ending { ProcessInfo.processInfo.endActivity(ending) }
         if let previous { Task { try? await previous.stopCapture() } }
         queue.sync {
+            tail = nil
+            captureRevision &+= 1
+            lastPTS = .invalid
             if let encoder { VTCompressionSessionInvalidate(encoder) }
             encoder = nil
         }
+        writable = nil
         frameGate.reset()
+        if keepDisplay { return }
         if let displayHandle { ss_virtual_destroy(displayHandle) }
         displayHandle = nil
         displayID = 0
@@ -307,7 +329,7 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             let attachment = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
                 as? [[SCStreamFrameInfo: Any]],
             let raw = attachment.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
-            let buffer = CMSampleBufferGetImageBuffer(sampleBuffer), let encoder
+            let buffer = CMSampleBufferGetImageBuffer(sampleBuffer), encoder != nil
         else { return }
         guard CVPixelBufferGetWidth(buffer) == profile.width, CVPixelBufferGetHeight(buffer) == profile.height else {
             fail("擷取影像尺寸與延伸桌面不符，已停止以避免縮放模糊", source: stream)
@@ -318,16 +340,59 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         let generation = epoch
         lock.unlock()
         guard enabled else { return }
-        guard let token = frameGate.acquire(generation: generation) else { return }
+        let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        captureRevision &+= 1
+        let revision = captureRevision
+        if profile.inter == true { tail = (buffer, time) }
+        let accepted = submitSurface(buffer, time: time, generation: generation)
+        if profile.inter == true && (profile.hevc || !accepted) {
+            // Some HEVC MFTs keep one picture until the next input. Flush on idle,
+            // including a static first screen. A newer capture supersedes this task.
+            flushOnIdle(
+                revision: revision, generation: generation, remaining: profile.hevc && !accepted ? 2 : 1, attempts: 6)
+        } else {
+            tail = nil
+        }
+    }
+    private func flushOnIdle(revision: UInt64, generation: UInt, remaining: Int, attempts: Int) {
+        queue.asyncAfter(deadline: .now() + .milliseconds(65)) { [weak self] in
+            guard let self, self.captureRevision == revision, self.currentEpoch() == generation, let tail = self.tail
+            else { return }
+            let sent = self.submitSurface(tail.buffer, time: tail.time, generation: generation)
+            let next = remaining - (sent ? 1 : 0)
+            if next > 0 && attempts > 1 {
+                self.flushOnIdle(revision: revision, generation: generation, remaining: next, attempts: attempts - 1)
+            } else {
+                self.tail = nil
+            }
+        }
+    }
+    private func submitSurface(_ buffer: CVPixelBuffer, time: CMTime, generation: UInt) -> Bool {
+        guard let encoder else { return false }
+        // Skip before encoding, never after a reference has been generated.
+        if profile.inter == true && writable?() == false {
+            frameGate.recordBackpressure()
+            return false
+        }
+        guard let token = frameGate.acquire(generation: generation) else { return false }
+        let pts = Self.monotonicTime(time, after: lastPTS, fps: profile.fps)
+        lastPTS = pts
+        let refresh = profile.inter != true || submitted % UInt64(profile.fps) == 0
+        submitted &+= 1
         let result = VTCompressionSessionEncodeFrame(
-            encoder, imageBuffer: buffer, presentationTimeStamp: CMSampleBufferGetPresentationTimeStamp(sampleBuffer),
+            encoder, imageBuffer: buffer, presentationTimeStamp: pts,
             duration: CMTime(value: 1, timescale: Int32(profile.fps)),
-            frameProperties: [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary,
+            frameProperties: refresh ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil,
             sourceFrameRefcon: UnsafeMutableRawPointer(bitPattern: token), infoFlagsOut: nil)
         if result != noErr {
             _ = frameGate.complete(token)
             fail("視訊影格編碼失敗", generation: generation)
         }
+        return result == noErr
+    }
+    static func monotonicTime(_ time: CMTime, after previous: CMTime, fps: Int) -> CMTime {
+        guard previous.isValid && time <= previous else { return time }
+        return CMTimeAdd(previous, CMTime(value: 1, timescale: Int32(fps)))
     }
     private func encoded(_ sample: CMSampleBuffer, generation: UInt, ageMS: Double) {
         guard let format = CMSampleBufferGetFormatDescription(sample), let buffer = CMSampleBufferGetDataBuffer(sample)
@@ -339,20 +404,25 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         let parameterSet =
             profile.hevc
             ? CMVideoFormatDescriptionGetHEVCParameterSetAtIndex : CMVideoFormatDescriptionGetH264ParameterSetAtIndex
-        for index in 0..<(profile.hevc ? 3 : 2) {
-            var ptr: UnsafePointer<UInt8>?
-            var size = 0
-            var count = 0
-            var header: Int32 = 0
-            guard
-                parameterSet(format, index, &ptr, &size, &count, &header) == noErr, header == 4, let ptr,
-                size > 0
-            else {
-                fail("缺少 視訊SPS/PPS", generation: generation)
-                return
+        let attachments =
+            CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]]
+        let sync = attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool != true
+        if sync || profile.inter != true {
+            for index in 0..<(profile.hevc ? 3 : 2) {
+                var ptr: UnsafePointer<UInt8>?
+                var size = 0
+                var count = 0
+                var header: Int32 = 0
+                guard
+                    parameterSet(format, index, &ptr, &size, &count, &header) == noErr, header == 4, let ptr,
+                    size > 0
+                else {
+                    fail("缺少 視訊SPS/PPS", generation: generation)
+                    return
+                }
+                annex.append(contentsOf: [0, 0, 0, 1])
+                annex.append(ptr, count: size)
             }
-            annex.append(contentsOf: [0, 0, 0, 1])
-            annex.append(ptr, count: size)
         }
         let length = CMBlockBufferGetDataLength(buffer)
         guard length > 0, length <= 6 * 1024 * 1024 else {

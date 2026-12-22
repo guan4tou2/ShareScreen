@@ -1,40 +1,5 @@
 import Foundation
-
-@_silgen_name("ss_session_clear_cached_secrets")
-func ss_session_clear_cached_secrets()
-
-@_silgen_name("ss_session_init_identity")
-func ss_session_init_identity(_ directory: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
-@_silgen_name("ss_session_trust")
-func ss_session_trust(
-    _ directory: UnsafePointer<CChar>, _ certificate: UnsafePointer<CChar>, _ fingerprint: UnsafePointer<CChar>
-) -> UnsafeMutablePointer<CChar>?
-@_silgen_name("ss_session_revoke")
-func ss_session_revoke(_ directory: UnsafePointer<CChar>, _ fingerprint: UnsafePointer<CChar>) -> UnsafeMutablePointer<
-    CChar
->?
-@_silgen_name("ss_receive_input")
-func ss_receive_input(
-    _ directory: UnsafePointer<CChar>, _ address: UnsafePointer<CChar>, _ peer: UnsafePointer<CChar>, _ width: UInt32,
-    _ height: UInt32
-) -> UnsafeMutableRawPointer?
-@_silgen_name("ss_receive_events")
-func ss_receive_events(_ handle: UnsafeMutableRawPointer) -> UnsafeMutablePointer<CChar>?
-@_silgen_name("ss_session_connect_mode")
-func ss_session_connect_mode(_ directory: UnsafePointer<CChar>, _ address: UnsafePointer<CChar>, _ clipboardOnly: Int32)
-    -> UnsafeMutableRawPointer?
-@_silgen_name("ss_session_status")
-func ss_session_status(_ handle: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>?
-@_silgen_name("ss_session_send")
-func ss_session_send(_ handle: UnsafeMutableRawPointer?, _ json: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
-@_silgen_name("ss_session_stop")
-func ss_session_stop(_ handle: UnsafeMutableRawPointer?)
-@_silgen_name("ss_session_free")
-func ss_session_free(_ handle: UnsafeMutableRawPointer?)
-@_silgen_name("ss_session_string_free")
-func ss_session_string_free(_ pointer: UnsafeMutablePointer<CChar>?)
-@_silgen_name("ss_input_route_step")
-func ss_input_route_step(_ input: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+import ShareScreenFFI
 
 struct RemoteMonitor: Codable, Equatable, Identifiable {
     let id: String
@@ -64,14 +29,20 @@ struct SessionRoles: Decodable, Equatable {
     let text: Bool
     var textOnly: Bool { text && !send_input && !receive_input && !send_video && !receive_video }
     var summary: String {
-        if textOnly { return "僅剪貼簿 · 鍵鼠與畫面傳送已停用" }
-        let input = send_input ? "Mac 主控" : (receive_input ? "Mac 接收控制" : "無鍵鼠控制")
-        let video = send_video ? "Windows 可接收畫面" : (receive_video ? "Mac 可接收畫面" : "無延伸畫面")
-        return input + " · " + video
+        if textOnly { return "僅剪貼簿，鍵鼠與畫面傳送已停用" }
+        let input = send_input ? "本機主控" : (receive_input ? "本機接受控制" : "無鍵鼠控制")
+        let video = send_video ? "對方可接收畫面" : (receive_video ? "本機可接收畫面" : "無延伸畫面")
+        return input + "，" + video
     }
 }
 
+struct LayoutProposal: Decodable {
+    let revision: UInt32
+    let positions: [[Int64]]
+}
 struct SessionSnapshot: Decodable {
+    var workspace_edit: LayoutProposal? = nil
+    var workspace_request: Int? = nil
     var roles: SessionRoles? = nil
     let state: String
     let error: String?
@@ -81,6 +52,8 @@ struct SessionSnapshot: Decodable {
     var video: VideoSnapshot? = nil
     var video_supported: Bool? = nil
     var peer_app_version: String? = nil
+    /// "macos" or "windows" from 0.14.11 peers; nil for older peers.
+    var peer_platform: String? = nil
     /// The agent can share plain-text clipboard content. Absent from older session libraries.
     var images_enabled: Bool? = nil
     var clipboard_supported: Bool? = nil
@@ -88,7 +61,7 @@ struct SessionSnapshot: Decodable {
 
 /// All handle operations run on the main run loop. FFI send must only try_send.
 final class SessionBridge {
-    private var handle: UnsafeMutableRawPointer?
+    private var handle: OpaquePointer?
     let directory: String
     init(directory: String) { self.directory = directory }
     private func string(_ pointer: UnsafeMutablePointer<CChar>?) -> String {
@@ -134,6 +107,23 @@ final class SessionBridge {
         }
         return handle != nil
     }
+    @discardableResult
+    func deskCommand(_ action: Int32, _ payload: [Any]? = nil) -> Bool {
+        guard let handle else { return false }
+        var json = "null"
+        if let payload {
+            guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return false }
+            json = String(decoding: data, as: UTF8.self)
+        }
+        return json.withCString { ss_desk_command(handle, action, $0) == 1 }
+    }
+    func readDesk(into buffer: inout [Int32]) -> Int {
+        guard let handle else { return -1 }
+        return buffer.withUnsafeMutableBufferPointer { words in
+            guard let base = words.baseAddress else { return -1 }
+            return Int(ss_desk_read(handle, base, Int32(words.count)))
+        }
+    }
     func receivedEvents() -> [[Int]] {
         guard let handle, let pointer = ss_receive_events(handle) else { return [] }
         return (try? JSONDecoder().decode([[Int]].self, from: Data(string(pointer).utf8))) ?? []
@@ -175,7 +165,7 @@ final class SessionBridge {
                 string(
                     ss_prepare_profile(
                         handle, $0, UInt32(profile.width), UInt32(profile.height), UInt32(profile.fps),
-                        profile.hevc ? 1 : 0))
+                        (profile.hevc ? 1 : 0) | (profile.inter == true ? 2 : 0)))
             })
         return reply["ok"] as? Bool == true ? (reply["stream_id"] as? NSNumber)?.uint64Value : nil
     }
@@ -224,48 +214,6 @@ final class SessionBridge {
     deinit { disconnect() }
 }
 
-@_silgen_name("ss_prepare_profile")
-func ss_prepare_profile(
-    _ handle: UnsafeMutableRawPointer?, _ monitor: UnsafePointer<CChar>, _ w: UInt32, _ h: UInt32, _ fps: UInt32,
-    _ hevc: Int32
-) -> UnsafeMutablePointer<CChar>?
-@_silgen_name("ss_stream_prepare")
-func ss_stream_prepare(_ handle: UnsafeMutableRawPointer?, _ monitor: UnsafePointer<CChar>) -> UnsafeMutablePointer<
-    CChar
->?
-@_silgen_name("ss_stream_stop")
-func ss_stream_stop(_ handle: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>?
-@_silgen_name("ss_image_sync")
-func ss_image_sync(_ handle: UnsafeMutableRawPointer?, _ enabled: Int32) -> Int32
-@_silgen_name("ss_attachment_offer")
-func ss_attachment_offer(_ handle: UnsafeMutableRawPointer?, _ wire: UnsafePointer<CChar>) -> Int32
-@_silgen_name("ss_attachment_take")
-func ss_attachment_take(_ handle: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>?
-@_silgen_name("ss_clipboard_enable")
-func ss_clipboard_enable(_ handle: UnsafeMutableRawPointer?, _ enabled: Int32) -> Int32
-@_silgen_name("ss_clipboard_offer")
-func ss_clipboard_offer(_ handle: UnsafeMutableRawPointer?, _ text: UnsafePointer<CChar>) -> Int32
-@_silgen_name("ss_clipboard_take")
-func ss_clipboard_take(_ handle: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>?
-@_silgen_name("ss_cursor_sender_create")
-func ss_cursor_sender_create(_ handle: UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
-@_silgen_name("ss_cursor_sender_position")
-func ss_cursor_sender_position(_ sender: UnsafeMutableRawPointer?, _ x: Int32, _ y: Int32, _ visible: Int32) -> Int32
-@_silgen_name("ss_cursor_sender_image")
-func ss_cursor_sender_image(
-    _ sender: UnsafeMutableRawPointer?, _ width: UInt32, _ height: UInt32, _ hotX: UInt32, _ hotY: UInt32,
-    _ bgra: UnsafePointer<UInt8>?, _ length: Int
-) -> Int32
-@_silgen_name("ss_cursor_sender_free")
-func ss_cursor_sender_free(_ sender: UnsafeMutableRawPointer?)
-@_silgen_name("ss_video_sender_create")
-func ss_video_sender_create(_ handle: UnsafeMutableRawPointer?, _ stream: UInt64) -> UnsafeMutableRawPointer?
-@_silgen_name("ss_video_sender_frame")
-func ss_video_sender_frame(
-    _ sender: UnsafeMutableRawPointer?, _ data: UnsafePointer<UInt8>?, _ length: Int, _ frame: UInt64
-) -> Int32
-@_silgen_name("ss_video_sender_free")
-func ss_video_sender_free(_ sender: UnsafeMutableRawPointer?)
 /// Sends cursor overlay updates. Both methods return false when nothing was
 /// queued: no overlay negotiated, the stream is closed, or the queue is full.
 final class CursorChannel {
@@ -286,6 +234,7 @@ final class CursorChannel {
 final class VideoSender {
     private let handle: UnsafeMutableRawPointer
     init(handle: UnsafeMutableRawPointer) { self.handle = handle }
+    var ready: Bool { ss_video_sender_ready(handle) == 1 }
     func send(_ data: Data, frame: UInt64) -> Bool {
         data.withUnsafeBytes {
             ss_video_sender_frame(handle, $0.bindMemory(to: UInt8.self).baseAddress, data.count, frame) == 1

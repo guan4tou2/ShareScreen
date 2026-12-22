@@ -59,6 +59,12 @@ final class EncodedFrameGate {
         defer { lock.unlock() }
         record(sent ? 1 : 2, delay: ageMS)
     }
+    func recordBackpressure() {
+        lock.lock()
+        defer { lock.unlock() }
+        record(0)
+        record(2)
+    }
     func reset() {
         lock.lock()
         pending.removeAll()

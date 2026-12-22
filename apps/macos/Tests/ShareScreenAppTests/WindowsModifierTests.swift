@@ -1,0 +1,47 @@
+import CoreGraphics
+import XCTest
+
+@testable import ShareScreenApp
+
+final class WindowsModifierTests: XCTestCase {
+    let options = InputOptions(sharedControl: true)
+
+    func testWindowsEditingAndWin() {
+        for (code, vk) in [
+            (55, 162), (54, 163), (59, 162), (62, 163), (58, 164), (61, 92),
+            (8, 67), (9, 86), (7, 88), (0, 65),
+        ] {
+            XCTAssertEqual(KeyMapping.virtualKey(options.mapped(UInt16(code))), UInt32(vk))
+        }
+        XCTAssertTrue(KeyMapping.isEmergency(code: 53, flags: [.maskControl, .maskAlternate]))
+    }
+
+    func testBothPressAndReleaseOrders() {
+        for (cmd, ctrl) in [(UInt16(54), UInt16(62)), (55, 59)] {
+            for first in [cmd, ctrl] {
+                for last in [cmd, ctrl] {
+                    var held = Set<UInt16>()
+                    let second = first == cmd ? ctrl : cmd
+                    let firstUp = last == cmd ? ctrl : cmd
+                    let start = options.modifierChange(first, flags: KeyMapping.modifierFlag(first)!, held: &held)
+                    XCTAssertEqual(start?.down, true)
+                    XCTAssertNil(options.modifierChange(second, flags: [.maskCommand, .maskControl], held: &held))
+                    XCTAssertNil(options.modifierChange(firstUp, flags: KeyMapping.modifierFlag(last)!, held: &held))
+                    let end = options.modifierChange(last, flags: [], held: &held)
+                    XCTAssertEqual(end?.down, false)
+                    XCTAssertEqual(start?.vk, end?.vk)
+                    XCTAssertTrue(held.isEmpty)
+                    XCTAssertNil(options.modifierChange(last, flags: [], held: &held))
+                }
+            }
+        }
+    }
+
+    func testProfileCompatibility() throws {
+        let old = Data(#"{"invert":false,"accelerate":true,"swap":true}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(InputOptions.self, from: old).modifierMode, .swapped)
+        XCTAssertEqual(InputOptions().mapped(55), 55)
+        let saved = try JSONEncoder().encode(options)
+        XCTAssertEqual(try JSONDecoder().decode(InputOptions.self, from: saved).modifierMode, .shared)
+    }
+}

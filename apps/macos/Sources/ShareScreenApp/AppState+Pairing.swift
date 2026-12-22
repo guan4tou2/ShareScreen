@@ -63,10 +63,17 @@ extension AppState {
             } else {
                 selectProfile(fingerprint, pairedNow: true)
             }
-            connectionMessage = "已記住此裝置；請啟動對方共享後點連線"
             pairingTimer?.invalidate()
             pairingTimer = nil
             pairing = nil
+            // Pairing already proved the address answers. Connecting grants no
+            // input or video, so save the user a step; control still needs a click.
+            if PairingFlow.connectsAfterPairing(address: remoteAddress, state: connectionState) {
+                connect()
+                connectionMessage = "已記住此裝置，正在連線…"
+            } else {
+                connectionMessage = "已記住此裝置；請啟動對方共享後點連線"
+            }
         } else if snapshot.phase == "error" {
             pairingTimer?.invalidate()
             pairingTimer = nil

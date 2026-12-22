@@ -11,7 +11,7 @@ final class DisplayLabelsTests: XCTestCase {
         XCTAssertEqual(
             DisplayLabels.name(
                 raw: "\\\\.\\DISPLAY1", windows: true, internalDisplay: true, external: false, hostName: ""),
-            "Windows 筆電")
+            "對方的內建螢幕")
         XCTAssertEqual(
             DisplayLabels.name(
                 raw: "DELL SE2722H", windows: true, internalDisplay: false, external: true, hostName: ""),
@@ -19,7 +19,7 @@ final class DisplayLabelsTests: XCTestCase {
         XCTAssertEqual(
             DisplayLabels.name(
                 raw: "\\\\.\\DISPLAY2", windows: true, internalDisplay: nil, external: false, hostName: ""),
-            "Windows 螢幕")
+            "對方螢幕")
     }
     func testNamesPersistWithPhysicalBindingAndCancelRestoresTheSavedName() throws {
         let directory = NSTemporaryDirectory() + UUID().uuidString
@@ -46,7 +46,7 @@ final class DisplayLabelsTests: XCTestCase {
         restarted.remoteMonitors = [changed]
         XCTAssertEqual(restarted.monitorName(changed), "Latitude 筆電")
         restarted.renameDisplay(id: changed.id, name: " ")
-        XCTAssertEqual(restarted.monitorName(changed), "Windows 筆電")
+        XCTAssertEqual(restarted.monitorName(changed), "對方的內建螢幕")
     }
     func testMagneticPreviewDoesNotEditDraftUntilDrop() {
         let directory = NSTemporaryDirectory() + UUID().uuidString

@@ -1,14 +1,5 @@
 import Foundation
-
-@_silgen_name("ss_input_router_create")
-private func ss_input_router_create(_ layout: UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
-@_silgen_name("ss_input_router_step")
-private func ss_input_router_step(
-    _ handle: UnsafeRawPointer, _ x: Int64, _ y: Int64, _ dx: Int64, _ dy: Int64, _ output: UnsafeMutablePointer<Int64>,
-    _ count: Int
-) -> Int32
-@_silgen_name("ss_input_router_free")
-private func ss_input_router_free(_ handle: UnsafeMutableRawPointer)
+import ShareScreenFFI
 
 /// Main-loop-owned router, prepared once per immutable applied arrangement.
 final class NativeInputRouter {

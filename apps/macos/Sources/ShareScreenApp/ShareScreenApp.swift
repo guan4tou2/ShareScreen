@@ -1,30 +1,10 @@
 // ShareScreen macOS menu bar controller: M2 authenticated Windows input and arrangement.
 // Mac virtual display streaming is reserved for M3.
 
+import ShareScreenFFI
 import SwiftUI
 
 // ─── FFI ─────────────────────────────────────────────────────────────
-@_silgen_name("ss_arrange_drag")
-func ss_arrange_drag(_ working: UnsafePointer<CChar>, _ id: UnsafePointer<CChar>, _ dx: Int64, _ dy: Int64)
-    -> UnsafeMutablePointer<CChar>?
-
-@_silgen_name("ss_arrange_magnetic_drag")
-func ss_arrange_magnetic_drag(
-    _ working: UnsafePointer<CChar>, _ id: UnsafePointer<CChar>, _ dx: Int64, _ dy: Int64, _ radius: Int64,
-    _ attach: Bool
-) -> UnsafeMutablePointer<CChar>?
-
-@_silgen_name("ss_arrange_validate")
-func ss_arrange_validate(_ working: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
-
-@_silgen_name("ss_detect_displays")
-func ss_detect_displays() -> UnsafeMutablePointer<CChar>?
-
-@_silgen_name("ss_demo_displayset")
-func ss_demo_displayset() -> UnsafeMutablePointer<CChar>?
-
-@_silgen_name("ss_string_free")
-func ss_string_free(_ ptr: UnsafeMutablePointer<CChar>?)
 
 // ─── 排列視窗（F12） ────────────────────────────────────────────────
 
@@ -210,7 +190,7 @@ struct ContentView: View {
                 Spacer()
                 Text(
                     app.connectionState == "connected"
-                        ? (app.videoPhase == "active" ? "已連線 · Mac 延伸模式" : "已連線 · Windows 模式") : "未連線 · Windows 螢幕為示範"
+                        ? (app.videoPhase == "active" ? "已連線，延伸桌面" : "已連線，各自顯示") : "未連線，對方螢幕為示範"
                 )
                 .font(.caption)
                 .foregroundColor(app.connectionState == "connected" ? .secondary : .orange)
@@ -266,8 +246,17 @@ struct ShareScreenApp: App {
     @StateObject private var app: AppState = AppState()
 
     var body: some Scene {
-        Window("ShareScreen 工作區", id: "connection") { WorkspaceView(app: app) }
+        Window("ShareScreen 工作區", id: "connection") { WorkspaceView(app: app).modifier(WorkspaceTheme()) }
             .defaultSize(width: 760, height: 700)
+            .commands {
+                CommandMenu("控制") {
+                    Button(app.remoteStopLabel ?? "停止控制") { app.stopRemoteActivity() }
+                        .disabled(app.remoteStopLabel == nil)
+                    Button("中斷連線") { app.disconnect() }
+                        .keyboardShortcut("d", modifiers: [.command, .shift])
+                        .disabled(app.connectionState == "disconnected")
+                }
+            }
         MenuBarExtra {
             MenuBarView(app: app)
         } label: {
@@ -277,8 +266,10 @@ struct ShareScreenApp: App {
             ContentView(app: app)
         }
         .defaultSize(width: 900, height: 520)
-        Window("連接狀態", id: "connection-status") { ConnectionStatusView(app: app) }
-            .defaultSize(width: 780, height: 720)
+        Window(WorkspaceUI.details, id: "connection-status") {
+            ConnectionStatusView(app: app).modifier(WorkspaceTheme())
+        }
+        .defaultSize(width: 780, height: 720)
     }
 
 }

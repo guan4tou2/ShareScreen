@@ -2,7 +2,10 @@ import AppKit
 
 /// Applies authenticated, bounded events on the main run loop only during a one-time grant.
 final class ReverseInput {
+    var tag: Int64?
+    var dragging: Bool { !buttons.isEmpty }
     private var buttons = Set<Int>()
+    private var inputSource = RemoteInputSource()
     private var keys = Set<UInt16>()
     private var point = CGPoint.zero
     private var target = CGRect.zero
@@ -64,6 +67,7 @@ final class ReverseInput {
     }
 
     private func post(_ event: CGEvent?) {
+        if let tag { event?.setIntegerValueField(.eventSourceUserData, value: tag) }
         event?.flags = flags
         event?.post(tap: .cghidEventTap)
     }
@@ -75,22 +79,28 @@ final class ReverseInput {
                 mouseButton: right ? .right : .left))
     }
 
-    private func apply(_ event: [Int]) {
+    func move(to location: CGPoint) {
+        point = location
+        if buttons.contains(0) {
+            mouse(.leftMouseDragged, false)
+        } else if buttons.contains(1) {
+            mouse(.rightMouseDragged, true)
+        } else {
+            mouse(.mouseMoved, false)
+        }
+    }
+
+    func apply(_ event: [Int]) {
         guard event.count == 3 else { return }
         let a = event[1]
         let b = event[2]
+        if event[0] != 3 { inputSource.cancelTap() }
         switch event[0] {
         case 0: release()
         case 1:
             guard a >= 0 && b >= 0 && a < Int(target.width) && b < Int(target.height) else { return }
             point = CGPoint(x: target.minX + CGFloat(a), y: target.minY + CGFloat(b))
-            if buttons.contains(0) {
-                mouse(.leftMouseDragged, false)
-            } else if buttons.contains(1) {
-                mouse(.rightMouseDragged, true)
-            } else {
-                mouse(.mouseMoved, false)
-            }
+            move(to: point)
         case 2:
             if b != 0 { buttons.insert(a) } else if buttons.remove(a) == nil { return }
             if a == 0 {
@@ -100,6 +110,7 @@ final class ReverseInput {
             }
         case 3:
             guard let vk = UInt32(exactly: a), let code = Self.key(vk) else { return }
+            if inputSource.handle(code, down: b != 0, held: keys, toggle: RemoteInputSource.toggle) { return }
             if b != 0 { keys.insert(code) } else if keys.remove(code) == nil { return }
             post(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: b != 0))
         case 4:
@@ -113,6 +124,7 @@ final class ReverseInput {
     }
 
     private func release() {
+        inputSource = RemoteInputSource()
         let held = keys
         keys.removeAll()
         for key in held { post(CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false)) }
@@ -174,14 +186,15 @@ extension AppState {
             snapshot.peer_fingerprint == routeFingerprint, AXIsProcessTrusted()
         else {
             disconnect()
-            connectionMessage = "Windows 控制已結束。若無法啟動，請確認兩端至少為 0.11.0 並已開始一般共享。"
+            connectionMessage = "\(peerName)的控制已結束。若無法啟動，請確認兩端至少為 0.11.0 並已開始一般共享。"
             return
         }
         if connectionState != "connected" {
             connectionState = "connected"
             sessionRoles = snapshot.roles
             peerAppVersion = snapshot.peer_app_version
-            connectionMessage = "已允許本次 Windows 控制 Mac 主螢幕"
+            peerPlatform = snapshot.peer_platform
+            connectionMessage = "已允許\(peerName)控制本機主螢幕，僅限本次連線"
         }
     }
 }

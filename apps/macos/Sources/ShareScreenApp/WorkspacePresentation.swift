@@ -29,7 +29,7 @@ struct WorkspacePresentation: Equatable {
         readiness: SetupReadiness, remoteOwnership: Bool, hasIssue: Bool, textOnly: Bool = false, reverse: Bool = false
     ) {
         if reverse {
-            headline = readiness.connection == "connected" ? "已允許 Windows 控制 Mac" : "正在交換鍵鼠方向"
+            headline = readiness.connection == "connected" ? "已允許 對方控制本機" : "正在交換鍵鼠方向"
             badge = readiness.connection == "connected" ? "已允許" : "連線中"
             tone = .active
             menuSymbol = "keyboard"
@@ -51,7 +51,7 @@ struct WorkspacePresentation: Equatable {
         let macMode = readiness.videoPhase == "active"
         switch step {
         case .controlling:
-            headline = remoteOwnership ? "正在操作對方電腦" : (macMode ? "Mac 延伸桌面使用中" : "鍵鼠控制已啟用")
+            headline = remoteOwnership ? "正在操作對方電腦" : (macMode ? "延伸桌面使用中" : "鍵鼠控制已啟用")
             badge = "控制中"
             tone = .active
             menuSymbol = remoteOwnership ? "cursorarrow.motionlines" : "cursorarrow"
@@ -92,7 +92,7 @@ struct WorkspacePresentation: Equatable {
             tone = .warning
             menuSymbol = "display.trianglebadge.exclamationmark"
         case .ready:
-            headline = macMode ? "Mac 延伸桌面已顯示" : "已連線，可以開始控制"
+            headline = macMode ? "延伸桌面已顯示" : "已連線，可以開始控制"
             badge = "已就緒"
             tone = .ready
             menuSymbol = "display.2"

@@ -1,14 +1,5 @@
 import Foundation
-
-@_silgen_name("ss_pairing_client_start")
-private func ss_pairing_client_start(
-    _ directory: UnsafePointer<CChar>, _ address: UnsafePointer<CChar>, _ code: UnsafePointer<CChar>,
-    _ name: UnsafePointer<CChar>
-) -> UnsafeMutableRawPointer?
-@_silgen_name("ss_pairing_client_status")
-private func ss_pairing_client_status(_ client: UnsafeMutableRawPointer) -> UnsafeMutablePointer<CChar>?
-@_silgen_name("ss_pairing_client_free")
-private func ss_pairing_client_free(_ client: UnsafeMutableRawPointer)
+import ShareScreenFFI
 
 struct PairingSnapshot: Decodable {
     let phase: String

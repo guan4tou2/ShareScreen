@@ -8,13 +8,19 @@ struct StreamStartupRetry {
     func permits(
         _ snapshot: VideoSnapshot, phase: String, peer: String?, monitor: RemoteMonitor?, profile: StreamProfile
     ) -> Bool {
-        snapshot.phase == "error" && snapshot.error == "first-frame-timeout"
-            && ["preparing", "ready"].contains(phase) && self.peer.count == 64 && self.peer == peer
+        let startup = snapshot.error == "first-frame-timeout" && ["preparing", "ready"].contains(phase)
+        let interrupted =
+            phase == "active"
+            && [
+                "Broken pipe (os error 32)", "video write timeout",
+                "video idle timeout", "video body timeout", "Connection reset by peer (os error 54)",
+            ].contains(snapshot.error ?? "")
+        return snapshot.phase == "error" && (startup || interrupted) && self.peer.count == 64 && self.peer == peer
             && snapshot.monitor == self.monitor.id && self.monitor == monitor && self.profile == profile
     }
 }
 
-/// Mac 延伸模式：接收螢幕選擇、串流交易與停止。
+/// 延伸桌面：接收螢幕選擇、串流交易與停止。
 extension AppState {
     func selectReceiver(_ id: String) {
         guard ["off", "error"].contains(videoPhase) else { return }
@@ -47,12 +53,17 @@ extension AppState {
             return
         }
         guard AXIsProcessTrusted() else {
-            videoMessage = "請先授予輔助使用權限，再啟用 Mac 延伸模式"
+            videoMessage = "請先授予輔助使用權限，再啟用延伸桌面"
             return
         }
-        let profile = streamProfile.normalized
+        if !retrying {
+            lastCodecFailure = nil
+            codecFallbacks = streamProfile.normalized.candidates(peer: peerAppVersion, platform: peerPlatform)
+            retryLocalEncoder = false
+        }
+        let profile = codecFallbacks.isEmpty ? displayStream.profile : codecFallbacks.removeFirst()
         guard profile.compatible(peerAppVersion) else {
-            videoMessage = "請更新接收端至 0.13.0 或在設定恢復相容畫質"
+            videoMessage = "請將兩端更新到相同版本再分享畫面"
             return
         }
         if !retrying {
@@ -61,7 +72,8 @@ extension AppState {
         }
         startupRetried = retrying
         displayStream.profile = profile
-        stopControl()
+        if !retrying { rememberModePointer() }
+        stopControl(preservingMode: true)
         // Ask macOS to put the virtual display where the applied arrangement has
         // the receiver, so the cursor crosses natively at the same edge.
         displayStream.alignedOrigin = blocks.first(where: { $0.id == receiverMonitor }).flatMap { receiver in
@@ -75,25 +87,34 @@ extension AppState {
                 size: CGSize(width: profile.width, height: profile.height))
         }
         do {
-            try displayStream.create()
+            if displayStream.displayID == 0 { try displayStream.create() }
             guard let request = session.prepareStream(monitor: receiverMonitor, profile: profile) else {
-                throw DisplayStreamEngine.StreamError.message("Windows 尚未準備好接收此螢幕")
+                throw DisplayStreamEngine.StreamError.message("接收端尚未準備好接收此螢幕")
             }
             streamRequest = request
             startupRetry = nil
-            if !retrying, let peer = routeFingerprint,
+            if let peer = routeFingerprint,
                 let target = remoteMonitors.first(where: { $0.id == receiverMonitor })
             {
-                startupRetry = StreamStartupRetry(peer: peer, monitor: target, profile: profile)
+                startupRetry = StreamStartupRetry(peer: peer, monitor: target, profile: streamProfile.normalized)
             }
             videoPhase = "preparing"
-            videoMessage = retrying ? "正在重新建立延伸畫面（1/1）…" : "正在準備 Mac 延伸桌面…"
+            videoMessage = retrying ? "正在重試 \(profile.label)…" : "正在準備 延伸桌面…"
             displayStream.onError = { [weak self] message in
                 guard self?.streamRequest == request else { return }
+                if let self, !self.codecFallbacks.isEmpty, self.videoPhase != "active",
+                    message.contains("編碼") || message.contains("影像傳輸")
+                {
+                    self.retryLocalEncoder = true
+                    self.session.stopStream()
+                    self.videoPhase = "stopping"
+                    return
+                }
                 self?.stopMacMode(resumeControl: false)
                 self?.videoMessage = message
             }
         } catch {
+            setWorkspaceAccess(false)
             displayStream.stop()
             videoMessage = error.localizedDescription
             videoPhase = "error"
@@ -102,8 +123,8 @@ extension AppState {
     /// Whether macOS accepted the native position that matches the arrangement.
     var virtualDisplayPlacementMessage: String {
         switch displayStream.placement {
-        case "aligned": return "延伸畫面位置：與排列一致，游標由 macOS 直接跨越"
-        case "detached": return "延伸畫面位置：不與 Mac 相鄰（排列中隔著 Windows 螢幕）"
+        case "aligned": return "延伸畫面位置：與排列一致，游標由本機系統直接跨越"
+        case "detached": return "延伸畫面位置：不與 Mac 相鄰（排列中隔著 對方螢幕）"
         default: return "延伸畫面位置：由 macOS 決定，與排列不同；游標可能從非預期的邊緣滑入"
         }
     }
@@ -119,6 +140,7 @@ extension AppState {
                 videoMessage = "影像通道建立失敗"
                 return
             }
+            displayStream.writable = { sender.ready }
             displayStream.onFrame = { data, frame in sender.send(data, frame: frame) }
             // A receiver that draws the cursor itself gets it on the control channel,
             // so it must not also be captured into the video.
@@ -127,6 +149,12 @@ extension AppState {
                 guard let self, !Task.isCancelled, self.streamRequest == request else { return }
                 do { try await self.displayStream.start() } catch {
                     if !Task.isCancelled && self.streamRequest == request {
+                        if !self.codecFallbacks.isEmpty && error.localizedDescription.contains("編碼") {
+                            self.retryLocalEncoder = true
+                            self.session.stopStream()
+                            self.videoPhase = "stopping"
+                            return
+                        }
                         self.stopMacMode(resumeControl: false)
                         self.videoMessage = error.localizedDescription
                     }
@@ -134,37 +162,67 @@ extension AppState {
             }
         }
         if snapshot.phase == "active" && videoPhase != "active" {
-            startupRetry = nil
+            // Keep the original identity, monitor and profile for one video-only recovery.
+            codecFallbacks = []
             if let began = startupBegan {
                 startupElapsedMS = (DispatchTime.now().uptimeNanoseconds - began) / 1_000_000
             }
             videoPhase = "active"
-            videoMessage = "所選螢幕已顯示 Mac 延伸桌面"
+            videoMessage = "所選螢幕已顯示延伸桌面"
             startCursorOverlay(enabled: snapshot.cursor_overlay == true)
             startControl()
+            if controlling { restoreModePointer() }
             if !controlling {
                 stopMacMode(resumeControl: false)
-                videoMessage = "輸入路由無法啟用，已恢復 Windows：" + connectionMessage
+                videoMessage = "輸入路由無法啟用，已恢復各自顯示：" + connectionMessage
             }
         } else if snapshot.phase == "error" || snapshot.phase == "off" {
+            let fallback =
+                !codecFallbacks.isEmpty
+                && (retryLocalEncoder || (snapshot.phase == "error" && ["preparing", "ready"].contains(videoPhase)))
+                && startupRetry?.peer == routeFingerprint
+                && startupRetry?.monitor == remoteMonitors.first(where: { $0.id == receiverMonitor })
+                && startupRetry?.profile == streamProfile.normalized
+            retryLocalEncoder = false
             let retry =
                 allowRetry && preferredMode == "mac"
-                && startupRetry?.permits(
-                    snapshot, phase: videoPhase, peer: routeFingerprint,
-                    monitor: remoteMonitors.first { $0.id == receiverMonitor }, profile: streamProfile.normalized)
-                    == true
+                && (fallback
+                    || (!startupRetried
+                        && startupRetry?.permits(
+                            snapshot, phase: videoPhase, peer: routeFingerprint,
+                            monitor: remoteMonitors.first { $0.id == receiverMonitor },
+                            profile: streamProfile.normalized)
+                            == true))
+            if retry && videoPhase == "active" {
+                startupBegan = DispatchTime.now().uptimeNanoseconds
+                rememberModePointer()
+            }
             cancelStreamStartup()
             stopCursorOverlay()
-            stopControl()
-            displayStream.stop()
+            stopControl(preservingMode: retry || resumeWindowsControl)
+            // Keep the registered display throughout codec fallback. CoreGraphics
+            // otherwise reports the old virtual screen as physical until teardown finishes.
+            displayStream.stop(keepDisplay: retry)
             displayStream.onFrame = nil
             videoPhase = snapshot.phase
-            videoMessage = snapshot.error ?? "Windows 模式"
+            videoMessage = snapshot.error ?? "各自顯示"
             streamRequest = nil
             streamStarting = false
             let resume = resumeWindowsControl && snapshot.phase == "off" && connectionState == "connected"
             resumeWindowsControl = false
-            if retry { beginMacMode(retrying: true) } else if resume { startControl() }
+            if retry {
+                lastCodecFailure = displayStream.profile.label + "，" + (snapshot.error ?? "無法啟動編碼器")
+                beginMacMode(retrying: true)
+                if streamRequest == nil {
+                    displayStream.stop()
+                    clearWorkspaceAccess()
+                }
+            } else if resume {
+                startControl()
+                restoreModePointer()
+            } else {
+                clearWorkspaceAccess()
+            }
         } else if videoPhase != "active" && videoPhase != snapshot.phase {
             videoPhase = snapshot.phase
         }
@@ -184,7 +242,7 @@ extension AppState {
         cursorOverlay = nil
     }
     var cursorOverlayMessage: String {
-        cursorOverlay != nil ? "游標：由 Windows 端即時繪製，不受影像幀率限制" : "游標：錄在影像內（Windows 端版本不支援即時游標）"
+        cursorOverlay != nil ? "游標：由 接收端即時繪製，不受影像幀率限制" : "游標：錄在影像內（接收端版本不支援即時游標）"
     }
     private func cancelStreamStartup() {
         startupRetry = nil
@@ -192,11 +250,14 @@ extension AppState {
         streamTask = nil
     }
     func stopMacMode(resumeControl: Bool = true) {
+        codecFallbacks = []
+        retryLocalEncoder = false
         cancelStreamStartup()
         guard streamRequest != nil || displayStream.displayID != 0 else { return }
         stopCursorOverlay()
         resumeWindowsControl = resumeControl && controlling && videoPhase == "active"
-        stopControl()
+        if resumeWindowsControl { rememberModePointer() }
+        stopControl(preservingMode: resumeWindowsControl)
         session.stopStream()
         displayStream.stop()
         displayStream.onFrame = nil

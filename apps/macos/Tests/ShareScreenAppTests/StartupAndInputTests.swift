@@ -77,6 +77,17 @@ final class StartupAndInputTests: XCTestCase {
         XCTAssertFalse(retry.permits(error, phase: "ready", peer: peer, monitor: target, profile: .init()))
     }
 
+    func testVideoRecoveryRequiresActiveSameTargetAndTransportFailure() {
+        let policy = StreamStartupRetry(peer: peer, monitor: target, profile: .init())
+        let broken = VideoSnapshot(phase: "error", stream_id: 9, monitor: target.id, error: "Broken pipe (os error 32)")
+        XCTAssertTrue(policy.permits(broken, phase: "active", peer: peer, monitor: target, profile: .init()))
+        for state in ["off", "stopping", "preparing", "error"] {
+            XCTAssertFalse(policy.permits(broken, phase: state, peer: peer, monitor: target, profile: .init()))
+        }
+        XCTAssertFalse(policy.permits(broken, phase: "active", peer: "other", monitor: target, profile: .init()))
+        XCTAssertFalse(policy.permits(broken, phase: "active", peer: peer, monitor: nil, profile: .init()))
+    }
+
     func testStopPreventsLateReadyAndActiveSnapshotsFromTakingControl() {
         let app = RemoteLayoutTests().makeState()
         app.streamRequest = 9

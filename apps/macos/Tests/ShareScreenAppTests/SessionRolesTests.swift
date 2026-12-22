@@ -41,7 +41,7 @@ extension SessionRolesTests {
             controlling: false, videoPhase: "off")
         let view = WorkspacePresentation(
             readiness: readiness, remoteOwnership: false, hasIssue: false, reverse: true)
-        XCTAssertEqual(view.headline, "已允許 Windows 控制 Mac")
+        XCTAssertEqual(view.headline, "已允許 對方控制本機")
         XCTAssertTrue(view.steps.isEmpty)
     }
 }

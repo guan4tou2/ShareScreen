@@ -84,7 +84,7 @@ final class WorkspacePresentationTests: XCTestCase {
     }
 
     func testMacModeIsNamedInTheHeadline() {
-        XCTAssertEqual(present(video: "active").headline, "Mac 延伸桌面已顯示")
-        XCTAssertEqual(present(controlling: true, video: "active").headline, "Mac 延伸桌面使用中")
+        XCTAssertEqual(present(video: "active").headline, "延伸桌面已顯示")
+        XCTAssertEqual(present(controlling: true, video: "active").headline, "延伸桌面使用中")
     }
 }
