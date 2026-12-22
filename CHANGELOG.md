@@ -29,6 +29,15 @@
 - 介面改為只有深色，移除兩端的「外觀」設定；Windows 開啟高對比時仍使用系統色彩。scripts/workspace_ui.py 改為產生以用途命名的深色色彩、圓角、字級、間距，以及 14 個畫面狀態的標題與主要按鈕，Swift 與 C++ 共用。新增色彩對比測試（文字至少 4.5:1）。
 - Windows 介面測試 native/tests/workspace.cpp 改為檢查深色色彩，已用 LLVM-MinGW 交叉編譯並在 Windows 11 執行通過。
 - Windows 裝置探索改用 mdns-sd（Apache-2.0 OR MIT），取代手寫的 DNS 封包組裝與解析；名稱、TXT 與只在 listener 介面廣播的行為不變。已在 macOS 上與系統 mDNS 雙向互通測試。
+- 接收端回報 `input_active`：最近 3 秒收到遠端輸入時為 true，收到 ReleaseAll 時清除。Windows 與 Mac 接收端據此顯示「對方正在控制這台電腦」，其他時候顯示「已連線，對方可以控制」。協定不變，舊版主控端照常運作。
+- Mac 連線時改在背景執行緒讀取身分（鑰匙圈）並建立連線；系統詢問鑰匙圈權限時，視窗不再卡住。
+- Windows 接收程序某個步驟超過 2.5 秒時，寫一行記錄到 %LOCALAPPDATA%\ShareScreen\logs\receiver.log（上限 256 KiB），用來找出被管理程式判定失去回應的步驟。
+- 兩端「啟動共享」統一改為按鈕名稱「開始共享」。
+- Windows 改用 native/json_view.hpp 解析回報 JSON，取代 30 處字串搜尋（原本會誤中巢狀欄位與字串內容）。兩端共用的 29 個狀態與按鈕文字移入 scripts/workspace_ui.py，產生器另外輸出 UTF-8 版本給 Win32 的 std::string。
+- Windows 頁首大標題改為目前分頁名稱，與 Mac 一致；連線狀態移到下一行並保留狀態色。
+- 診斷摘要新增「影像管線」一行：擷取、編碼、交給連線、接收、解碼、轉換、呈現各階段的 fps 與 ms，並標出第一個超過每幀時間或掉幀超過 10% 的階段。Mac 新增量測編碼後交給連線的耗時。
+- 剪貼簿圖片支援 PNG 以外的格式：Mac 的 TIFF、JPEG、HEIC、GIF、BMP 在沒有文字時轉成 PNG；Windows 只有點陣圖（小畫家、PrtScn）且沒有文字時以 GDI+ 轉成 PNG；從 Mac 收到的圖片同時寫入 PNG 與 CF_DIB，只認點陣圖的程式也能貼上。PNG↔DIB 轉換已在 Windows 11 執行測試通過。
+- 安全驗收：不被信任的憑證連線 Windows 時握手被拒（TLS alert 40），不帶憑證時回 alert 116。按鍵卡住（F03、F09）、跨越（F04）、配對錯誤流程（F07）尚待 Windows 無人使用時實測。
 - 尚未實機驗收：以上介面與流程只有自動化測試與 macOS 建置驗證；Windows 端只做程式檢閱，待 CI 的 Windows 原生建置。Mac 延伸到 Mac 需要兩台 Mac 實測首幀、清晰度與游標跨越。
 
 ## 0.14.10
