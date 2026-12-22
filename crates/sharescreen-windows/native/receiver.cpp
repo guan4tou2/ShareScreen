@@ -6,7 +6,7 @@
 #include <cstdio>
 #include "aspect_fit.hpp"
 #include "receiver_policy.hpp"
-// Native H.264 receiver. All compressed packets are independent IDRs, so one pending slot is safe.
+// The ordered transport waits for a free decoder slot before posting a reference frame.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <mfapi.h>
@@ -22,6 +22,7 @@
 #include <memory>
 #include <new>
 #include "gpu_presenter.hpp"
+#include "covered_window.hpp"
 
 static uint64_t perf_us() {
     static const uint64_t frequency=[](){LARGE_INTEGER f;QueryPerformanceFrequency(&f);return (uint64_t)f.QuadPart;}();
@@ -47,7 +48,14 @@ struct Receiver {
     uint64_t ready_id;
     HWND window;
     RECT target;
+    HWND lastForeground;
+    ULONGLONG retryForeground;
     CRITICAL_SECTION lock;
+    // One additional packet absorbs adjacent arrivals at 60 Hz. Keep references
+    // in order. Both slots are owned under lock and drained before waiting.
+    uint8_t *next_packet;
+    size_t next_len;
+    uint64_t next_id;
     uint8_t *pending,*pixels;
     size_t pending_len;
     uint64_t pending_id,decoded_id,painted_id;
@@ -132,7 +140,7 @@ static bool ensure_canvas(Receiver *r,HDC target,int width,int height) {
 static void release(Receiver *r) {
     if(InterlockedDecrement(&r->refs)==0) {
         CloseHandle(r->ready);CloseHandle(r->done);if(r->packet)CloseHandle(r->packet);
-        DeleteCriticalSection(&r->lock);free(r->pending);free(r->pixels);free(r->ready_pixels);
+        DeleteCriticalSection(&r->lock);free(r->pending);free(r->next_packet);free(r->pixels);free(r->ready_pixels);
         if(r->ready_sample)r->ready_sample->Release();
         free(r);
     }
@@ -178,11 +186,20 @@ static HRESULT initialize(Receiver *r,IMFDXGIDeviceManager *manager=nullptr) {
     }
     r->gpu_decode=manager!=nullptr;
     r->gpu_packets_without_output=0;
-    ICodecAPI *codec=nullptr;
-    hr=r->decoder->QueryInterface(IID_ICodecAPI,(void**)&codec);if(FAILED(hr))return hr;
-    // Microsoft's H.264 decoder requires VT_UI4 here (unlike the encoder's VT_BOOL).
-    VARIANT value={};value.vt=VT_UI4;value.ulVal=1;
-    hr=codec->SetValue(&CODECAPI_AVLowLatencyMode,&value);codec->Release();if(FAILED(hr))return hr;
+    Microsoft::WRL::ComPtr<ICodecAPI> codec;
+    hr=r->decoder->QueryInterface(IID_ICodecAPI,reinterpret_cast<void**>(codec.GetAddressOf()));
+    if(SUCCEEDED(hr)) {
+        VARIANT value={};value.vt=VT_UI4;value.ulVal=1;
+        hr=codec->SetValue(&CODECAPI_AVLowLatencyMode,&value);
+    }
+    if(FAILED(hr) && r->hevc) {
+        // The HEVC extension exposes IMFAttributes without ICodecAPI on some PCs.
+        // MF_LOW_LATENCY and CODECAPI_AVLowLatencyMode share the same GUID.
+        Microsoft::WRL::ComPtr<IMFAttributes> attributes;
+        hr=r->decoder->GetAttributes(&attributes);
+        if(SUCCEEDED(hr))hr=attributes->SetUINT32(CODECAPI_AVLowLatencyMode,TRUE);
+    }
+    if(FAILED(hr))return hr;
     IMFMediaType *type=nullptr;hr=MFCreateMediaType(&type);if(FAILED(hr))return hr;
     type->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video);type->SetGUID(MF_MT_SUBTYPE,r->hevc?MFVideoFormat_HEVC:MFVideoFormat_H264);
     type->SetUINT64(MF_MT_FRAME_SIZE,((UINT64)r->sw<<32)|r->sh);
@@ -297,6 +314,7 @@ static LRESULT CALLBACK wndproc(HWND window,UINT msg,WPARAM w,LPARAM l) {
         case WM_RBUTTONUP:case WM_HOTKEY:PostMessageW(window,WM_CLOSE,0,0);return 0;
         case WM_TIMER: {
             if(InterlockedCompareExchange(&r->stopping,0,0)){DestroyWindow(window);return 0;}
+            if(w==2){sharescreen::reveal_foreground(window,r->lastForeground,r->retryForeground);return 0;}
             if(r->gpu_retry&&r->gpu){InvalidateRect(window,nullptr,FALSE);UpdateWindow(window);}
             return 0;
         }
@@ -313,7 +331,10 @@ static LRESULT CALLBACK wndproc(HWND window,UINT msg,WPARAM w,LPARAM l) {
             r->sample=sample;
             if(frame){delete r->gpu;r->gpu=nullptr;r->gpu_retry=false;}
             free(r->pixels);r->pixels=frame;r->frame_dirty=true;
-            if(!IsWindowVisible(window))ShowWindow(window,SW_SHOWNOACTIVATE);
+            if(!IsWindowVisible(window)){
+                ShowWindow(window,SW_SHOWNOACTIVATE);
+                SetTimer(window,2,200,nullptr);
+            }
             InvalidateRect(window,nullptr,FALSE);UpdateWindow(window);
             return 0;
         }
@@ -431,15 +452,22 @@ static LRESULT CALLBACK wndproc(HWND window,UINT msg,WPARAM w,LPARAM l) {
 }
 static DWORD WINAPI decode_worker(void *data) {
     Receiver *r=(Receiver*)data;HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    if(r->fps==60)SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);
     // Keep one compressed IDR for fallback when the desktop is static and no
     // newer capture arrives after presentation fails.
     std::unique_ptr<uint8_t,decltype(&free)> last_gpu_packet(nullptr,free);
     size_t last_gpu_length=0;
     uint64_t last_gpu_id=0;
     for(;;) {
-        WaitForSingleObject(r->packet,50);
+        EnterCriticalSection(&r->lock);
+        bool queued=r->pending!=nullptr;
+        LeaveCriticalSection(&r->lock);
+        if(!queued)WaitForSingleObject(r->packet,50);
         if(InterlockedCompareExchange(&r->stopping,0,0)||InterlockedCompareExchange(&r->closed,0,0))break;
-        EnterCriticalSection(&r->lock);auto packet=r->pending;auto length=r->pending_len;auto id=r->pending_id;r->pending=nullptr;r->pending_len=0;LeaveCriticalSection(&r->lock);
+        EnterCriticalSection(&r->lock);auto packet=r->pending;auto length=r->pending_len;auto id=r->pending_id;
+        r->pending=r->next_packet;r->pending_len=r->next_len;r->pending_id=r->next_id;
+        r->next_packet=nullptr;r->next_len=0;r->next_id=0;
+        LeaveCriticalSection(&r->lock);
         const bool fallback=r->gpu_decode&&(InterlockedCompareExchange(&r->gpu_fallback,0,0)||
             sharescreen::stalled_decode(r->gpu_packets_without_output,r->gpu_wait_started,GetTickCount64()));
         if(!packet&&fallback){packet=last_gpu_packet.release();length=last_gpu_length;id=last_gpu_id;}
@@ -466,6 +494,7 @@ static DWORD WINAPI decode_worker(void *data) {
 }
 static DWORD WINAPI worker(void *data) {
     Receiver *r=(Receiver*)data;HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    if(r->fps==60)SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);
     HRESULT start=SUCCEEDED(com)?MFStartup(MF_VERSION,MFSTARTUP_FULL):com;
     HRESULT hr=start;
     if(SUCCEEDED(hr)) {
@@ -534,11 +563,29 @@ extern "C" void *ss_receiver_open(int x,int y,int width,int height,UINT sw,UINT 
         InterlockedExchange(&r->stopping,1);if(r->window)PostMessageW(r->window,WM_CLOSE,0,0);release(r);return nullptr;
     }return r;
 }
+extern "C" int ss_receiver_writable(void *handle) {
+    Receiver *r=(Receiver*)handle;
+    if(!r)return 0;
+    EnterCriticalSection(&r->lock);
+    const bool available=!r->pending||(r->fps==60&&!r->next_packet);
+    LeaveCriticalSection(&r->lock);
+    return available?1:0;
+}
 extern "C" int ss_receiver_submit(void *handle,const uint8_t *data,size_t length,uint64_t id) {
     Receiver *r=(Receiver*)handle;if(!r||length==0||length>6*1024*1024||!id)return 0;
     if(InterlockedCompareExchange(&r->closed,0,0)||InterlockedCompareExchange(&r->stopping,0,0))return 0;
     uint8_t *copy=(uint8_t*)malloc(length);if(!copy)return 0;memcpy(copy,data,length);
-    EnterCriticalSection(&r->lock);r->received++;if(r->pending)r->overwritten++;free(r->pending);r->pending=copy;r->pending_len=length;r->pending_id=id;LeaveCriticalSection(&r->lock);SetEvent(r->packet);return 1;
+    EnterCriticalSection(&r->lock);
+    r->received++;
+    if(r->pending&&r->fps==60){
+        if(r->next_packet)r->overwritten++;
+        free(r->next_packet);r->next_packet=copy;r->next_len=length;r->next_id=id;
+    }else{
+        if(r->pending)r->overwritten++;
+        free(r->pending);r->pending=copy;r->pending_len=length;r->pending_id=id;
+    }
+    LeaveCriticalSection(&r->lock);
+    SetEvent(r->packet);return 1;
 }
 extern "C" int ss_receiver_presented(void *handle,uint64_t *id) {
     Receiver *r=(Receiver*)handle;if(!r||!id)return 0;

@@ -112,7 +112,11 @@ mod runtime {
         let board = Arc::new(sharescreen_windows::clipboard::WindowsClipboard::new(
             images,
         ));
+        let workspace = Arc::new(std::sync::Mutex::new(std::sync::Weak::<
+            sharescreen_session::session::SessionInner,
+        >::new()));
         if supervised {
+            let control = workspace.clone();
             let commands = board.clone();
             let stop = quitting.clone();
             std::thread::spawn(move || {
@@ -122,6 +126,60 @@ mod runtime {
                         break;
                     }
                     if let Ok(request) = serde_json::from_str::<serde_json::Value>(&line) {
+                        if request["op"] == "workspace" {
+                            let active = control.lock().unwrap().upgrade();
+                            if let (Some(s), Some(action @ 1..=5)) =
+                                (active, request["action"].as_u64())
+                            {
+                                if request["token"].as_str() != Some(&s.nonce_get().to_string())
+                                    || s.is_breaking_down()
+                                {
+                                    continue;
+                                }
+                                if action == 5 {
+                                    if s.workspace_access.load(Ordering::SeqCst) {
+                                        if let (Some((revision, _)), Ok(positions)) = (
+                                            s.workspace_layout.lock().unwrap().clone(),
+                                            serde_json::from_value::<Vec<[i32; 2]>>(
+                                                request["positions"].clone(),
+                                            ),
+                                        ) {
+                                            if request["revision"]
+                                                .as_str()
+                                                .and_then(|v| v.parse::<u64>().ok())
+                                                == Some(revision)
+                                                && (2..=8).contains(&positions.len())
+                                            {
+                                                let _=s.try_enqueue(sharescreen_protocol::ControlMsg::WorkspaceEdit{revision,positions});
+                                            }
+                                        }
+                                    }
+                                } else if action == 4 {
+                                    if let Some(epoch) = request["epoch"]
+                                        .as_str()
+                                        .and_then(|v| v.parse::<u64>().ok())
+                                    {
+                                        s.desk.close(epoch);
+                                    }
+                                } else if s.workspace_access.load(Ordering::SeqCst)
+                                    || (action == 3
+                                        && s.peer_app_version
+                                            .read()
+                                            .unwrap()
+                                            .as_deref()
+                                            .is_some_and(
+                                            sharescreen_session::updates::independent_desk_request,
+                                        ))
+                                {
+                                    let _ = s.try_enqueue(
+                                        sharescreen_protocol::ControlMsg::WorkspaceRequest {
+                                            action: action as u8,
+                                        },
+                                    );
+                                }
+                            }
+                            continue;
+                        }
                         let message = commands.command(&request).unwrap_or_else(|e| e);
                         println!("{}", serde_json::json!({"file_notice":message}));
                     }
@@ -162,6 +220,8 @@ mod runtime {
             let observed = connected.clone();
             let limits = SessionLimits {
                 clipboard_only,
+                workspace: Some(workspace.clone()),
+                open_desk: Some(Arc::new(sharescreen_windows::controller::open_desk)),
                 open_controller: Some(Arc::new(sharescreen_windows::controller::open)),
                 status_observer: Some(Arc::new(move |status| {
                     *observed.lock().unwrap() = Some(status);
@@ -220,6 +280,7 @@ mod runtime {
                 sharescreen_windows::discovery::advertise(fingerprint, advertised, advertise_rx)
                     .await
             });
+            let modes = workspace.clone();
             let pulse_broker = broker.clone();
             let stop = quitting.clone();
             let monitor_snapshot = monitors.clone();
@@ -255,12 +316,45 @@ mod runtime {
                     let text_only = status.as_ref().is_some_and(|s| {
                         s["roles"]["receive_input"] == false && s["roles"]["text"] == true
                     });
+                    let current = modes
+                        .lock()
+                        .unwrap()
+                        .upgrade()
+                        .filter(|s| paired && !s.is_breaking_down() && !text_only && !reverse);
+                    let token = current
+                        .as_ref()
+                        .map(|s| s.nonce_get().to_string())
+                        .unwrap_or_default();
+                    let access = current
+                        .as_ref()
+                        .is_some_and(|s| s.workspace_access.load(Ordering::SeqCst));
+                    let can_request =
+                        access
+                            || current.as_ref().is_some_and(|s| {
+                                s.peer_app_version.read().unwrap().as_deref().is_some_and(
+                                    sharescreen_session::updates::independent_desk_request,
+                                )
+                            });
+                    let grant = current.as_ref().and_then(|s| s.desk.invitation());
+                    let desk = grant.is_some_and(|(_, accepted)| accepted);
+                    let epoch = grant.map(|(e, _)| e.to_string()).unwrap_or_default();
+                    let phase = status
+                        .as_ref()
+                        .and_then(|v| v["video"]["phase"].as_str())
+                        .unwrap_or("off");
+                    let changing = !matches!(phase, "active" | "off" | "error");
                     let mac_mode = status
                         .as_ref()
                         .is_some_and(|s| s["video"]["phase"] == "active");
                     println!(
                         "{}",
-                        serde_json::json!({"session":session,"receipt":receipt,"png":png,"transfer":paired && status.as_ref().is_some_and(|s|s["clipboard_active"]==true && s["peer_app_version"].as_str().is_some_and(|v|v.starts_with("0.14."))),"state_label":if paired {if reverse{"已連線 · Windows 主控 Mac"}else if text_only{"已連線 · 僅剪貼簿"}else if mac_mode{"已連線 · 所選螢幕顯示 Mac 延伸桌面"}else{"已連線 · Windows 模式"}}else if clipboard_only{"僅剪貼簿 · 等待 Mac"}else{"已啟動 · 等待已配對 Mac"},"details":format!("可用位址：{}\nWindows 螢幕：{}\n{}",next.iter().map(ToString::to_string).collect::<Vec<_>>().join("、"),monitor_snapshot.iter().map(|m|format!("{} {}×{} · {}",m.name,m.width,m.height,m.connector.as_deref().unwrap_or("連接類型未確認"))).collect::<Vec<_>>().join("、"),if paired && reverse{"請在控制視窗按一下開始，Esc 暫停，關閉視窗結束。"}else if paired && text_only{"本次僅啟用剪貼簿模式，鍵鼠和畫面接收已停用。"}else if paired{"Mac 主控 · Windows 接收鍵鼠；本機可停止共享。"}else{"在 Mac 尋找 Windows，或使用上面的位址連線。"})})
+                        serde_json::json!({"live_rtt":status.as_ref().and_then(|s|s["network"]["rtt_ms"].as_f64()),"live_metrics":current.as_ref().filter(|_|mac_mode).and_then(|s|s.video.receiver_stats()).map(|v|
+                            serde_json::json!({"received":format!("{:.1}",v.received_fps_milli as f64 / 1000.),
+                            "painted":format!("{:.1}",v.painted_fps_milli as f64 / 1000.),"details":
+                            format!("接收畫面  {:.1} fps     提交呈現  {:.1} fps     解碼  {:.1} ms     {}×{}",
+                            v.received_fps_milli as f64 / 1000., v.painted_fps_milli as f64 / 1000.,
+                            v.decode_us as f64 / 1000., v.width, v.height)})),
+                            "layout":current.as_ref().and_then(|s|s.workspace_layout.lock().unwrap().clone()),"workspace_token":token,"mode_access":access,"can_request":can_request,"changing":changing,"desk_epoch":epoch,"mac_mode":mac_mode,"dual":desk,"session":session,"receipt":receipt,"png":png,"transfer":paired && status.as_ref().is_some_and(|s|s["clipboard_active"]==true && s["peer_app_version"].as_str().is_some_and(|v|v.starts_with("0.14."))),"state":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode,clipboard_only).code(),"state_label":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode,clipboard_only).label(desk),"details":format!("可用位址：{}\nWindows 螢幕：{}\n{}",next.iter().map(ToString::to_string).collect::<Vec<_>>().join("、"),monitor_snapshot.iter().map(|m|format!("{} {}×{}，{}",m.name,m.width,m.height,m.connector.as_deref().unwrap_or("連接類型未確認"))).collect::<Vec<_>>().join("、"),if paired && reverse{"請在控制視窗按一下開始，Esc 暫停，關閉視窗結束。"}else if paired && text_only{"本次僅啟用剪貼簿模式，鍵鼠和畫面接收已停用。"}else if desk{"雙向鍵鼠已啟用。移到藍邊或點一下進入 Mac，Esc 結束。"}else if paired && access{"可從這裡切換顯示模式。雙向鍵鼠需要在 Mac 確認。"}else if paired{"請在主控端允許本次切換模式。"}else{"在主控端尋找本機，或使用上面的位址連線。"})})
                     );
                 }
             });

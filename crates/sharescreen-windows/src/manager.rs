@@ -1,4 +1,5 @@
 //! Native Windows controller. Worker IO is supervised independently from the UI thread.
+use crate::state::State as Live;
 use serde_json::{json, Value};
 use sharescreen_session::{identity::Identity, trust::TrustStore};
 use std::os::windows::process::CommandExt;
@@ -126,7 +127,7 @@ fn start(clipboard_only: bool, images: bool) -> Result<(), String> {
     let stopped = Arc::new(Mutex::new(None::<Instant>));
     let progress = state.report.clone();
     *progress.lock().unwrap() = (
-        json!({"state_label":"正在啟動…","details":"正在啟動輸入監視程序並偵測可用的私人網路。"}),
+        json!({"state":Live::Starting.code(),"state_label":Live::Starting.label(false),"details":"正在啟動輸入監視程序並偵測可用的私人網路。"}),
         Instant::now(),
     );
     let reader_report = progress.clone();
@@ -193,9 +194,70 @@ fn start(clipboard_only: bool, images: bool) -> Result<(), String> {
     });
     Ok(())
 }
+fn edit_layout(status: &Value, v: &Value) -> Result<Value, String> {
+    use sharescreen_core::{ArrangeEdit, ArrangeLayout};
+    let revision = status["layout"][0]
+        .as_u64()
+        .ok_or("請在主控端開啟排列授權")?
+        .to_string();
+    let mut layout: ArrangeLayout =
+        serde_json::from_str(status["layout"][1].as_str().ok_or("無法讀取排列")?)
+            .map_err(|_| "排列格式錯誤")?;
+    if !(2..=8).contains(&layout.blocks.len())
+        || status["mode_access"] != true
+        || status["changing"] == true
+    {
+        return Err("無法編輯目前排列".into());
+    }
+    ArrangeEdit::validate_blocks(&layout.blocks).map_err(|e| e.to_string())?;
+    if v["op"] != "layout_read" {
+        if v["revision"] != revision || v["token"] != status["workspace_token"] {
+            return Err("排列已變更，請重新開啟".into());
+        }
+        let p: Vec<[i32; 2]> =
+            serde_json::from_value(v["positions"].clone()).map_err(|_| "無效座標")?;
+        if p.len() != layout.blocks.len()
+            || p.iter().flatten().any(|x| x.unsigned_abs() > 1_000_000)
+        {
+            return Err("無效排列".into());
+        }
+        for (b, [x, y]) in layout.blocks.iter_mut().zip(p) {
+            b.x = x.into();
+            b.y = y.into()
+        }
+        if v["op"] == "layout_drag" {
+            let n = v["index"].as_u64().ok_or("未選擇螢幕")? as usize;
+            let id = layout.blocks.get(n).ok_or("無效螢幕")?.id.clone();
+            let mut edit = ArrangeEdit::from_layouts(layout.clone(), layout);
+            edit.magnetic_drag(
+                &id,
+                v["dx"].as_i64().ok_or("dx")?,
+                v["dy"].as_i64().ok_or("dy")?,
+                v["radius"].as_i64().unwrap_or(24),
+                true,
+            )
+            .map_err(|e| e.to_string())?;
+            layout = edit.working().clone()
+        } else {
+            ArrangeEdit::validate_blocks(&layout.blocks).map_err(|e| e.to_string())?
+        }
+    }
+    let mut result = json!({"revision":revision,"token":status["workspace_token"]});
+    for (i, b) in layout.blocks.iter().enumerate() {
+        result[format!("name{i}")] = json!(b.name);
+        result[format!("rect{i}")] = json!(format!("{} {} {} {}", b.x, b.y, b.width, b.height));
+    }
+    Ok(result)
+}
 fn action(value: Value) -> Result<Value, String> {
-    let state = STATE.get().ok_or("controller not ready")?;
-    let text = |key: &str| value[key].as_str().ok_or_else(|| format!("missing {key}"));
+    let state = STATE
+        .get()
+        .ok_or("ShareScreen 尚未完成啟動，請稍候再試。")?;
+    let text = |key: &str| {
+        value[key]
+            .as_str()
+            .ok_or_else(|| format!("介面內部錯誤（缺少 {key}），請關閉並重新開啟 ShareScreen。"))
+    };
     static UPDATE: Mutex<Option<String>> = Mutex::new(None);
     match text("op")? {
         "check_update" => {
@@ -206,6 +268,43 @@ fn action(value: Value) -> Result<Value, String> {
             Ok(json!({}))
         }
         "update_result" => Ok(json!({"message":UPDATE.lock().unwrap().take()})),
+        "layout_read" | "layout_drag" => edit_layout(&report(), &value),
+        "workspace" => {
+            let token = text("token")?;
+            let action = value["action"]
+                .as_u64()
+                .filter(|v| (1..=5).contains(v))
+                .ok_or("未知操作")?;
+            let worker = state.worker.lock().map_err(|_| "無法確認共享狀態")?;
+            let mut child = worker
+                .as_ref()
+                .ok_or("請先啟動共享")?
+                .process
+                .lock()
+                .map_err(|_| "無法取得共享程序")?;
+            let status = state.report.lock().map_err(|_| "無法確認連線")?;
+            if token.is_empty()
+                || status.0["workspace_token"] != token
+                || (action != 4 && status.0["changing"] == true)
+                || (action <= 2 && status.0["mode_access"] != true)
+                || (action == 3 && status.0["can_request"] != true)
+                || (action == 4
+                    && (text("epoch")?.is_empty() || status.0["desk_epoch"] != value["epoch"]))
+                || status.1.elapsed() > Duration::from_secs(5)
+            {
+                return Err("請在 Mac 允許本次操作".into());
+            }
+            if action == 5 {
+                edit_layout(&status.0, &value)?;
+            }
+            drop(status);
+            let command = json!({"op":"workspace","action":action,"positions":value["positions"],"revision":value["revision"],"token":token,"epoch":value["epoch"]});
+            writeln!(child.stdin.as_mut().ok_or("未啟動共享")?, "{command}")
+                .map_err(|_| "無法送出要求")?;
+            Ok(
+                json!({"message":if action==5{"已送出建議，請在 Mac 確認。"}else if action==4{"正在結束雙向鍵鼠，保留顯示模式。"}else if action==3{"請在 Mac 確認雙向鍵鼠。"}else{"已要求切換，請查看上方連線狀態。"}}),
+            )
+        }
         "file_send" | "file_save" => {
             let worker = state.worker.lock().map_err(|_| "無法確認共享狀態")?;
             let mut child = worker
@@ -258,32 +357,58 @@ fn action(value: Value) -> Result<Value, String> {
             let connection = if report.1.elapsed() > Duration::from_secs(15) {
                 Connection::Unknown
             } else {
-                match report.0["state_label"].as_str() {
-                    Some("已連線 · Windows 主控 Mac") => Connection::Reverse,
-                    Some("已連線 · 僅剪貼簿") => Connection::TextOnly,
-                    Some("已連線 · Windows 模式") => Connection::Windows,
-                    Some("已連線 · 所選螢幕顯示 Mac 延伸桌面") => {
-                        Connection::MacExtended
-                    }
-                    Some("已啟動 · 等待已配對 Mac") => Connection::Waiting,
+                match report.0["state"].as_str().and_then(Live::from_code) {
+                    Some(Live::Reverse) => Connection::Reverse,
+                    Some(Live::TextOnly) => Connection::TextOnly,
+                    Some(Live::Windows) => Connection::Windows,
+                    Some(Live::MacExtended) => Connection::MacExtended,
+                    Some(Live::Waiting) => Connection::Waiting,
                     _ => Connection::Unknown,
                 }
             };
+            let metrics = if running && !stopping && report.1.elapsed() <= Duration::from_secs(5) {
+                report.0["live_metrics"].as_object().cloned()
+            } else {
+                None
+            };
+            let local_rtt = (running && !stopping && report.1.elapsed() <= Duration::from_secs(5))
+                .then(|| report.0["live_rtt"].as_f64())
+                .flatten();
             drop(report);
+            let outgoing = state
+                .outgoing
+                .lock()
+                .unwrap()
+                .telemetry()
+                .unwrap_or_default();
+            let rtt = outgoing["rtt_ms"]
+                .as_f64()
+                .or(local_rtt)
+                .map(|x| format!("{x:.1}"));
+            let sent = outgoing["video_written_fps"]
+                .as_f64()
+                .map(|x| format!("{x:.1}"));
             let network = crate::network::inventory(&[]);
             let monitors = crate::detect_monitors().ok();
             Ok(
-                json!({"diagnostic_summary": summary(Context { paired, sharing: running, stopping,
+                json!({"rtt":rtt,"sent":sent,"metrics":metrics.as_ref().and_then(|m|m.get("details")),
+                    "received":metrics.as_ref().and_then(|m|m.get("received")),
+                    "painted":metrics.as_ref().and_then(|m|m.get("painted")),"diagnostic_summary": summary(Context { paired, sharing: running, stopping,
                 desktop_available: crate::guardian::desktop_available(), connection,
                 monitors: monitors.as_deref(), network: &network })}),
             )
         }
         "status" => {
             let mut output = report();
+            output["editable"] = json!(output["layout"].is_array());
             {
                 let mut out = state.outgoing.lock().unwrap();
                 output["out_message"] = json!(out.poll());
                 output["out_busy"] = json!(out.busy());
+                output["out_connected"] = json!(out.control_open());
+                output["can_share"] = json!(out.can_share());
+                output["sending"] = json!(out.sending());
+                output["send_error"] = json!(out.video_error());
                 output["out_peer"] = json!(out.selected);
             }
             output["details"] = json!(format!(
@@ -350,6 +475,7 @@ fn action(value: Value) -> Result<Value, String> {
                 output["fatal"]=json!(true);
             }
             output["stopping"] = json!(stopping);
+            let live_state = output["state"].as_str().and_then(Live::from_code);
             output["next_step"] = json!(if output["pair_phase"] == "pending" {
                 "確認下方的裝置名稱，再按允許完成配對。"
             } else if output["pair_phase"] == "offering" {
@@ -358,15 +484,29 @@ fn action(value: Value) -> Result<Value, String> {
                 "正在完成配對，請稍候；完成後再啟動共享。"
             } else if stopping {
                 "正在釋放輸入，完成後可再次啟動共享。"
-            } else if running && output["state_label"] == "正在啟動…" {
+            } else if running && live_state == Some(Live::Starting) {
                 "正在偵測連線與啟動接收端，狀態就緒後再從主控端連線。"
             } else if running && output["fatal"] == true {
                 "接收端發生錯誤，請停止共享並確認連線後重試。"
-            } else if running && output["state_label"] == "已連線 · Windows 主控 Mac" {
+            } else if running && output["changing"] == true {
+                "正在切換，完成後可繼續操作。"
+            } else if running && output["dual"] == true {
+                "雙向鍵鼠已就緒。移到藍邊或點一下進入 Mac，按 Esc 結束。"
+            } else if running && output["desk_epoch"].as_str().is_some_and(|s| !s.is_empty()) {
+                "請點一下雙向鍵鼠邀請視窗確認，或取消邀請。"
+            } else if running && output["mode_access"] == true {
+                "可從首頁或螢幕頁切換顯示模式。"
+            } else if running
+                && output["workspace_token"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty())
+            {
+                "要切換模式，請在 Mac 首頁開啟「本次允許 Windows 切換顯示模式」。"
+            } else if running && live_state == Some(Live::Reverse) {
                 "控制視窗取得焦點並按一下後才能操作 Mac，按 Esc 暫停，關閉控制視窗結束。"
-            } else if running && output["state_label"] == "已連線 · 僅剪貼簿" {
+            } else if running && live_state == Some(Live::TextOnly) {
                 "已啟用剪貼簿模式。若要使用鍵鼠與畫面，請停止後改為開始共享，並確認 Mac 設為自動協商。"
-            } else if running && output["state_label"] == "僅剪貼簿 · 等待主控端" {
+            } else if running && live_state == Some(Live::ClipboardWaiting) {
                 "請在主控端 開啟 ShareScreen 0.10.0 以上版本並連線。"
             } else if running {
                 "在主控端連線；完成排列與權限後開始控制。"
@@ -381,7 +521,9 @@ fn action(value: Value) -> Result<Value, String> {
             Ok(output)
         }
         "check_target" => {
-            sharescreen_session::host::lan(text("ip")?.trim())?;
+            if !text("ip")?.trim().is_empty() {
+                sharescreen_session::host::lan(text("ip")?.trim())?;
+            }
             let peer = text("peer")?;
             if peer == state.identity.fingerprint_hex
                 || !TrustStore::open(&state.directory)
@@ -392,6 +534,40 @@ fn action(value: Value) -> Result<Value, String> {
                 return Err("請先選擇已配對的另一台電腦".into());
             }
             Ok(json!({"ok":true}))
+        }
+        "sources" => {
+            let out = state.outgoing.lock().unwrap();
+            if !out.can_share() {
+                return Err("請先連線到允許接收畫面的 Mac".into());
+            }
+            let mut response = json!({"peer":out.selected});
+            for (i, m) in crate::detect_monitors()
+                .map_err(|e| e.to_string())?
+                .iter()
+                .enumerate()
+            {
+                response[format!("label{i}")] = json!(format!(
+                    "{}，{} × {}，{}",
+                    m.name,
+                    m.width,
+                    m.height,
+                    m.connector.as_deref().unwrap_or("顯示器")
+                ));
+                response[format!("source{i}")] = json!(crate::controller::source_key(m));
+            }
+            Ok(response)
+        }
+        "share_screen" => {
+            let out = state.outgoing.lock().unwrap();
+            if text("peer")? != out.selected {
+                return Err("連線已變更".into());
+            }
+            out.start_video(text("source")?)?;
+            Ok(json!({"message":"正在啟動畫面分享"}))
+        }
+        "stop_screen" => {
+            state.outgoing.lock().unwrap().stop_video()?;
+            Ok(json!({"message":"已停止分享"}))
         }
         "out_pair" | "out_connect" => {
             if state
@@ -554,7 +730,9 @@ fn action(value: Value) -> Result<Value, String> {
             Ok(json!({"message":"已撤銷信任；既有連線會停止。"}))
         }
         "startup" => {
-            let enabled = value["enabled"].as_bool().ok_or("missing enabled")?;
+            let enabled = value["enabled"]
+                .as_bool()
+                .ok_or("介面內部錯誤（缺少 enabled），請關閉並重新開啟 ShareScreen。")?;
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             if unsafe { ss_startup(wide(&exe.to_string_lossy()).as_ptr(), enabled as i32) } < 0 {
                 return Err("無法更新登入後啟動設定。".into());
@@ -563,19 +741,21 @@ fn action(value: Value) -> Result<Value, String> {
                 json!({"message":if enabled{"登入後將自動啟動；未配對時只顯示介面，不啟用網路控制。"}else{"已關閉登入後啟動。"}}),
             )
         }
-        _ => Err("unknown action".into()),
+        _ => Err("介面內部錯誤（unknown action），請關閉並重新開啟 ShareScreen。".into()),
     }
 }
 extern "C" fn callback(pointer: *const c_char) -> *mut c_char {
     let outcome = std::panic::catch_unwind(|| {
         if pointer.is_null() {
-            return Err("empty action".into());
+            return Err("介面內部錯誤（empty action），請關閉並重新開啟 ShareScreen。".into());
         }
         let bytes = unsafe { CStr::from_ptr(pointer) }.to_bytes();
         if bytes.len() > 64 * 1024 {
-            return Err("action too large".into());
+            return Err("介面內部錯誤（action too large），請關閉並重新開啟 ShareScreen。".into());
         }
-        action(serde_json::from_slice(bytes).map_err(|_| "invalid action".to_string())?)
+        action(serde_json::from_slice(bytes).map_err(|_| {
+            "介面內部錯誤（invalid action），請關閉並重新開啟 ShareScreen。".to_string()
+        })?)
     });
     let output = match outcome {
         Ok(Ok(v)) => v,

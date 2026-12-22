@@ -34,7 +34,10 @@ mod native {
     }
     fn execute(value: Value) -> Result<Value, String> {
         let root = ROOT.get().ok_or("installation directory missing")?;
-        match value["op"].as_str().ok_or("invalid action")? {
+        match value["op"]
+            .as_str()
+            .ok_or("介面內部錯誤（invalid action），請關閉並重新開啟 ShareScreen。")?
+        {
             "status" => {
                 let installed = root.join(".sharescreen-install.json").is_file()
                     && root.join("ShareScreenAgent.exe").is_file();
@@ -125,17 +128,18 @@ mod native {
                     Ok(json!({"message":"已解除安裝，配對資料保留。"}))
                 }
             }
-            _ => Err("unknown action".into()),
+            _ => Err("介面內部錯誤（unknown action），請關閉並重新開啟 ShareScreen。".into()),
         }
     }
     extern "C" fn callback(input: *const c_char) -> *mut c_char {
         let outcome = std::panic::catch_unwind(|| {
             if input.is_null() {
-                return Err("empty action".into());
+                return Err("介面內部錯誤（empty action），請關閉並重新開啟 ShareScreen。".into());
             }
             execute(
-                serde_json::from_slice(unsafe { CStr::from_ptr(input) }.to_bytes())
-                    .map_err(|_| "invalid action")?,
+                serde_json::from_slice(unsafe { CStr::from_ptr(input) }.to_bytes()).map_err(
+                    |_| "介面內部錯誤（invalid action），請關閉並重新開啟 ShareScreen。",
+                )?,
             )
         });
         let value = match outcome {
@@ -176,7 +180,7 @@ mod native {
                     unsafe {
                         CloseHandle(parent);
                     }
-                    return Err("uninstaller still active".into());
+                    return Err("解除安裝程式仍在執行，請等它結束後再試。".into());
                 }
                 unsafe {
                     CloseHandle(parent);
@@ -186,7 +190,7 @@ mod native {
                 return Err("ShareScreen was restarted; uninstall cancelled".into());
             }
             if unsafe { ss_install_registration(wide(&root.to_string_lossy()).as_ptr(), 1) } != 1 {
-                return Err("uninstall registration failed".into());
+                return Err("無法移除安裝登錄資料，請重新執行解除安裝。".into());
             }
             installer::remove_owned(&root)?;
             return Ok(());

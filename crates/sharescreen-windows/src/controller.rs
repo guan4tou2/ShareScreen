@@ -10,7 +10,12 @@ unsafe extern "C" {
     fn ss_control_pad(context: *const c_void, callback: SendEvent, width: i32, height: i32);
 }
 
+/// C++ calls this on the pad's UI thread; a panic must not unwind into C++.
 unsafe extern "C" fn send(context: *const c_void, kind: i32, a: i32, b: i32) -> i32 {
+    sharescreen_session::ffi::guard(|| 0, || unsafe { send_event(context, kind, a, b) })
+}
+
+unsafe fn send_event(context: *const c_void, kind: i32, a: i32, b: i32) -> i32 {
     let Some(session) = (unsafe { &*context.cast::<Weak<SessionInner>>() }).upgrade() else {
         return 0;
     };
@@ -84,8 +89,17 @@ use sharescreen_session::{
 };
 use std::{net::SocketAddr, path::Path, sync::Arc};
 
+type Search = (
+    std::sync::mpsc::Receiver<Option<std::net::Ipv4Addr>>,
+    std::path::PathBuf,
+    Identity,
+    Arc<std::sync::atomic::AtomicBool>,
+    std::time::Instant,
+);
 #[derive(Default)]
 pub struct Outgoing {
+    search: Option<Search>,
+    video_epoch: Arc<std::sync::atomic::AtomicU64>,
     pair: Option<PairingClient>,
     session: Option<Arc<SessionInner>>,
     opened: bool,
@@ -93,10 +107,22 @@ pub struct Outgoing {
     message: String,
 }
 impl Outgoing {
+    pub fn telemetry(&self) -> Option<serde_json::Value> {
+        self.session
+            .as_ref()
+            .filter(|s| !s.is_breaking_down())
+            .map(|s| s.diagnostics.snapshot())
+    }
+    pub fn control_open(&self) -> bool {
+        self.opened
+    }
     pub fn busy(&self) -> bool {
-        self.pair.is_some() || self.session.is_some()
+        self.search.is_some() || self.pair.is_some() || self.session.is_some()
     }
     pub fn stop(&mut self) {
+        if let Some((_, _, _, cancel, _)) = self.search.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Release);
+        }
         if let Some(p) = self.pair.take() {
             p.cancel();
         }
@@ -130,11 +156,25 @@ impl Outgoing {
         if self.busy() {
             return Err("請先結束目前連線".into());
         }
-        let addr = SocketAddr::from((lan(ip.trim())?, CONTROL_PORT));
+
         let trust = TrustStore::open(dir).map_err(|e| e.to_string())?;
         if !trust.is_trusted_hex(peer).unwrap_or(false) || peer == identity.fingerprint_hex {
             return Err("請先選擇已配對的另一台電腦".into());
         }
+        if ip.trim().is_empty() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let fp = peer.to_owned();
+            let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let worker = cancel.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::discovery::browse::find(&fp, &worker));
+            });
+            self.selected = peer.into();
+            self.message = "正在自動尋找已配對裝置，優先使用有線網路…".into();
+            self.search = Some((rx, dir.into(), identity, cancel, std::time::Instant::now()));
+            return Ok(());
+        }
+        let addr = SocketAddr::from((lan(ip.trim())?, CONTROL_PORT));
         let pin = sharescreen_session::trust::hex_to_32(peer).ok_or("配對資料無效")?;
         let fp = peer.to_owned();
         let limits = SessionLimits {
@@ -154,6 +194,26 @@ impl Outgoing {
         Ok(())
     }
     pub fn poll(&mut self) -> String {
+        if let Some((rx, dir, identity, cancel, start)) = self.search.take() {
+            match rx.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    let left = crate::discovery::browse::WAIT_SECS
+                        .saturating_sub(start.elapsed().as_secs());
+                    self.message=format!("尋找已配對裝置中，剩餘 {left} 秒。請在對方按「開始共享」，可按「停止共享」取消。");
+                    self.search = Some((rx, dir, identity, cancel, start))
+                }
+                Ok(Some(ip)) => {
+                    let peer = self.selected.clone();
+                    if let Err(e) = self.connect(&dir, identity, &ip.to_string(), &peer) {
+                        self.message = e;
+                    }
+                }
+                _ => {
+                    self.message =
+                        "找不到裝置。請確認對方已開始共享，再重試或手動輸入 IPv4。".into()
+                }
+            }
+        }
         if let Some(pair) = &self.pair {
             let snap = pair.snapshot();
             self.message = snap.message;
@@ -167,6 +227,11 @@ impl Outgoing {
         if let Some(s) = self.session.clone() {
             match s.phase() {
                 Phase::Connected { .. } if !self.opened => {
+                    if self.can_share() && !s.roles.get().is_some_and(|r| r.send_input) {
+                        self.opened = true;
+                        self.message = "已連線，請到「螢幕」選擇要傳送的 Windows 桌面".into();
+                        return self.message.clone();
+                    }
                     let screens = s.monitors();
                     let primary = screens
                         .iter()
@@ -187,7 +252,7 @@ impl Outgoing {
                 }
                 Phase::Error { message } => {
                     self.stop();
-                    self.message = format!("連線失敗，請確認位址與共享狀態 · {message}");
+                    self.message = format!("連線失敗，請確認位址與共享狀態：{message}");
                 }
                 Phase::Disconnected { .. } => {
                     self.stop();
@@ -197,5 +262,297 @@ impl Outgoing {
             }
         }
         self.message.clone()
+    }
+}
+
+struct DeskPad {
+    session: Weak<SessionInner>,
+    epoch: u64,
+    landing: Option<[i32; 2]>,
+}
+unsafe extern "C" {
+    fn ss_desk_pad(context: *mut c_void, callback: SendEvent, edges: *const i32, count: i32);
+}
+/// C++ calls this on the pad's UI thread; a panic must not unwind into C++.
+unsafe extern "C" fn desk_send(context: *const c_void, kind: i32, a: i32, b: i32) -> i32 {
+    sharescreen_session::ffi::guard(|| 0, || unsafe { desk_event(context, kind, a, b) })
+}
+
+unsafe fn desk_event(context: *const c_void, kind: i32, a: i32, b: i32) -> i32 {
+    // Synchronous callback on the pad's single UI thread.
+    let pad = unsafe { &mut *context.cast_mut().cast::<DeskPad>() };
+    let Some(s) = pad.session.upgrade() else {
+        return 0;
+    };
+    if s.is_breaking_down() || !s.desk.active(pad.epoch) {
+        return 0;
+    }
+    if kind == 6 {
+        s.desk.accept(pad.epoch)
+    }
+    match kind {
+        11 => 1,
+        8 => match s.desk.take_pause(pad.epoch) {
+            None => 1,
+            Some(point) => {
+                pad.landing = point;
+                if point.is_some() {
+                    3
+                } else {
+                    2
+                }
+            }
+        },
+        9 | 10 => pad.landing.map_or(0, |pt| pt[(kind - 9) as usize]),
+        _ => s
+            .try_enqueue(sharescreen_protocol::ControlMsg::DeskEvent {
+                epoch: pad.epoch,
+                data: [kind, a, b],
+            })
+            .is_ok() as i32,
+    }
+}
+pub fn open_desk(session: Weak<SessionInner>, epoch: u64, edges: Vec<[i32; 7]>) {
+    std::thread::spawn(move || {
+        let mut pad = DeskPad {
+            session,
+            epoch,
+            landing: None,
+        };
+        unsafe {
+            ss_desk_pad(
+                std::ptr::from_mut(&mut pad).cast(),
+                desk_send,
+                edges.as_ptr().cast(),
+                edges.len() as i32,
+            )
+        };
+        if let Some(s) = pad.session.upgrade() {
+            s.desk.close(epoch);
+            let _ = s.try_enqueue(sharescreen_protocol::ControlMsg::DeskEvent {
+                epoch,
+                data: [7, 0, 0],
+            });
+        }
+    });
+}
+
+use sharescreen_session::video;
+unsafe extern "C" {
+    fn ss_avc_open() -> *mut c_void;
+    fn ss_avc_close(handle: *mut c_void);
+    fn ss_capture(
+        encoder: *mut c_void,
+        id: *const u16,
+        width: i32,
+        height: i32,
+        dst: *mut u8,
+        max: u32,
+    ) -> i32;
+}
+struct Encoder(*mut c_void);
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        unsafe { ss_avc_close(self.0) }
+    }
+}
+pub fn source_key(m: &sharescreen_protocol::MonitorInfo) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    serde_json::to_vec(m).unwrap().hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+impl Outgoing {
+    pub fn can_share(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| {
+            matches!(s.phase(), Phase::Connected { .. })
+                && s.peer_jpeg.load(std::sync::atomic::Ordering::SeqCst)
+        })
+    }
+    pub fn sending(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| !matches!(s.video.status().phase.as_str(), "off" | "error"))
+    }
+    pub fn video_error(&self) -> Option<String> {
+        self.session.as_ref()?.video.status().error
+    }
+    pub fn stop_video(&self) -> Result<(), String> {
+        self.video_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        video::stop(self.session.as_ref().ok_or("尚未連線")?)
+    }
+    pub fn start_video(&self, key: &str) -> Result<(), String> {
+        if !self.can_share() || self.sending() {
+            return Err("目前無法開始分享".into());
+        }
+        let s = self.session.clone().ok_or("尚未連線")?;
+        let m = crate::detect_monitors()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|m| {
+                source_key(m) == key
+                    && (1..=32768).contains(&m.width)
+                    && (1..=32768).contains(&m.height)
+            })
+            .ok_or("螢幕已變更")?;
+        if !video::same_release(&s) {
+            return Err("請將兩端更新到相同版本再分享畫面".into());
+        }
+        let generation = self
+            .video_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let epoch = self.video_epoch.clone();
+        let (started, ready) = std::sync::mpsc::sync_channel(0);
+        std::thread::spawn(move || {
+            let mut encoder = Encoder(unsafe { ss_avc_open() });
+            let avc = !encoder.0.is_null();
+            let result = video::prepare_mode(
+                &s,
+                "primary".into(),
+                if avc { video::STANDARD } else { video::JPEG },
+                avc,
+            );
+            let mut id = match result {
+                Ok(id) => id,
+                Err(e) => {
+                    let _ = started.send(Err(e.to_string()));
+                    return;
+                }
+            };
+            if started.send(Ok(())).is_err() {
+                let _ = video::stop(&s);
+                return;
+            }
+            use std::time::{Duration, Instant};
+            let matches_source = || {
+                crate::guardian::desktop_available()
+                    && crate::detect_monitors().is_ok_and(|ms| ms.contains(&m))
+            };
+            let name: Vec<u16> = m.id.encode_utf16().chain([0]).collect();
+            let mut data = vec![0; video::MAX_VIDEO];
+            let mut previous = Vec::new();
+            let mut last_update = Instant::now();
+            let mut frame = 0;
+            let mut start = Instant::now();
+            let mut buffered = 0;
+            while !s.is_breaking_down()
+                && epoch.load(std::sync::atomic::Ordering::SeqCst) == generation
+            {
+                let now = Instant::now();
+                let status = s.video.status();
+                if status.stream_id != id {
+                    return;
+                }
+                match status.phase.as_str() {
+                    "preparing" if start.elapsed() < Duration::from_secs(12) => {
+                        std::thread::sleep(Duration::from_millis(20));
+                        continue;
+                    }
+                    "ready" | "active" | "presented" => {}
+                    "preparing" => break,
+                    _ => return,
+                }
+                if !matches_source() {
+                    break;
+                }
+                if !s.video.has_room(id) {
+                    std::thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                let n = unsafe {
+                    ss_capture(
+                        encoder.0,
+                        name.as_ptr(),
+                        m.width as i32,
+                        m.height as i32,
+                        data.as_mut_ptr(),
+                        data.len() as u32,
+                    )
+                };
+                if n == 0 || n > data.len() as i32 || !matches_source() {
+                    break;
+                }
+                if !encoder.0.is_null() {
+                    if n == -2 && buffered < 4 {
+                        buffered += 1;
+                        std::thread::sleep(Duration::from_millis(33));
+                        continue;
+                    }
+                    buffered = 0;
+                    if n > 0
+                        && s.video
+                            .submit_for(id, frame + 1, data[..n as usize].to_vec())
+                            .is_ok()
+                    {
+                        frame += 1;
+                        std::thread::sleep(
+                            Duration::from_micros(33333).saturating_sub(now.elapsed()),
+                        );
+                        continue;
+                    }
+                    // Switch only a failed encoder on the same live share, never a user stop.
+                    if s.video.status().stream_id != id
+                        || !matches!(
+                            s.video.status().phase.as_str(),
+                            "ready" | "active" | "presented"
+                        )
+                    {
+                        return;
+                    }
+                    encoder = Encoder(std::ptr::null_mut());
+                    if video::stop(&s).is_err() {
+                        return;
+                    }
+                    let deadline = Instant::now() + Duration::from_secs(2);
+                    while s.video.status().phase == "stopping" && Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    if s.video.status().phase != "off"
+                        || s.video.status().stream_id != id
+                        || !matches_source()
+                    {
+                        return;
+                    }
+                    if epoch.load(std::sync::atomic::Ordering::SeqCst) != generation {
+                        return;
+                    }
+                    let Ok(new_id) = video::prepare_profile(&s, "primary".into(), video::JPEG)
+                    else {
+                        return;
+                    };
+                    id = new_id;
+                    frame = 0;
+                    start = Instant::now();
+                    continue;
+                }
+                if n < 0 {
+                    break;
+                }
+                // Encoder fallback only. Repeated identical
+                // frames only need an occasional refresh; never retain a frame across sessions.
+                let encoded = &data[..n as usize];
+                if encoded == previous && last_update.elapsed() < Duration::from_secs(1) {
+                    std::thread::sleep(Duration::from_micros(41667).saturating_sub(now.elapsed()));
+                    continue;
+                }
+                previous.clear();
+                previous.extend_from_slice(encoded);
+                last_update = Instant::now();
+                frame += 1;
+                if s.video
+                    .submit_for(id, frame, data[..n as usize].to_vec())
+                    .is_err()
+                {
+                    break;
+                }
+                std::thread::sleep(Duration::from_micros(41667).saturating_sub(now.elapsed()));
+            }
+            if s.video.status().stream_id == id {
+                let _ = video::stop(&s);
+            }
+        });
+        ready.recv().map_err(|_| "無法啟動編碼器".to_string())?
     }
 }

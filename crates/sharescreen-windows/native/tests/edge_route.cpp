@@ -1,3 +1,4 @@
+#include "../input_options.hpp"
 #include "../edge_route.hpp"
 #include "../role_switch.hpp"
 #include <cassert>
@@ -5,6 +6,15 @@
 #include <cstdio>
 int main(){
     using namespace sharescreen;
+    assert(edgeDelta(-7,accelerate)==-7 && edgeDelta(8,accelerate)==12);
+    assert(edgeDelta(-10,accelerate)==-15 && edgeDelta(10,0)==10);
+    assert(wheelDelta(120,reverseWheel)==-120 && wheelDelta(-120,0)==-120);
+    assert(remoteKey(17,swapCtrlWin)==91 && remoteKey(91,swapCtrlWin)==162);
+    assert(remoteKey(65,swapCtrlWin)==65 && remoteKey(17,0)==17);
+    GainAxis axis;
+    assert(axis.apply(1,5,10)==0 && axis.apply(1,5,10)==1);
+    assert(axis.apply(-1,15,10)==-1 && axis.apply(-1,15,10)==-2);
+    assert(axis.apply(-120,10,20)==-60);
     RoleSwitch change;
     change.begin(100);
     assert(change.poll(110,true,false)==Decision::wait);
