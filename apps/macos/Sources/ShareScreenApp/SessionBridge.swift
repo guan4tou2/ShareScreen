@@ -31,7 +31,7 @@ struct SessionRoles: Decodable, Equatable {
     var summary: String {
         if textOnly { return "僅剪貼簿，鍵鼠與畫面傳送已停用" }
         let input = send_input ? "本機主控" : (receive_input ? "本機接受控制" : "無鍵鼠控制")
-        let video = send_video ? "對方可接收畫面" : (receive_video ? "本機可接收畫面" : "無延伸畫面")
+        let video = send_video ? "對方可接收畫面" : (receive_video ? "本機可接收畫面" : "無\(WorkspaceUI.macMode)")
         return input + "，" + video
     }
 }

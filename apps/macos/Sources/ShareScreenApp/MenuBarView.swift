@@ -53,7 +53,8 @@ struct MenuBarView: View {
                         })
                 ) {
                     Text(WorkspaceUI.windowsMode).tag(DisplayChoice.separate)
-                    Text(macModeReady ? "延伸桌面" : "延伸桌面（需先完成設定）").tag(DisplayChoice.extend)
+                    Text(macModeReady ? WorkspaceUI.macMode : WorkspaceUI.macMode + "（需先完成設定）").tag(
+                        DisplayChoice.extend)
                 }
                 .pickerStyle(.inline)
                 .disabled(app.switchingMode || app.connectionState != "connected")

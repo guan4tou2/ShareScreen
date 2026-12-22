@@ -190,7 +190,8 @@ struct ContentView: View {
                 Spacer()
                 Text(
                     app.connectionState == "connected"
-                        ? (app.videoPhase == "active" ? "已連線，延伸桌面" : "已連線，各自顯示") : "未連線，對方螢幕為示範"
+                        ? "已連線，" + (app.videoPhase == "active" ? WorkspaceUI.macMode : WorkspaceUI.windowsMode)
+                        : "未連線，對方螢幕為示範"
                 )
                 .font(.caption)
                 .foregroundColor(app.connectionState == "connected" ? .secondary : .orange)

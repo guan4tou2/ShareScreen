@@ -100,7 +100,7 @@ extension AppState {
                 startupRetry = StreamStartupRetry(peer: peer, monitor: target, profile: streamProfile.normalized)
             }
             videoPhase = "preparing"
-            videoMessage = retrying ? "正在重試 \(profile.label)…" : "正在準備 延伸桌面…"
+            videoMessage = retrying ? "正在重試 \(profile.label)…" : "正在準備延伸桌面…"
             displayStream.onError = { [weak self] message in
                 guard self?.streamRequest == request else { return }
                 if let self, !self.codecFallbacks.isEmpty, self.videoPhase != "active",
@@ -125,7 +125,7 @@ extension AppState {
     var virtualDisplayPlacementMessage: String {
         switch displayStream.placement {
         case "aligned": return "延伸畫面位置：與排列一致，游標由本機系統直接跨越"
-        case "detached": return "延伸畫面位置：不與 Mac 相鄰（排列中隔著 對方螢幕）"
+        case "detached": return "延伸畫面位置：不與 Mac 相鄰（排列中隔著對方螢幕）"
         default: return "延伸畫面位置：由 macOS 決定，與排列不同；游標可能從非預期的邊緣滑入"
         }
     }
@@ -175,7 +175,7 @@ extension AppState {
             if controlling { restoreModePointer() }
             if !controlling {
                 stopMacMode(resumeControl: false)
-                videoMessage = "輸入路由無法啟用，已恢復各自顯示：" + connectionMessage
+                videoMessage = "輸入路由無法啟用，已恢復\(WorkspaceUI.windowsMode)：" + connectionMessage
             }
         } else if snapshot.phase == "error" || snapshot.phase == "off" {
             let fallback =
@@ -243,7 +243,7 @@ extension AppState {
         cursorOverlay = nil
     }
     var cursorOverlayMessage: String {
-        cursorOverlay != nil ? "游標：由 接收端即時繪製，不受影像幀率限制" : "游標：錄在影像內（接收端版本不支援即時游標）"
+        cursorOverlay != nil ? "游標：由接收端即時繪製，不受影像幀率限制" : "游標：錄在影像內（接收端版本不支援即時游標）"
     }
     private func cancelStreamStartup() {
         startupRetry = nil

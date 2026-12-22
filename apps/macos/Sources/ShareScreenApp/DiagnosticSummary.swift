@@ -41,7 +41,10 @@ enum DiagnosticSummary {
                 "error": "連線失敗",
             ][app.connectionState] ?? "未知狀態"
         let mode =
-            ["off": WorkspaceUI.windowsMode, "active": "延伸桌面", "error": "延伸失敗，已恢復各自顯示"][app.videoPhase] ?? "顯示模式切換中"
+            [
+                "off": WorkspaceUI.windowsMode, "active": WorkspaceUI.macMode,
+                "error": "延伸失敗，已恢復\(WorkspaceUI.windowsMode)",
+            ][app.videoPhase] ?? "顯示模式切換中"
         var lines = [
             "ShareScreen 診斷摘要", "版本：\(version)", "macOS：\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)",
             "配對：\(app.expectedFingerprint.isEmpty ? WorkspaceUI.phaseUnpaired : "已記住 Windows")", "連線：\(connection)",
