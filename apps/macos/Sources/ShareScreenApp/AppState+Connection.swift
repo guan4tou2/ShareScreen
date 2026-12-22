@@ -89,7 +89,7 @@ extension AppState {
                 displayStream.adapt(
                     rtt: (snapshot.network?.rtt_age_ms ?? UInt64.max) <= 15000 ? snapshot.network?.rtt_ms : nil,
                     writtenFPS: snapshot.network?.video_written_fps, writeMS: snapshot.network?.video_write_ms,
-                    performance: performance)
+                    queueMS: snapshot.network?.video_queue_ms, performance: performance)
             }
             if pointerRoutingStats != input.routingStats { pointerRoutingStats = input.routingStats }
             if streamPerformance != performance { streamPerformance = performance }

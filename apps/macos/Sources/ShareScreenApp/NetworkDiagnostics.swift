@@ -70,6 +70,8 @@ struct NetworkSnapshot: Decodable {
     var video_written_fps: Double? = nil
     /// Average time the session took to write one video frame to the socket.
     var video_write_ms: Double? = nil
+    /// Median time recent video frames spent queued on the way to the other computer.
+    var video_queue_ms: Double? = nil
     var receiver: ReceiverPerformance? = nil
     var input: PointerPerformance? = nil
 }

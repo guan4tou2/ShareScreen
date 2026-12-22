@@ -55,4 +55,21 @@ final class WirelessTuningTests: XCTestCase {
             adapters: [adapter("wifi", "10.0.0.5"), adapter("ethernet", "192.168.1.9")], listeners: [], error: nil)
         XCTAssertFalse(office.onWiFiOnly)
     }
+
+    func testQueueingDelayLowersTheBitrateAndBlocksRecovery() {
+        var rate = RateControl()
+        var current = 16_000_000
+        func sample(queue: Double) {
+            current = rate.target(
+                base: 16_000_000, current: current, rtt: 5, sent: 60, dropped: 0, writtenFPS: 60, writeMS: 1,
+                frameMS: 1000.0 / 60, queueMS: queue)
+        }
+        for _ in 0..<3 { sample(queue: 45) }
+        XCTAssertEqual(current, 12_000_000)
+        // A moderate queue neither lowers nor raises the bitrate.
+        for _ in 0..<10 { sample(queue: 20) }
+        XCTAssertEqual(current, 12_000_000)
+        for _ in 0..<8 { sample(queue: 2) }
+        XCTAssertEqual(current, 13_600_000)
+    }
 }

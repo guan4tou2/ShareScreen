@@ -131,6 +131,9 @@ pub enum ControlMsg {
         video_stats: Option<VideoStats>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_stats: Option<InputStats>,
+        /// When recent video frames arrived (0.15): lets the sender measure queueing delay.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        video_arrivals: Option<VideoArrivals>,
     },
     /// Mac → Windows 的輸入（僅在活的連線與授權 surface 上）。
     Input(InputEvent),
@@ -233,6 +236,22 @@ pub enum ControlMsg {
         /// 人類可讀（不含機密訊息）。
         message: String,
     },
+}
+
+/// Arrival time of each recent video frame, in microseconds on the receiver's monotonic clock
+/// since the first frame of the stream: `[frame id, microseconds]`. The sender subtracts its
+/// own send times; the unknown clock offset is constant and cancels out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoArrivals {
+    pub stream_id: u64,
+    pub frames: Vec<[u64; 2]>,
+}
+impl VideoArrivals {
+    /// Most frames one report carries: a second and a half at 60 fps.
+    pub const LIMIT: usize = 90;
+    pub fn valid(&self) -> bool {
+        self.stream_id != 0 && self.frames.len() <= Self::LIMIT
+    }
 }
 
 /// Numeric-only rolling native receiver measurements; no screen or input content.
@@ -612,6 +631,7 @@ mod video_stats_tests {
         ));
         let encoded = serde_json::to_value(message).unwrap();
         assert!(encoded["body"].get("video_stats").is_none());
+        assert!(encoded["body"].get("video_arrivals").is_none());
     }
     #[test]
     fn invalid_receiver_numbers_are_not_publishable() {

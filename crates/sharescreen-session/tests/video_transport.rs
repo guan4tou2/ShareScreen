@@ -185,6 +185,14 @@ async fn presentation_commit_stop_and_hidden_input_guard() {
     })
     .await
     .unwrap();
+    // The receiver returns the frame's arrival time; with one frame there is no queue yet.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while session.diagnostics.snapshot()["video_queue_ms"].as_f64() != Some(0.0) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("sender measures queueing delay from the receiver's arrival report");
     send_json(
         &session,
         serde_json::json!({"kind":"move","monitor":ID1,"x":10,"y":10}),

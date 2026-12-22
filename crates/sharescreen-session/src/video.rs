@@ -879,6 +879,7 @@ async fn send_video(inner: Arc<SessionInner>, id: u64, token: String) -> Result<
         loop {
             match tokio::time::timeout(Duration::from_secs(1), rx.recv()).await {
                 Ok(Some(packet)) => {
+                    inner.diagnostics.record_send(id, packet.id);
                     let started = std::time::Instant::now();
                     write_packet(&mut tls, id, Some(&packet)).await?;
                     inner.diagnostics.record_video(packet.data.len());
@@ -899,7 +900,7 @@ async fn send_video(inner: Arc<SessionInner>, id: u64, token: String) -> Result<
     loop {
         tokio::select! {
             result=latest.changed()=>{result.map_err(|_|"video queue closed")?;let packet=latest.borrow_and_update().clone();
-                if let Some(packet)=packet {let started=std::time::Instant::now();write_packet(&mut tls,id,Some(&packet)).await?;inner.diagnostics.record_video(packet.data.len());inner.diagnostics.record_video_write(started.elapsed());}
+                if let Some(packet)=packet {inner.diagnostics.record_send(id,packet.id);let started=std::time::Instant::now();write_packet(&mut tls,id,Some(&packet)).await?;inner.diagnostics.record_video(packet.data.len());inner.diagnostics.record_video_write(started.elapsed());}
             }
             _=heartbeat.tick()=>{write_packet(&mut tls,id,None).await?;}
         }
@@ -959,6 +960,7 @@ pub async fn accept_video(
             match result {
                 Ok(Some(packet)) => {
                     last = packet.id;
+                    session.diagnostics.record_arrival(stream_id, packet.id);
                     // Never overwrite a pending reference frame. Yield outside all session locks.
                     if session.video.status().inter {
                         // Allow a transient device stall without losing the reference chain.

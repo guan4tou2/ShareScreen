@@ -26,6 +26,7 @@ pub mod host;
 pub mod identity;
 pub mod input;
 pub mod pipeline;
+pub mod queue_delay;
 pub mod reverse;
 pub mod server;
 pub mod session;
