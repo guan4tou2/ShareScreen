@@ -447,9 +447,11 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         let frame = nextFrame
         let callback = frameCallback
         lock.unlock()
+        let handOff = DispatchTime.now().uptimeNanoseconds
         let sent = callback?(annex, frame) == true
+        let sendMS = Double(DispatchTime.now().uptimeNanoseconds - handOff) / 1_000_000
         guard currentEpoch() == generation else { return }
-        frameGate.recordResult(sent: sent, ageMS: ageMS)
+        frameGate.recordResult(sent: sent, ageMS: ageMS, sendMS: sendMS)
         if !sent { fail("影像傳輸已中斷", generation: generation) }
     }
     static func annexB(_ avcc: Data) -> Data? {

@@ -110,6 +110,12 @@ enum DiagnosticSummary {
                         Double(receiver.paint_us) / 1000))
                 lines.append("接收畫布：\(receiver.width)×\(receiver.height)")
             }
+            let receiver = app.networkSnapshot?.receiver.flatMap { $0.stream_id == app.activeStreamID ? $0 : nil }
+            lines.append(
+                VideoPipeline(
+                    mac: perf, writtenFPS: app.networkSnapshot?.video_written_fps, receiver: receiver,
+                    targetFPS: app.streamProfile.normalized.fps
+                ).summary)
         }
         if app.controlling || app.pointerRoutingStats.moves > 0 {
             let route = app.pointerRoutingStats
