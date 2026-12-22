@@ -141,6 +141,8 @@ struct PointerRoutingStats: Equatable {
     var macReturns: UInt64 = 0
     var staleMoves: UInt64 = 0
     var macDrags: UInt64 = 0
+    /// Pushes against an edge to the other computer that the crossing rules kept on the Mac.
+    var heldCrossings: UInt64 = 0
     var tapRecoveries: UInt64 = 0
     var moveSamples: UInt64 = 0, moveTotalUS: UInt64 = 0, moveMaxUS: UInt64 = 0
     mutating func recordMove(nanoseconds: UInt64) {

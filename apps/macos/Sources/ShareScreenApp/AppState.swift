@@ -117,6 +117,8 @@ final class AppState: ObservableObject {
     @Published var resumeAvailable = false
     /// The person chose to resume control by itself after an automatic reconnect.
     @Published var resumeControlAutomatically = false
+    /// Edge rules that keep the pointer on the Mac (corners, full screen, a held key).
+    @Published var edgeCrossing = EdgeCrossingGuard.Settings()
     /// Control or the extended desktop was running when the connection dropped.
     var resumeAfterDrop = false
     @Published var preferredMode = "windows"
@@ -294,6 +296,8 @@ final class AppState: ObservableObject {
             remoteAddress = config.lastAddress ?? ""
             automaticConnection = config.automaticConnection ?? false
             resumeControlAutomatically = config.resumeControlAutomatically ?? false
+            edgeCrossing = config.edgeCrossing ?? EdgeCrossingGuard.Settings()
+            input.crossingSettings = edgeCrossing
             inputMethodShortcut = InputMethodShortcut(rawValue: config.inputMethodShortcut ?? "") ?? .shift
             let tuning = InputTuning(pointer: config.pointerGain, scroll: config.scrollGain)
             pointerGain = tuning.pointer

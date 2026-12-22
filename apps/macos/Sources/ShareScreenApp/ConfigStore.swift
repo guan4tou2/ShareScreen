@@ -23,6 +23,8 @@ public struct StoredConfigV1: Codable, Equatable {
     public var automaticConnection: Bool?
     /// Resume control or the extended desktop after an automatic reconnect. Off unless chosen.
     public var resumeControlAutomatically: Bool?
+    /// Rules that keep the pointer on the Mac at an edge to the other computer. Missing means defaults.
+    var edgeCrossing: EdgeCrossingGuard.Settings?
     public var inputMethodShortcut: String?
     // Legacy 0.6.3–0.6.5 setting: retained on save, no longer drives native motion.
     public var extensionPointerGain: Double?
@@ -46,6 +48,7 @@ public struct StoredConfigV1: Codable, Equatable {
         case lastAddress = "last_address"
         case automaticConnection = "automatic_connection"
         case resumeControlAutomatically = "resume_control_automatically"
+        case edgeCrossing = "edge_crossing"
         case inputMethodShortcut = "input_method_shortcut"
         case extensionPointerGain = "extension_pointer_gain"
         case pointerGain = "pointer_gain"

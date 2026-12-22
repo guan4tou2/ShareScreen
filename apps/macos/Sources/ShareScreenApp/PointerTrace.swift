@@ -33,6 +33,8 @@ struct PointerTraceEntry: Codable, Equatable {
     var scaleReset: Bool?
     /// Microseconds the event waited before the event tap callback ran.
     var waitMicros: UInt32?
+    /// The crossing guard kept this sample on the Mac.
+    var held: Bool?
     var note: String?
 }
 
@@ -185,7 +187,7 @@ enum PointerTraceAnalysis {
                 let before = state
                 let outcome = PointerRouter.step(
                     sample, state: &state, geometry: geometry,
-                    scale: &scale, gain: gain
+                    scale: &scale, gain: gain, admit: { _ in entry.held != true }
                 ) { x, y, dx, dy in
                     router.step(x: x, y: y, dx: dx, dy: dy)
                 }

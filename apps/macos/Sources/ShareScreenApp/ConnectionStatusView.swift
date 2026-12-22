@@ -164,7 +164,7 @@ struct ConnectionStatusView: View {
                             }
                             Text("移動事件：\(app.pointerRoutingStats.moves)，到達邊界：\(app.pointerRoutingStats.edges)")
                             Text(
-                                "來源未辨認：\(app.pointerRoutingStats.missingSource)，Windows 接管：\(app.pointerRoutingStats.windowsEntries)，返回 Mac：\(app.pointerRoutingStats.macReturns)，Mac 拖曳：\(app.pointerRoutingStats.macDrags)"
+                                "來源未辨認：\(app.pointerRoutingStats.missingSource)，Windows 接管：\(app.pointerRoutingStats.windowsEntries)，返回 Mac：\(app.pointerRoutingStats.macReturns)，Mac 拖曳：\(app.pointerRoutingStats.macDrags)，邊緣擋下：\(app.pointerRoutingStats.heldCrossings)"
                             )
                             Text("桌面切換／輸入擷取復原：\(app.pointerRoutingStats.tapRecoveries) 次")
                             Text("螢幕交接後略過舊移動事件：\(app.pointerRoutingStats.staleMoves) 次")
