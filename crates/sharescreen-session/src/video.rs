@@ -820,13 +820,19 @@ async fn send_video(inner: Arc<SessionInner>, id: u64, token: String) -> Result<
         .unwrap()
         .clone()
         .ok_or("video endpoint unavailable")?;
-    let tcp = tokio::time::timeout(
-        Duration::from_secs(5),
-        tokio::net::TcpStream::connect(link.address),
-    )
-    .await
-    .map_err(|_| "video connect timeout")?
+    let socket = if link.address.is_ipv4() {
+        tokio::net::TcpSocket::new_v4()
+    } else {
+        tokio::net::TcpSocket::new_v6()
+    }
     .map_err(|e| e.to_string())?;
+    // A small send buffer keeps queued video short on a slow link and makes a full link visible
+    // as slow writes, which the controller uses to lower the bitrate.
+    let _ = socket.set_send_buffer_size(VIDEO_SEND_BUFFER);
+    let tcp = tokio::time::timeout(Duration::from_secs(5), socket.connect(link.address))
+        .await
+        .map_err(|_| "video connect timeout")?
+        .map_err(|e| e.to_string())?;
     tcp.set_nodelay(true).map_err(|e| e.to_string())?;
     let name =
         rustls_pki_types::ServerName::try_from(format!("{}.ip.sharescreen", link.address.ip()))
@@ -873,8 +879,10 @@ async fn send_video(inner: Arc<SessionInner>, id: u64, token: String) -> Result<
         loop {
             match tokio::time::timeout(Duration::from_secs(1), rx.recv()).await {
                 Ok(Some(packet)) => {
+                    let started = std::time::Instant::now();
                     write_packet(&mut tls, id, Some(&packet)).await?;
                     inner.diagnostics.record_video(packet.data.len());
+                    inner.diagnostics.record_video_write(started.elapsed());
                 }
                 Ok(None) => return Ok(()),
                 Err(_) => write_packet(&mut tls, id, None).await?,
@@ -891,7 +899,7 @@ async fn send_video(inner: Arc<SessionInner>, id: u64, token: String) -> Result<
     loop {
         tokio::select! {
             result=latest.changed()=>{result.map_err(|_|"video queue closed")?;let packet=latest.borrow_and_update().clone();
-                if let Some(packet)=packet {write_packet(&mut tls,id,Some(&packet)).await?;inner.diagnostics.record_video(packet.data.len());}
+                if let Some(packet)=packet {let started=std::time::Instant::now();write_packet(&mut tls,id,Some(&packet)).await?;inner.diagnostics.record_video(packet.data.len());inner.diagnostics.record_video_write(started.elapsed());}
             }
             _=heartbeat.tick()=>{write_packet(&mut tls,id,None).await?;}
         }
@@ -1002,6 +1010,9 @@ pub async fn accept_video(
     }));
     Ok(())
 }
+/// Bytes the kernel may hold for the video socket: about 250 ms at the 1080p60 H.264 bitrate.
+pub const VIDEO_SEND_BUFFER: u32 = 512 * 1024;
+
 async fn write_packet<W: tokio::io::AsyncWrite + Unpin>(
     writer: &mut W,
     stream: u64,

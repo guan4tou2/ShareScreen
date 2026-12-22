@@ -15,11 +15,12 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     private var rateControl = RateControl()
     private(set) var targetRate = StreamProfile().bitrate
-    func adapt(rtt: Double?, writtenFPS: Double?, performance: EncodedFrameGate.Snapshot) {
+    func adapt(rtt: Double?, writtenFPS: Double?, writeMS: Double? = nil, performance: EncodedFrameGate.Snapshot) {
         guard profile.adaptive else { return }
         let next = rateControl.target(
             base: profile.bitrate, current: targetRate, rtt: rtt, sent: performance.sentFPS,
-            dropped: performance.droppedFPS, writtenFPS: writtenFPS)
+            dropped: performance.droppedFPS, writtenFPS: writtenFPS, writeMS: writeMS,
+            frameMS: 1000 / Double(profile.fps))
         guard next != targetRate else { return }
         if let encoder,
             VTSessionSetProperty(encoder, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: next))
@@ -232,8 +233,8 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         for (key, value) in [
             (kVTCompressionPropertyKey_RealTime, kCFBooleanTrue as CFTypeRef),
             (kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse as CFTypeRef),
-            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: profile.inter == true ? profile.fps : 1)),
-            // Refresh once per second in ordered mode. Compatibility mode stays all-IDR.
+            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: profile.keyFrameInterval)),
+            // Refresh every 10 s in ordered mode. Compatibility mode stays all-IDR.
             (kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: profile.bitrate)),
             (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: profile.fps)),
             (kVTCompressionPropertyKey_ColorPrimaries, kCMFormatDescriptionColorPrimaries_ITU_R_709_2 as CFTypeRef),
@@ -377,7 +378,7 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let token = frameGate.acquire(generation: generation) else { return false }
         let pts = Self.monotonicTime(time, after: lastPTS, fps: profile.fps)
         lastPTS = pts
-        let refresh = profile.inter != true || submitted % UInt64(profile.fps) == 0
+        let refresh = submitted % UInt64(profile.keyFrameInterval) == 0
         submitted &+= 1
         let result = VTCompressionSessionEncodeFrame(
             encoder, imageBuffer: buffer, presentationTimeStamp: pts,

@@ -9,7 +9,8 @@ enum IssueAction: String, Equatable {
 
 struct WorkspaceIssue: Equatable {
     let title: String, detail: String, action: IssueAction
-    static func explain(_ raw: String) -> Self? {
+    /// `wireless`: this Mac reaches the network only over Wi-Fi, which some networks isolate.
+    static func explain(_ raw: String, wireless: Bool = false) -> Self? {
         let value = raw.lowercased()
         if value.contains("clipboard-only-needs-updated-peer") {
             return Self(
@@ -17,7 +18,9 @@ struct WorkspaceIssue: Equatable {
         }
         if value.contains("handshake-timeout:tcp") || value.contains("tcp connect:") {
             return Self(
-                title: "無法連到對方的共享服務", detail: "請確認對方已開始共享、位址正確，並確認系統允許 ShareScreen 接收連線。可改試另一個網路介面。",
+                title: "無法連到對方的共享服務",
+                detail: "請確認對方已開始共享、位址正確，並確認系統允許 ShareScreen 接收連線。可改試另一個網路介面。"
+                    + (wireless ? "公共或校園 Wi-Fi 常封鎖裝置互連，若仍無法連線，請改用線材直連或家用網路。" : ""),
                 action: .retryConnection)
         }
         if value.contains("handshake-timeout:tls") {

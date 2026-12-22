@@ -58,7 +58,8 @@ extension AppState {
         }
         if !retrying {
             lastCodecFailure = nil
-            codecFallbacks = streamProfile.normalized.candidates(peer: peerAppVersion, platform: peerPlatform)
+            codecFallbacks = streamProfile.normalized.limited(wireless: wirelessRoute)
+                .candidates(peer: peerAppVersion, platform: peerPlatform)
             retryLocalEncoder = false
         }
         let profile = codecFallbacks.isEmpty ? displayStream.profile : codecFallbacks.removeFirst()
