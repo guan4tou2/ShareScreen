@@ -267,10 +267,10 @@ private struct ReceiverHeader: View {
     @ObservedObject var host: ReceiverState
     static func label(_ phase: String) -> String {
         switch phase {
-        case "connected": return "已連線"
-        case "waiting": return "等待連線"
+        case "connected": return WorkspaceUI.phaseConnected
+        case "waiting": return WorkspaceUI.phaseWaiting
         case "idle": return "未啟用"
-        default: return "配對中"
+        default: return WorkspaceUI.phasePairing
         }
     }
     var body: some View {

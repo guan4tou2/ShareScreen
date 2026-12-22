@@ -92,9 +92,9 @@ struct DiagnosticOverview: View {
                     Hint(issue.detail)
                 } else if active {
                     Text(app.displayStream.profile.label).font(.callout)
-                    Hint(matching ? "捲動時比較各階段幀率。靜止畫面可能暫停更新。" : "等待接收端回報目前的延伸畫面。")
+                    Hint(matching ? "捲動時比較各階段幀率。靜止畫面可能暫停更新。" : WorkspaceUI.metricsWaiting)
                 } else {
-                    Hint(connected ? "開啟延伸桌面後即可量測畫面。" : "請先到首頁連線。尚無量測的欄位會顯示破折號。")
+                    Hint(connected ? WorkspaceUI.metricsIdle : "請先到首頁連線。尚無量測的欄位會顯示破折號。")
                 }
             }
             DashboardCard {

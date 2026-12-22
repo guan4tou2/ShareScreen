@@ -23,6 +23,8 @@
 namespace Gdiplus{using std::min;using std::max;}
 #include <gdiplus.h>
 #include "connection_model.hpp"
+#include "json_view.hpp"
+#include <memory>
 using Action=char*(*)(const char*);using Free=void(*)(char*);
 #ifndef WM_DPICHANGED
 #define WM_DPICHANGED 0x02E0
@@ -72,7 +74,10 @@ static std::string call(const std::string& input){char* p=action(input.c_str());
 static std::string utf8(const std::wstring& s){int n=WideCharToMultiByte(CP_UTF8,0,s.c_str(),(int)s.size(),nullptr,0,nullptr,nullptr);std::string out(n,0);if(n)WideCharToMultiByte(CP_UTF8,0,s.c_str(),(int)s.size(),out.data(),n,nullptr,nullptr);return out;}
 static std::wstring wide(const std::string& s){int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.c_str(),(int)s.size(),nullptr,0);std::wstring out(n,0);if(n)MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.c_str(),(int)s.size(),out.data(),n);return out;}
 static std::string quote(const std::string& text){std::string out="\"";for(unsigned char c:text){if(c=='"'||c=='\\'){out+='\\';out+=(char)c;}else if(c=='\n')out+="\\n";else if(c=='\r')out+="\\r";else if(c=='\t')out+="\\t";else if(c>=32)out+=(char)c;}return out+'"';}
-static std::string field(const std::string& json,const char* key){auto p=json.find(std::string("\"")+key+'"');if(p==std::string::npos)return "";p=json.find(':',p);if(p==std::string::npos)return "";p=json.find_first_not_of(" \t\r\n",p+1);if(p==std::string::npos||json[p]!='"')return "";std::string out;for(++p;p<json.size();p++){char c=json[p];if(c=='"')break;if(c=='\\'&&p+1<json.size()){c=json[++p];if(c=='n')c='\n';if(c=='r')c='\r';if(c=='t')c='\t';}out+=c;}return out;}
+// Top-level members of an agent reply. One reply is parsed once, however many members are read.
+static const sharescreen::JsonView& view(const std::string& json){static std::string last;static std::unique_ptr<sharescreen::JsonView> parsed;if(!parsed||json!=last){last=json;parsed=std::make_unique<sharescreen::JsonView>(last);}return *parsed;}
+static std::string field(const std::string& json,const char* key){return view(json).str(key);}
+static bool flag(const std::string& json,const char* key){return view(json).flag(key);}
 static std::wstring text(HWND h){int n=GetWindowTextLengthW(h);std::wstring s(n+1,0);GetWindowTextW(h,s.data(),n+1);s.resize(n);return s;}
 // 文字沒變就不重設：狀態每秒輪詢一次，重設相同文字會讓標籤每秒閃一下。
 static void set(HWND h,const std::string& s){
@@ -174,7 +179,7 @@ static void change_role(const std::string& command){
     if(switching.deadline)return;
     auto status=call("{\"op\":\"status\"}");
     if(!field(status,"error").empty()){result(status);return;}
-    if(status.find("\"sharing\":true")==std::string::npos&&status.find("\"out_busy\":true")==std::string::npos){
+    if(!flag(status,"sharing")&&!flag(status,"out_busy")){
         result(call(command));return;
     }
     if(MessageBoxW(window,L"切換角色會停止現在的共享、鍵鼠及延伸畫面。確認繼續？",L"ShareScreen",MB_YESNO|MB_DEFBUTTON2)!=IDYES)return;
@@ -326,7 +331,7 @@ static void accSetup(){
     if(!accProps&&FAILED(CoCreateInstance(CLSID_AccPropServices,nullptr,CLSCTX_INPROC_SERVER,IID_IAccPropServices,(void**)&accProps)))accProps=nullptr;
     accSignature=~0ull;
     accName(screen_info,L"螢幕與連線資訊");accName(diag_edit,L"診斷內容");accName(pair_code_edit,L"本機配對碼");
-    accName(out_ip,L"對方 IPv4 位址");accName(out_code,L"六位配對碼");accName(out_peer,L"已配對裝置");
+    accName(out_ip,WorkspaceUI::peerAddress);accName(out_code,WorkspaceUI::sixDigitCode);accName(out_peer,WorkspaceUI::pairedDevices);
     accName(fingerprint,L"本機指紋");accName(certificate,L"本機公開憑證");accName(path_edit,L"對方匯出的憑證");
     accName(peer_edit,L"對方顯示的指紋");accName(peers,L"已信任的裝置");
     accName(GetDlgItem(window,34),WorkspaceUI::windowsMode);accName(GetDlgItem(window,35),WorkspaceUI::macMode);
@@ -505,7 +510,7 @@ static void apply_view(){
     for(auto c:out_controls)show(c,outbound);
     show(manualAddress,outbound&&hasPeers&&!pairForm&&!session_busy);
     for(HWND c:{out_ip,out_controls[0]})show(c,outbound&&(manual||pairForm||!hasPeers));
-    set(manualAddress,manual?"改用自動偵測":"找不到電腦？手動輸入對方位址");
+    set(manualAddress,manual?"改用自動偵測":WorkspaceUI::utf8::manualAddress);
     for(int id=64;id<=67;++id){
         HWND b=GetDlgItem(window,id);
         show(b,diag&&(id!=67||diagnostic==2));
@@ -572,15 +577,15 @@ static std::string transfer_token,workspace_token,desk_epoch;
 static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"status\"}");set(state_label,field(status,"state_label"));
     if(setup){ // 安裝模式：標題由 Rust 依 fresh/update/--uninstall 給予；這裡只填細節與按鈕可見性
         auto error=field(status,"error");set(details,error.empty()?field(status,"details"):error);
-        bool installed=status.find("\"installed\":true")!=std::string::npos;
-        bool uninstall=status.find("\"uninstall_mode\":true")!=std::string::npos;
+        bool installed=flag(status,"installed");
+        bool uninstall=flag(status,"uninstall_mode");
         ShowWindow(btn_install,uninstall?SW_HIDE:SW_SHOW);
         ShowWindow(btn_launch,(installed&&!uninstall)?SW_SHOW:SW_HIDE);
         if(!error.empty())set(notice,error);
         return;
     }
-    bool paired=status.find("\"paired\":true")!=std::string::npos,sharing=status.find("\"sharing\":true")!=std::string::npos,stopping=status.find("\"stopping\":true")!=std::string::npos;
-    bool fatal=status.find("\"fatal\":true")!=std::string::npos;
+    bool paired=flag(status,"paired"),sharing=flag(status,"sharing"),stopping=flag(status,"stopping");
+    bool fatal=flag(status,"fatal");
     // 狀態顏色：需要處理（橘）優先於共享中（綠），其餘用系統文字色。
     COLORREF colour=systemContrast?inkColor:fatal?(darkUI?RGB(255,184,106):RGB(175,77,8)):((sharing&&!stopping)?(darkUI?RGB(93,217,162):RGB(16,124,16)):inkColor);
     if(colour!=state_colour){state_colour=colour;InvalidateRect(state_label,nullptr,TRUE);InvalidateRect(badge,nullptr,TRUE);}
@@ -588,13 +593,13 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     {auto label=field(status,"state_label");if(label!=tray_state&&tray.hWnd){tray_state=label;auto tip=wide("ShareScreen — "+label);tip.resize(std::min<size_t>(tip.size(),120));wcscpy_s(tray.szTip,tip.c_str());tray.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;Shell_NotifyIconW(NIM_MODIFY,&tray);}}
     // 配對區塊只在配對進行中展開。
     {auto phase=field(status,"pair_phase");bool open=phase=="offering"||phase=="pending"||phase=="approving";if(open!=pairing_open){pairing_open=open;if(open){page=2;advanced=false;}apply_view();}}
-    set(btn_pair_show,paired?"配對其他裝置":"顯示配對碼");
+    set(btn_pair_show,paired?WorkspaceUI::utf8::pairAnother:"顯示配對碼");
     EnableWindow(btn_start,(paired&&!sharing&&!stopping)?TRUE:FALSE);EnableWindow(btn_stop,(sharing||stopping)?TRUE:FALSE);
     EnableWindow(btn_text,paired&&!sharing&&!stopping);
-    bool busy=status.find("\"out_busy\":true")!=std::string::npos;
+    bool busy=flag(status,"out_busy");
     bool waiting=switching.deadline!=0;
     auto decision=switching.poll(GetTickCount64(),sharing||stopping||busy,
-        fatal||!field(status,"error").empty()||status.find("\"sharing\":")==std::string::npos);
+        fatal||!field(status,"error").empty()||!view(status).has("sharing"));
     if(decision==sharescreen::Decision::cancel){
         cancel_role();set(notice,"未確認先前控制已釋放，已取消切換。");
     }else if(decision==sharescreen::Decision::run){
@@ -604,8 +609,8 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     if(waiting||pairing_open){EnableWindow(btn_start,FALSE);EnableWindow(btn_text,FALSE);}
     EnableWindow(image_opt,!sharing&&!stopping);
     transfer_token=",\"expected_session\":"+quote(field(status,"transfer_session"))+",\"expected_receipt\":"+quote(field(status,"transfer_receipt"));
-    EnableWindow(GetDlgItem(window,30),status.find("\"transfer\":true")!=std::string::npos);
-    bool received=status.find("\"receipt\":")!=std::string::npos&&status.find("\"receipt\":0")==std::string::npos;
+    EnableWindow(GetDlgItem(window,30),flag(status,"transfer"));
+    bool received=[&]{auto r=view(status).number("receipt");return !r.empty()&&r!="0";}();
     EnableWindow(GetDlgItem(window,31),received);
     auto file=field(status,"file_notice");
     set(transfer_state,received?"已收到檔案，請按「另存檔案」並填寫檔名與副檔名。":(file.empty()?"可拖入單一檔案傳送（最多 16 MiB），請在兩端啟用共用剪貼簿。":file));
@@ -614,9 +619,9 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     desk_epoch=field(status,"desk_epoch");
     bool live=sharing&&!stopping&&!workspace_token.empty();
     bool active=busy||sharing||stopping||waiting;
-    bool videoAllowed=status.find("\"can_share\":true")!=std::string::npos;
+    bool videoAllowed=flag(status,"can_share");
     bool receiving=active?(sharing||stopping):receive_selected;
-    bool transfer=status.find("\"transfer\":true")!=std::string::npos||received;
+    bool transfer=flag(status,"transfer")||received;
     if(hasPeers!=paired||canTransfer!=transfer||workspace_live!=live||session_busy!=active||can_send!=videoAllowed||receive_selected!=receiving){
         if(hasPeers!=paired||active)pairForm=false;
         if(!active&&!manual&&paired)SetWindowTextW(out_ip,L"");
@@ -624,8 +629,8 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
         workspace_live=live;session_busy=active;can_send=videoAllowed;receive_selected=receiving;apply_view();
     }
     {
-        const bool outConnected=status.find("\"out_connected\":true")!=std::string::npos;
-        const bool inputActive=status.find("\"input_active\":true")!=std::string::npos;
+        const bool outConnected=flag(status,"out_connected");
+        const bool inputActive=flag(status,"input_active");
         auto next=receive_selected?sharescreen::receiverConnection(live,sharing&&!stopping,field(status,"pair_phase"),wide(field(status,"pair_peer")),inputActive)
             :sharescreen::controllerConnection(hasPeers?text(out_peer):L"",paired,busy||waiting,outConnected);
         const int at=receive_selected?sharescreen::receiverStage(paired,live):sharescreen::controllerStage(paired,outConnected);
@@ -638,28 +643,28 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     set(home_help,videoAllowed?"分享畫面：選擇一台螢幕並確認分享":receive_selected?"本機共享：已配對的裝置可在開始共享後連入":"開始使用：首次使用才需要配對碼");
     set(screen_hint,live?"顯示模式：切換外接螢幕的桌面來源":(videoAllowed?"分享畫面：選擇要傳送的本機桌面":"螢幕排列：連線到裝置後即可調整螢幕"));
     EnableWindow(home_pair,!active&&!pairing_open);
-    bool changing=status.find("\"changing\":true")!=std::string::npos;
-    bool allowed=live&&!changing&&status.find("\"mode_access\":true")!=std::string::npos;
-    bool mac=status.find("\"mac_mode\":true")!=std::string::npos;
+    bool changing=flag(status,"changing");
+    bool allowed=live&&!changing&&flag(status,"mode_access");
+    bool mac=flag(status,"mac_mode");
     if(macSelected!=mac){
         macSelected=mac;
         for(int id:{34,35})InvalidateRect(GetDlgItem(window,id),nullptr,TRUE);
     }
-    bool dual=status.find("\"dual\":true")!=std::string::npos;
+    bool dual=flag(status,"dual");
     EnableWindow(GetDlgItem(window,34),allowed&&mac);
     EnableWindow(GetDlgItem(window,35),allowed&&!mac);
-    bool can_request=status.find("\"can_request\":true")!=std::string::npos;
+    bool can_request=flag(status,"can_request");
     EnableWindow(GetDlgItem(window,36),live&&((!changing&&can_request)||!desk_epoch.empty()));
     SetDlgItemTextW(window,34,(std::wstring(live&&!mac&&!changing?L"✓ ":L"")+WorkspaceUI::windowsMode).c_str());
     SetDlgItemTextW(window,35,(std::wstring(live&&mac&&!changing?L"✓ ":L"")+WorkspaceUI::macMode).c_str());
-    set(GetDlgItem(window,36),dual?"停止雙向鍵鼠":(!desk_epoch.empty()?"取消邀請":"開啟雙向鍵鼠"));
-    EnableWindow(GetDlgItem(window,37),allowed&&status.find("\"editable\":true")!=std::string::npos);
-    bool sending=status.find("\"sending\":true")!=std::string::npos;
-    EnableWindow(GetDlgItem(window,38),status.find("\"can_share\":true")!=std::string::npos);
+    set(GetDlgItem(window,36),dual?WorkspaceUI::utf8::stopDualInput:(!desk_epoch.empty()?"取消邀請":WorkspaceUI::utf8::startDualInput));
+    EnableWindow(GetDlgItem(window,37),allowed&&flag(status,"editable"));
+    bool sending=flag(status,"sending");
+    EnableWindow(GetDlgItem(window,38),flag(status,"can_share"));
     set(GetDlgItem(window,38),sending?"停止分享本機畫面":"分享本機畫面…");
     auto monitors=field(status,"details");
     if(busy)monitors=sending?"正在傳送選定的本機畫面：1080p，H.264 最高 30 fps／JPEG 最高 24 fps":"請選「分享本機畫面」並確認要分享的螢幕。 "+field(status,"send_error");
-    if(status.find("\"out_connected\":true")!=std::string::npos&&!videoAllowed)monitors="本次未開放畫面分享。請在接收端的「接受控制」勾選接收畫面，重新開始共享後再連線。";
+    if(flag(status,"out_connected")&&!videoAllowed)monitors="本次未開放畫面分享。請在接收端的「接受控制」勾選接收畫面，重新開始共享後再連線。";
     if(startNotice){
         const auto state=field(status,"state");
         if(sharing&&!state.empty()&&state!="starting"){startNotice=false;set(notice,"");}
@@ -671,12 +676,12 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     EnableWindow(out_ip,!busy);EnableWindow(out_code,!busy);EnableWindow(out_peer,!busy);
     EnableWindow(GetDlgItem(window,26),!busy&&!sharing&&!stopping&&!waiting&&!pairing_open);
     EnableWindow(GetDlgItem(window,27),!busy&&!stopping&&!waiting&&!pairing_open&&paired);
-    const bool connected=status.find("\"out_connected\":true")!=std::string::npos;
-    std::string phaseLabel=fatal?"已中斷":stopping?"停止中":changing?"切換中":pairing_open?"配對中":
-        live?"已連線":connected?"控制中":busy?"連線中":sharing?"等待連線":paired?"未連線":"未配對";
+    const bool connected=flag(status,"out_connected");
+    std::string phaseLabel=fatal?WorkspaceUI::utf8::phaseDisconnected:stopping?"停止中":changing?WorkspaceUI::utf8::phaseSwitching:pairing_open?WorkspaceUI::utf8::phasePairing:
+        live?WorkspaceUI::utf8::phaseConnected:connected?WorkspaceUI::utf8::phaseControlling:busy?WorkspaceUI::utf8::phaseConnecting:sharing?WorkspaceUI::utf8::phaseWaiting:paired?WorkspaceUI::utf8::linkNone:WorkspaceUI::utf8::phaseUnpaired;
     set(badge,phaseLabel);
-    if(!fatal&&busy)set(state_label,connected?"已連線，可以開始控制":"正在連線到裝置");
-    if(!fatal&&live)set(state_label,changing?"正在切換顯示模式":mac?"延伸桌面使用中":"各自顯示");
+    if(!fatal&&busy)set(state_label,connected?WorkspaceUI::utf8::readyToControl:WorkspaceUI::utf8::connectingDevice);
+    if(!fatal&&live)set(state_label,changing?WorkspaceUI::utf8::switchingMode:mac?WorkspaceUI::utf8::macModeActive:WorkspaceUI::utf8::windowsMode);
     set(hint_label,connected?"Esc 暫停鍵鼠控制。關閉工作區會縮小到通知區。":live?"按「停止共享」即可恢復本機操作。關閉工作區不會中斷連線。":"關閉視窗會縮小到通知區，共享不會中斷。");
 
     // 下一步指引以 manager 的真實狀態為準（Rust next_step 欄位本機推導），避免只因程序已啟動就宣稱就緒。
@@ -690,7 +695,7 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
         else next="下一步：按「開始共享」，再到主控電腦按「連線到裝置」。";
     }
     if(!session_busy&&!pairing_open&&!fatal){
-        set(state_label,paired?"尚未連線到裝置":"尚未配對");
+        set(state_label,paired?WorkspaceUI::utf8::notConnectedToDevice:"尚未配對");
         if(!page)next=receive_selected?(paired?"準備好後按「開始共享」，等待另一台電腦連線。":"先顯示配對碼，讓對方加入這台電腦。"):(paired?"選擇已配對裝置後按「連線到裝置」，自動偵測位址。":"對方按「顯示配對碼」後，輸入對方位址與六位配對碼。");
         else if(page==1)next="已連線時可選擇顯示模式或分享畫面。";
     }else if(busy)next=info;
@@ -717,7 +722,7 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     BOOL pending=request.empty()?FALSE:TRUE;EnableWindow(pair_allow,pending);EnableWindow(pair_deny,pending);
     // 進階：完整指紋與憑證路徑（唯讀輸出，不覆寫任何使用者正在編輯的輸入欄位）
     set(fingerprint,field(status,"fingerprint"));set(certificate,field(status,"certificate"));
-    SendMessageW(startup,BM_SETCHECK,status.find("\"startup\":true")!=std::string::npos?BST_CHECKED:BST_UNCHECKED,0);
+    SendMessageW(startup,BM_SETCHECK,flag(status,"startup")?BST_CHECKED:BST_UNCHECKED,0);
     EnableWindow(startup,paired?TRUE:FALSE); // 未配對時不提供自動啟動勾選；不因操作配對而改動啟動偏好
     if(trusted!=last_trusted){last_trusted=trusted;int selected=(int)SendMessageW(peers,CB_GETCURSEL,0,0);std::string old=(selected>=0&&selected<(int)peer_fps.size())?peer_fps[(size_t)selected]:"";peer_fps.clear();size_t start=0;
         while(start<trusted.size()){auto end=trusted.find('\n',start);auto item=trusted.substr(start,end==std::string::npos?end:end-start);if(!item.empty())peer_fps.push_back(item);if(end==std::string::npos)break;start=end+1;}
@@ -739,7 +744,7 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
                 set(GetDlgItem(window,91+i),(rate.empty()?"—":rate)+(i?" fps":" ms"));
             }
             auto decode=metrics.find("解碼");
-            set(diagNote,decode!=std::string::npos?metrics.substr(decode):busy?"顯示本次連線的量測值。未回報的欄位顯示破折號。":live&&mac?"等待接收端回報目前的延伸畫面。":"開啟延伸桌面後即可量測畫面。");
+            set(diagNote,decode!=std::string::npos?metrics.substr(decode):busy?"顯示本次連線的量測值。未回報的欄位顯示破折號。":live&&mac?WorkspaceUI::utf8::metricsWaiting:WorkspaceUI::utf8::metricsIdle);
         }
         if(diagnostic==2&&!report.empty()){
             for(auto entry:{std::pair{"rtt","往返延遲 "},std::pair{"sent","送出畫面 "},std::pair{"metrics",""}}){
@@ -958,12 +963,12 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             refresh();return 0;
         }
         control(L"STATIC",L"ShareScreen",0,20,42,220,17,0,SS_NOPREFIX);
-        badge=control(L"STATIC",L"未連線",54,338,16,90,28,0,SS_OWNERDRAW);
+        badge=control(L"STATIC",WorkspaceUI::linkNone,54,338,16,90,28,0,SS_OWNERDRAW);
         heroView=control(L"STATIC",L"",95,0,HERO_TOP,400,HERO_HEIGHT,0,SS_OWNERDRAW|SS_NOPREFIX);
         SetWindowTextW(heroView,heroText().c_str());
         const wchar_t* labels[]={WorkspaceUI::home,WorkspaceUI::displays,WorkspaceUI::devices,WorkspaceUI::settings,WorkspaceUI::diagnostics};
         for(int i=0;i<5;i++)pages[i]=control(L"BUTTON",labels[i],40+i,20+145*i,99,140,WorkspaceUI::tabHeight,0,WS_TABSTOP|BS_OWNERDRAW);
-        manualAddress=control(L"BUTTON",L"找不到電腦？手動輸入對方位址",53,20,316,340,32,0,WS_TABSTOP);
+        manualAddress=control(L"BUTTON",WorkspaceUI::manualAddress,53,20,316,340,32,0,WS_TABSTOP);
         const wchar_t* groups[]={nullptr,nullptr,nullptr,nullptr,
             WorkspaceUI::overview,WorkspaceUI::network,WorkspaceUI::debug};
         for(int i=4;i<7;i++)control(L"BUTTON",groups[i],60+i,20,146,100,30,0,WS_TABSTOP|BS_OWNERDRAW);
@@ -988,18 +993,18 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         roles[1]=control(L"BUTTON",WorkspaceUI::receiver,46,386,146,354,WorkspaceUI::cardHeight,0,WS_TABSTOP|BS_OWNERDRAW);
         home_pair=control(L"BUTTON",WorkspaceUI::showCode,47,494,271,246,30,0,WS_TABSTOP);
         detail_button=control(L"BUTTON",WorkspaceUI::details,48,564,13,176,34,0,WS_TABSTOP);
-        screen_hint=control(L"STATIC",L"螢幕排列",0,20,147,720,26,0,SS_NOPREFIX);
+        screen_hint=control(L"STATIC",WorkspaceUI::arrangeTitle,0,20,147,720,26,0,SS_NOPREFIX);
         SendMessageW(screen_hint,WM_SETFONT,(WPARAM)head,TRUE);
         home_help=control(L"STATIC",L"主控其他電腦：輸入對方位址。首次配對請先在對方按「顯示配對碼」。",0,20,174,720,26,0,SS_NOPREFIX);
         control(L"BUTTON",WorkspaceUI::windowsMode,34,20,178,225,32,0,WS_TABSTOP|BS_OWNERDRAW);
         control(L"BUTTON",WorkspaceUI::macMode,35,255,178,225,32,0,WS_TABSTOP|BS_OWNERDRAW);
         control(L"BUTTON",L"要求雙向鍵鼠",36,490,178,250,32,0,WS_TABSTOP);
-        control(L"BUTTON",L"調整排列",37,20,220,218,32,0,WS_TABSTOP);
+        control(L"BUTTON",WorkspaceUI::adjustArrangement,37,20,220,218,32,0,WS_TABSTOP);
         control(L"BUTTON",L"分享本機畫面…",38,248,220,252,32,0,WS_TABSTOP|BS_OWNERDRAW);
         control(L"BUTTON",L"設定延伸桌面…",39,510,220,230,32,0,WS_TABSTOP);
         screen_info=control(L"EDIT",L"",0,20,220,720,190,0,ES_READONLY|ES_MULTILINE|WS_VSCROLL|WS_TABSTOP);
         image_opt=control(L"BUTTON",L"同步剪貼簿圖片（PNG，最多 4 MiB，需對方同意）",32,20,390,720,26,0,WS_TABSTOP|BS_AUTOCHECKBOX);
-        check_update=control(L"BUTTON",L"檢查更新…",33,565,170,175,34,0,WS_TABSTOP);
+        check_update=control(L"BUTTON",WorkspaceUI::checkUpdates,33,565,170,175,34,0,WS_TABSTOP);
         sharescreen::inputOptions.store(readInputOptions());
         control(L"BUTTON",WorkspaceUI::slow,76,112,235,75,29,0,WS_TABSTOP);
         control(L"BUTTON",WorkspaceUI::standard,77,196,235,75,29,0,WS_TABSTOP);
@@ -1025,8 +1030,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         // 主要動作
         btn_start=control(L"BUTTON",WorkspaceUI::startSharing,1,20,137,180,30,0,WS_TABSTOP|BS_OWNERDRAW);
         btn_stop=control(L"BUTTON",WorkspaceUI::stopSharing,2,210,137,250,30,0,WS_TABSTOP);
-        btn_text=control(L"BUTTON",L"僅剪貼簿",24,470,137,140,30,0,WS_TABSTOP);
-        btn_refresh=control(L"BUTTON",L"重新整理",3,620,137,120,30,0,WS_TABSTOP);
+        btn_text=control(L"BUTTON",WorkspaceUI::clipboardOnly,24,470,137,140,30,0,WS_TABSTOP);
+        btn_refresh=control(L"BUTTON",WorkspaceUI::refresh,3,620,137,120,30,0,WS_TABSTOP);
         // 配對：平常只有一行摘要與一個按鈕；配對進行中才展開下方區塊（y204–330）
         pair_title=control(L"STATIC",L"配對",0,20,171,200,22,0,SS_NOPREFIX);SendMessageW(pair_title,WM_SETFONT,(WPARAM)head,TRUE);
         summary_label=control(L"STATIC",L"",0,20,194,510,22,0,SS_NOPREFIX);
@@ -1037,13 +1042,13 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         pair_peer_label=control(L"STATIC",L"目前沒有等待核准的裝置",0,20,272,720,22,0,SS_NOPREFIX);quick_controls.push_back(pair_peer_label);
         pair_allow=control(L"BUTTON",WorkspaceUI::allowDevice,14,20,298,170,34,0,WS_TABSTOP);quick_controls.push_back(pair_allow);
         pair_deny=control(L"BUTTON",WorkspaceUI::denyDevice,15,200,298,110,34,0,WS_TABSTOP);quick_controls.push_back(pair_deny);
-        btn_pair_cancel=control(L"BUTTON",L"取消配對",13,610,298,130,34,0,WS_TABSTOP);quick_controls.push_back(btn_pair_cancel);
-        out_controls.push_back(control(L"STATIC",L"對方 IPv4 位址",0,20,215,155,26,0));
+        btn_pair_cancel=control(L"BUTTON",WorkspaceUI::cancelPairing,13,610,298,130,34,0,WS_TABSTOP);quick_controls.push_back(btn_pair_cancel);
+        out_controls.push_back(control(L"STATIC",WorkspaceUI::peerAddress,0,20,215,155,26,0));
         out_ip=control(L"EDIT",L"",0,180,210,300,32,0,WS_TABSTOP|ES_AUTOHSCROLL);out_controls.push_back(out_ip);SendMessageW(out_ip,EM_SETLIMITTEXT,15,0);SendMessageW(out_ip,0x1501,TRUE,(LPARAM)L"已配對可留空，自動偵測");
-        out_controls.push_back(control(L"STATIC",L"六位配對碼",0,20,259,155,26,0));
+        out_controls.push_back(control(L"STATIC",WorkspaceUI::sixDigitCode,0,20,259,155,26,0));
         out_code=control(L"EDIT",L"",0,180,254,300,32,0,WS_TABSTOP|ES_NUMBER);out_controls.push_back(out_code);SendMessageW(out_code,EM_SETLIMITTEXT,6,0);
         out_controls.push_back(control(L"BUTTON",WorkspaceUI::pairDevice,26,500,254,240,32,0,WS_TABSTOP));
-        out_controls.push_back(control(L"STATIC",L"已配對裝置",0,20,306,155,26,0));
+        out_controls.push_back(control(L"STATIC",WorkspaceUI::pairedDevices,0,20,306,155,26,0));
         out_peer=control(L"COMBOBOX",L"",0,180,301,300,170,0,CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL);out_controls.push_back(out_peer);
         out_controls.push_back(control(L"BUTTON",WorkspaceUI::connectDevice,27,500,298,240,34,0,WS_TABSTOP|BS_OWNERDRAW));
         out_info=control(L"STATIC",L"",0,20,352,720,46,0,SS_NOPREFIX);out_controls.push_back(out_info);
@@ -1056,7 +1061,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         btn_export=control(L"BUTTON",L"匯出 .pem",6,612,244,128,28,0,WS_TABSTOP);advanced_controls.push_back(btn_export);
         advanced_controls.push_back(control(L"STATIC",L"對方匯出的憑證",0,20,290,150,20,0));
         path_edit=control(L"EDIT",L"",0,180,286,420,28,0,ES_AUTOHSCROLL|WS_TABSTOP);advanced_controls.push_back(path_edit);
-        btn_choose=control(L"BUTTON",L"選擇檔案",7,612,286,128,28,0,WS_TABSTOP);advanced_controls.push_back(btn_choose);
+        btn_choose=control(L"BUTTON",WorkspaceUI::chooseFile,7,612,286,128,28,0,WS_TABSTOP);advanced_controls.push_back(btn_choose);
         advanced_controls.push_back(control(L"STATIC",L"對方顯示的指紋",0,20,332,150,20,0));
         peer_edit=control(L"EDIT",L"",0,180,328,420,28,0,ES_AUTOHSCROLL|WS_TABSTOP);SendMessageW(peer_edit,EM_SETLIMITTEXT,64,0);advanced_controls.push_back(peer_edit);
         confirmed=control(L"BUTTON",L"我已在主控端畫面核對指紋",8,20,366,320,26,0,BS_AUTOCHECKBOX|WS_TABSTOP);advanced_controls.push_back(confirmed);
@@ -1073,7 +1078,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         control(L"BUTTON",L"傳送檔案",30,330,0,110,32,12,WS_TABSTOP);
         control(L"BUTTON",L"另存檔案",31,448,0,110,32,12,WS_TABSTOP);
         DragAcceptFiles(h,TRUE);
-        control(L"BUTTON",L"結束 ShareScreen",11,570,0,170,32,12,WS_TABSTOP);
+        control(L"BUTTON",WorkspaceUI::quitApp,11,570,0,170,32,12,WS_TABSTOP);
         applyPalette(h);
         CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);accSetup();
         apply_view();tray_add();SetTimer(h,1,1000,nullptr);refresh();return 0;
@@ -1107,7 +1112,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             if(!message.empty()){
                 checking_update=false;
                 EnableWindow(check_update,TRUE);
-                SetWindowTextW(check_update,L"檢查更新…");
+                SetWindowTextW(check_update,WorkspaceUI::checkUpdates);
                 if(MessageBoxW(h,(wide(message)+L"\n要開啟 GitHub 下載頁嗎？").c_str(),L"ShareScreen",MB_YESNO|MB_DEFBUTTON2)==IDYES)
                     ShellExecuteW(h,L"open",L"https://github.com/guan4tou2/ShareScreen/releases",nullptr,nullptr,SW_SHOWNORMAL);
             }
@@ -1118,7 +1123,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_APP+2){ // 背景安裝／解除安裝／開啟完成（或失敗）；指標由此唯一接收點釋放
         auto* p=(Pending*)lp;std::string reply=p?p->result:std::string();delete p;
         op_active=false;restore_setup_buttons();result(reply);refresh();
-        if(reply.find("\"close\":true")!=std::string::npos)DestroyWindow(h);
+        if(flag(reply,"close"))DestroyWindow(h);
         return 0;
     }
     if(msg==WM_DROPFILES&&!setup){
@@ -1176,7 +1181,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             return 0;
         }
         if(!setup&&id==38){
-            if(call(R"({"op":"status"})").find("\"sending\":true")!=std::string::npos){result(call(R"({"op":"stop_screen"})"));return 0;}
+            if(flag(call(R"({"op":"status"})"),"sending")){result(call(R"({"op":"stop_screen"})"));return 0;}
             auto list=call(R"({"op":"sources"})");
             if(!field(list,"error").empty()){result(list);return 0;}
             HMENU menu=CreatePopupMenu();
@@ -1296,7 +1301,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
 extern "C" int ss_manager_show(Action a,Free f,int is_setup,int hidden){action=a;free_result=f;setup=is_setup!=0;quiet=hidden!=0;advanced=false;diag=false;tray_hint=false;op_active=false;pairing_open=false;state_colour=inkColor;announced_request.clear();tray_state.clear();tray={};enable_visual_styles();placements.clear();quick_controls.clear();advanced_controls.clear();peer_fps.clear();last_trusted.clear();const wchar_t* cls=setup?L"ShareScreenSetup":L"ShareScreenManager";if(HWND old=FindWindowW(cls,nullptr)){ShowWindow(old,SW_RESTORE);SetForegroundWindow(old);return 0;}WNDCLASSW c={};c.lpfnWndProc=proc;c.hInstance=GetModuleHandleW(nullptr);c.lpszClassName=cls;c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hIcon=LoadIconW(nullptr,IDI_APPLICATION);c.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);RegisterClassW(&c);
     DWORD style=WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN;RECT rc={0,0,setup?760:760+SIDE,setup?470:780};AdjustWindowRectEx(&rc,style,FALSE,0);
     font=nullptr;head=nullptr;big=nullptr;title=nullptr;
-    HWND h=CreateWindowW(cls,setup?L"ShareScreen 安裝程式":L"ShareScreen 工作區",style,CW_USEDEFAULT,CW_USEDEFAULT,rc.right-rc.left,rc.bottom-rc.top,nullptr,nullptr,c.hInstance,nullptr);if(!h)return 1;
+    HWND h=CreateWindowW(cls,setup?L"ShareScreen 安裝程式":WorkspaceUI::workspaceTitle,style,CW_USEDEFAULT,CW_USEDEFAULT,rc.right-rc.left,rc.bottom-rc.top,nullptr,nullptr,c.hInstance,nullptr);if(!h)return 1;
     RECT wr{};GetWindowRect(h,&wr);MONITORINFO mi={};mi.cbSize=sizeof(mi);if(GetMonitorInfoW(MonitorFromWindow(h,MONITOR_DEFAULTTONEAREST),&mi)){ // 初始位置收斂在有效工作區內
         int w=std::min(wr.right-wr.left,mi.rcWork.right-mi.rcWork.left),ht=std::min(wr.bottom-wr.top,mi.rcWork.bottom-mi.rcWork.top);
         int x=std::max(mi.rcWork.left,std::min(wr.left,mi.rcWork.right-w)),y=std::max(mi.rcWork.top,std::min(wr.top,mi.rcWork.bottom-ht));

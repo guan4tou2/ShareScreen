@@ -205,7 +205,7 @@ extension AppState {
             displayStream.stop(keepDisplay: retry)
             displayStream.onFrame = nil
             videoPhase = snapshot.phase
-            videoMessage = snapshot.error ?? "各自顯示"
+            videoMessage = snapshot.error ?? WorkspaceUI.windowsMode
             streamRequest = nil
             streamStarting = false
             let resume = resumeWindowsControl && snapshot.phase == "off" && connectionState == "connected"

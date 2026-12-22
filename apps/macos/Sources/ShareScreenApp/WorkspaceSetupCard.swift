@@ -99,13 +99,13 @@ struct SetupCard: View {
                 }
             }
         }
-        DisclosureGroup("找不到電腦？手動輸入對方位址") {
-            TextField("對方 IPv4 位址", text: $app.remoteAddress).disabled(pairingBusy)
+        DisclosureGroup(WorkspaceUI.manualAddress) {
+            TextField(WorkspaceUI.peerAddress, text: $app.remoteAddress).disabled(pairingBusy)
                 .onSubmit(submitIfReady)
             Hint("位址顯示在對方的「連線詳情」。")
         }
         HStack {
-            TextField("六位配對碼", text: $app.pairingCode)
+            TextField(WorkspaceUI.sixDigitCode, text: $app.pairingCode)
                 .font(.system(.title2, design: .monospaced)).frame(maxWidth: 190).disabled(pairingBusy)
                 .onChange(of: app.pairingCode) { value in
                     let digits = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6))
@@ -114,7 +114,7 @@ struct SetupCard: View {
                 .accessibilityHint(WorkspaceUI.pairStepCodeHint)
             if pairingBusy {
                 ProgressView().controlSize(.small)
-                Button("取消配對") { app.cancelQuickPair() }
+                Button(WorkspaceUI.cancelPairing) { app.cancelQuickPair() }
             } else {
                 // Typing six digits starts pairing; the button stays for keyboard users.
                 Button(WorkspaceUI.pairDevice) { app.beginQuickPair() }

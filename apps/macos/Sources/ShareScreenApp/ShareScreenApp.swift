@@ -246,7 +246,7 @@ struct ShareScreenApp: App {
     @StateObject private var app: AppState = AppState()
 
     var body: some Scene {
-        Window("ShareScreen 工作區", id: "connection") { WorkspaceView(app: app).modifier(WorkspaceTheme()) }
+        Window(WorkspaceUI.workspaceTitle, id: "connection") { WorkspaceView(app: app).modifier(WorkspaceTheme()) }
             .defaultSize(width: 760, height: 700)
             .commands {
                 CommandMenu("控制") {

@@ -209,12 +209,12 @@ struct ReceiverCard: View {
                         if host.addresses.isEmpty { Text("無可用位址").tag("") }
                         ForEach(host.addresses, id: \.self) { Text(host.labels[$0] ?? $0).tag($0) }
                     }
-                    Button("重新整理") { host.prepare(app) }
+                    Button(WorkspaceUI.refresh) { host.prepare(app) }
                     Button(WorkspaceUI.showCode) { host.begin(app, pair: true) }.disabled(host.address.isEmpty)
                 }
                 if host.addresses.isEmpty { Hint("請連接有線網路或 Wi-Fi，再按重新整理。") }
                 if !host.peers.isEmpty {
-                    Picker("已配對裝置", selection: $host.selected) {
+                    Picker(WorkspaceUI.pairedDevices, selection: $host.selected) {
                         Text("選擇裝置").tag("")
                         ForEach(host.peers, id: \.self) { Text("裝置 " + String($0.prefix(16))).tag($0) }
                     }

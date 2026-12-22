@@ -73,7 +73,7 @@ final class AppState: ObservableObject {
     @Published var screenCaptureGranted = false
     @Published var videoSupported = false
     @Published var videoPhase = "off"
-    @Published var videoMessage = "各自顯示"
+    @Published var videoMessage = WorkspaceUI.windowsMode
     @Published var receiverMonitor = ""
     @Published var localNetwork = NetworkInventory.empty
     // High-frequency telemetry is sampled by the diagnostics UI. It must not
