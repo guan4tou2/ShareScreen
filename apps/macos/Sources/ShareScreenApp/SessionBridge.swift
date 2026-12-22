@@ -128,10 +128,35 @@ final class SessionBridge {
         guard let handle, let pointer = ss_receive_events(handle) else { return [] }
         return (try? JSONDecoder().decode([[Int]].self, from: Data(string(pointer).utf8))) ?? []
     }
+    /// Bumped by every connect and disconnect, so a late connect result is dropped.
+    private var generation = 0
+    /// True while `connect` loads the identity and opens the session on a background queue.
+    private(set) var isOpening = false
+    /// Opening loads the identity from the keychain, which can wait on a system prompt, so it
+    /// runs off the main thread. The handle is installed on the main thread when it is ready.
     func connect(address: String, clipboardOnly: Bool) {
         disconnect()
-        handle = directory.withCString { dir in
-            address.withCString { ss_session_connect_mode(dir, $0, clipboardOnly ? 1 : 0) }
+        generation += 1
+        let ticket = generation
+        let directory = directory
+        isOpening = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let opened = directory.withCString { dir in
+                address.withCString { ss_session_connect_mode(dir, $0, clipboardOnly ? 1 : 0) }
+            }
+            let bits = UInt(bitPattern: opened)
+            DispatchQueue.main.async { [weak self] in
+                let opened = OpaquePointer(bitPattern: bits)
+                guard let self, self.generation == ticket else {
+                    if let opened {
+                        ss_session_stop(opened)
+                        ss_session_free(opened)
+                    }
+                    return
+                }
+                self.isOpening = false
+                self.handle = opened
+            }
         }
     }
     func discoveryProbe(address: String, fingerprint: String) -> LinkProbeBridge? {
@@ -205,6 +230,8 @@ final class SessionBridge {
         return VideoSender(handle: sender)
     }
     func disconnect() {
+        generation += 1
+        isOpening = false
         if let handle {
             ss_session_stop(handle)
             ss_session_free(handle)

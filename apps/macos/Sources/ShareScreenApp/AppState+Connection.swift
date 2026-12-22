@@ -50,6 +50,7 @@ extension AppState {
         }
         pollLinkProbe()
         if recoveryActive && connectionState == "reconnecting" { return }
+        if session.isOpening { return }
         guard let snapshot = session.status() else {
             disconnect()
             connectionState = "error"
