@@ -51,12 +51,10 @@ struct SessionCard: View {
                 }
                 Button("中斷連線") { app.disconnect() }
             }
-            if app.controlling && app.sessionRoles?.send_video == true, let peer = AppRelease(app.peerAppVersion),
-                peer >= AppRelease("0.14.6")!
-            {
+            if app.controlling && app.sessionRoles?.send_video == true {
                 Toggle(
-                    peer >= AppRelease("0.14.8")! ? "本次允許對方切換模式與提議螢幕排列" : "本次允許對方切換顯示模式",
-                    isOn: Binding(get: { app.allowWindowsModes }, set: { app.setWorkspaceAccess($0) })
+                    WorkspaceUI.allowPeerModes,
+                    isOn: Binding(get: { app.allowWindowsModes }, set: { app.setRememberedWorkspaceAccess($0) })
                 )
                 .disabled(
                     !app.allowWindowsModes
@@ -73,7 +71,10 @@ struct SessionCard: View {
                         Button("拒絕") { app.layoutProposal = nil }
                     }
                 }
-                Hint(app.allowWindowsModes ? "對方可在首頁或螢幕頁切換。停止控制或斷線時取消授權。" : "允許後，對方能在所選螢幕啟動\(WorkspaceUI.macMode)。")
+                Hint(
+                    app.allowWindowsModes
+                        ? "對方可在首頁或螢幕頁切換。此裝置會記住這個選擇，之後每次開始控制都自動允許。"
+                        : "允許後，對方能在所選螢幕啟動\(WorkspaceUI.macMode)。")
             }
             if app.windowsDeskRequest && app.controlling && app.deskStatus == nil {
                 HStack {
@@ -91,22 +92,18 @@ struct SessionCard: View {
             } else if !app.windowsDeskRequest && app.controlling && app.sessionRoles?.send_input == true
                 && app.videoSupported
             {
-                if let release = AppRelease(app.peerAppVersion), release >= AppRelease("0.14.5")! {
-                    Button(WorkspaceUI.startDualInput) { confirmDesk = true }
-                        .disabled(app.remoteOwnership || app.switchingMode)
-                        .confirmationDialog(
-                            "允許對方操作本機與延伸桌面？", isPresented: $confirmDesk, titleVisibility: .visible
-                        ) {
-                            Button("僅允許本次") {
-                                app.enableDesk()
-                            }
-                            Button("取消", role: .cancel) {}
-                        } message: {
-                            Text("請在對方電腦確認，再從藍邊進入。鍵盤跟隨游標。Windows 按 Esc 或 Mac 按 Ctrl＋Option＋Escape 結束。")
+                Button(WorkspaceUI.startDualInput) { confirmDesk = true }
+                    .disabled(app.remoteOwnership || app.switchingMode)
+                    .confirmationDialog(
+                        "允許對方操作本機與延伸桌面？", isPresented: $confirmDesk, titleVisibility: .visible
+                    ) {
+                        Button("僅允許本次") {
+                            app.enableDesk()
                         }
-                } else {
-                    Hint("雙向鍵鼠需要對方使用 ShareScreen 0.14.5 以上。")
-                }
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("請在對方電腦確認，再從藍邊進入。鍵盤跟隨游標。Windows 按 Esc 或 Mac 按 Ctrl＋Option＋Escape 結束。")
+                    }
             }
             if app.workspaceIssue == nil { Hint(app.connectionMessage) }
             if app.videoSupported {

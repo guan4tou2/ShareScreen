@@ -91,14 +91,16 @@ final class SetupReadinessTests: XCTestCase {
         var dell = RemoteMonitor(id: "external", name: "Dell", x: 1920, y: 0, width: 1920, height: 1080, scale: 100)
         dell.is_internal = false
         app.updateConnection(
-            SessionSnapshot(state: "connected", error: nil, peer_fingerprint: nil, monitors: [internalDisplay, dell]))
+            SessionSnapshot(state: "connected", error: nil, peer_fingerprint: nil, monitors: [internalDisplay, dell])
+                .fromSameRelease)
         XCTAssertEqual(app.receiverMonitor, "external")
         app.receiverMonitor = ""
         var unknown = dell
         unknown.is_internal = nil
         app.updateConnection(
             SessionSnapshot(
-                state: "connected", error: nil, peer_fingerprint: nil, monitors: [internalDisplay, unknown]))
+                state: "connected", error: nil, peer_fingerprint: nil, monitors: [internalDisplay, unknown]
+            ).fromSameRelease)
         XCTAssertEqual(app.receiverMonitor, "")
     }
 }

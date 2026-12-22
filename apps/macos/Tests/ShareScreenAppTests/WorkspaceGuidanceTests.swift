@@ -20,22 +20,16 @@ final class WorkspaceGuidanceTests: XCTestCase {
         XCTAssertTrue(RecoveryPolicy.retryable("transport: peer-closed"))
         XCTAssertFalse(RecoveryPolicy.retryable("unknown failure"))
     }
-    func testReleaseParsingAndLegacyPeerDoNotForceUnrelatedUpdates() {
+    func testReleaseParsingAndConnectedPeerVersion() {
         XCTAssertLessThan(AppRelease("0.5.7")!, AppRelease("0.6.0-dev")!)
         for invalid in ["", "0.6", "0.6.-1", "0.6.0\n", "0.6.0-attacker", "1.2.99999999"] {
             XCTAssertNil(AppRelease(invalid))
         }
         let app = RemoteLayoutTests().makeState()
+        XCTAssertTrue(app.peerVersionMessage.contains("版本相同"))
         app.connectionState = "connected"
-        app.peerAppVersion = "0.1.0"
-        XCTAssertTrue(app.peerVersionMessage.contains("不強制更新"))
-        app.peerAppVersion = "0.6.0"
-        app.videoSupported = false
-        XCTAssertTrue(app.peerVersionMessage.contains("需更新"))
-        app.videoSupported = true
-        XCTAssertTrue(app.peerVersionMessage.contains("需更新"))
         app.peerAppVersion = StreamProfile.release
-        XCTAssertFalse(app.peerVersionMessage.contains("需更新"))
+        XCTAssertTrue(app.peerVersionMessage.contains("與本機版本相同"))
     }
     func testSpeedPresetsAndPreferredModePersistWithoutControlling() {
         let app = RemoteLayoutTests().makeState()
@@ -75,6 +69,7 @@ final class WorkspaceGuidanceTests: XCTestCase {
         let app = RemoteLayoutTests().makeState()
         let monitors = [RemoteMonitor(id: "win", name: "Windows", x: 0, y: 0, width: 1920, height: 1080, scale: 100)]
         let snapshot = SessionSnapshot(state: "connected", error: nil, peer_fingerprint: "peer", monitors: monitors)
+            .fromSameRelease
         app.updateConnection(snapshot)
         app.apply()
         app.disconnect()

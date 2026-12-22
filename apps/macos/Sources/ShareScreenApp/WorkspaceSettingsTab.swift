@@ -30,12 +30,12 @@ struct SettingsTab: View {
             }
             DashboardCard {
                 SectionHeading(WorkspaceUI.filesTitle, icon: "doc.on.clipboard")
-                Toggle("與對方共用剪貼簿（純文字）", isOn: $app.clipboardSync)
+                Toggle("與對方共用剪貼簿", isOn: $app.clipboardSync)
                     .onChange(of: app.clipboardSync) { _ in app.updateClipboardSync() }
                 Hint(
                     app.connectionState == "connected" && !app.clipboardSupported
                         ? "目前的接收端版本不支援共用剪貼簿，請更新對方的 ShareScreen。"
-                        : "連線期間，在一台電腦複製的文字可以在另一台貼上。自動同步純文字，上限 256 KiB；另可傳檔與選擇同步 PNG；密碼管理工具標記為機密的內容不會傳送。"
+                        : "連線期間，在一台電腦複製的文字或 PNG 圖片，可以在另一台貼上。文字上限 256 KiB，圖片 4 MiB；密碼管理工具標記為機密的內容不會傳送。"
                 )
                 Divider()
                 FileTransferView(app: app)
@@ -48,16 +48,12 @@ struct SettingsTab: View {
     private var generalCard: some View {
         DashboardCard {
             SectionHeading(WorkspaceUI.generalTitle, icon: "link")
-            Picker("連線用途", selection: $app.clipboardOnly) {
-                Text("自動協商").tag(false)
-                Text(WorkspaceUI.clipboardOnly).tag(true)
-            }
-            .pickerStyle(.segmented).tint(WorkspacePalette.accent)
-            .disabled(
-                !["disconnected", "error"].contains(app.connectionState) || app.recoveryActive || app.checkingLink
+            Toggle(
+                WorkspaceUI.allowPeerModes,
+                isOn: Binding(get: { app.rememberWorkspaceAccess }, set: { app.setRememberedWorkspaceAccess($0) })
             )
-            .onChange(of: app.clipboardOnly) { _ in app.saveConnectionSettings() }
-            Hint("自動協商會選擇雙方支援的功能。僅剪貼簿要求兩端 0.10.0 以上，仍可單獨暫停同步。請先中斷連線再切換用途。")
+            .disabled(app.expectedFingerprint.isEmpty)
+            Hint("只套用到目前選擇的已配對裝置。開始控制時自動允許；停止控制或斷線時暫停，下次開始控制再恢復。")
             LabeledContent("對方裝置名稱") {
                 TextField("這台裝置的名稱", text: $app.peerDisplayName)
                     .onChange(of: app.peerDisplayName) { value in
@@ -243,6 +239,12 @@ struct AdvancedTab: View {
                     .onSubmit { app.saveConnectionSettings() }
             }
             Hint("平常由「尋找裝置」自動填入。連線中無法修改。")
+            Toggle("下次只連線共用剪貼簿", isOn: $app.clipboardOnly)
+                .disabled(
+                    !["disconnected", "error"].contains(app.connectionState) || app.recoveryActive || app.checkingLink
+                )
+                .onChange(of: app.clipboardOnly) { _ in app.saveConnectionSettings() }
+            Hint("開啟後，連線不提供鍵鼠控制與延伸桌面，只同步剪貼簿。請先中斷連線再切換。")
             HStack {
                 Button(WorkspaceUI.pairAnother, action: pairAnother)
                     .disabled(sessionActive || ["connecting", "waiting_approval"].contains(app.pairingPhase))

@@ -29,8 +29,8 @@ extension AppState {
     }
     /// The user changed the clipboard setting: save it and tell the session at once.
     func updateClipboardSync() {
+        imagesRequested = false
         if !clipboardSync {
-            shareImages = false
             imageAgreement = false
             receivedFile = nil
             transferNotice = ""
@@ -42,7 +42,7 @@ extension AppState {
     }
     /// Runs with every status poll (five times a second while a session exists).
     func syncClipboard(_ snapshot: SessionSnapshot) {
-        let agreed = shareImages && clipboardSync && snapshot.images_enabled == true && snapshot.state == "connected"
+        let agreed = clipboardSync && snapshot.images_enabled == true && snapshot.state == "connected"
         if imageAgreement != agreed {
             imageAgreement = agreed
             clipboard.reset()
@@ -50,7 +50,7 @@ extension AppState {
         let supported = snapshot.state == "connected" && snapshot.clipboard_supported == true
         if clipboardSupported != supported { clipboardSupported = supported }
         guard supported else {
-            if shareImages { shareImages = false }
+            imagesRequested = false
             clipboardAnnounced = false
             return
         }
@@ -61,6 +61,12 @@ extension AppState {
             clipboard.reset()
         }
         guard clipboardSync else { return }
+        if !imagesRequested {
+            // One clipboard switch covers images too. The enable message above is already
+            // queued, so the agent accepts this request.
+            imagesRequested = true
+            session.requestImages(true)
+        }
         if imageAgreement, let wire = clipboard.localPNG() { _ = session.sendAttachment(wire) }
         if let wire = session.takeAttachment() {
             if let file = SharedFile(wire: wire) {
@@ -72,12 +78,7 @@ extension AppState {
         }
         if let text = clipboard.localChange() { _ = session.clipboardOffer(text) }
         if let text = session.clipboardTake() {
-            if peerAppVersion?.hasPrefix("0.13.") == true, let file = SharedFile(wire: text) {
-                receivedFile = file
-                transferNotice = "收到小檔案，請確認來源再另存。"
-            } else {
-                clipboard.apply(text)
-            }
+            clipboard.apply(text)
         }
     }
     func saveConnectionSettings(switching: Bool = false) {

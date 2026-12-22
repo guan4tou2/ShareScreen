@@ -36,7 +36,8 @@ final class DiscoveryRouteTests: XCTestCase {
         let app = RemoteLayoutTests().makeState()
         app.disconnect()
         XCTAssertTrue(app.linkMessage.contains("已停止連線"))
-        app.updateConnection(SessionSnapshot(state: "connected", error: nil, peer_fingerprint: "peer", monitors: []))
+        app.updateConnection(
+            SessionSnapshot(state: "connected", error: nil, peer_fingerprint: "peer", monitors: []).fromSameRelease)
         XCTAssertTrue(app.linkMessage.contains("已建立安全連線"))
         XCTAssertFalse(app.linkMessage.contains("已停止連線"))
     }

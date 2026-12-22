@@ -47,6 +47,7 @@ extension AppState {
                 physicalDisplays: Dictionary(uniqueKeysWithValues: physical.map { ($0.block.id, $0.displayID) }),
                 virtualDisplayID: videoPhase == "active" ? displayStream.displayID : 0)
             controlling = true
+            if rememberWorkspaceAccess { setWorkspaceAccess(true) }
             // Control pauses whenever another Mac app is frontmost while the pointer is on the
             // other computer. Starting from the menu bar or automatically leaves ShareScreen in
             // the background, so the first crossing would pause at once.
@@ -127,6 +128,12 @@ extension AppState {
         resumeDeskForPeer = nil
         modePointer = nil
     }
+    /// Saves the choice for this device and applies it now when control is running.
+    func setRememberedWorkspaceAccess(_ enabled: Bool) {
+        rememberWorkspaceAccess = enabled
+        saveConnectionSettings()
+        if controlling && allowWindowsModes != enabled { setWorkspaceAccess(enabled) }
+    }
     func setWorkspaceAccess(_ enabled: Bool) {
         if !enabled {
             if allowWindowsModes { session.deskCommand(4) }
@@ -134,11 +141,10 @@ extension AppState {
             return
         }
         guard controlling, connectionState == "connected", !switchingMode, macModeTargetReady, screenCaptureGranted,
-            routeFingerprint == expectedFingerprint, !expectedFingerprint.isEmpty, sessionRoles?.send_video == true,
-            let version = AppRelease(peerAppVersion), version >= AppRelease("0.14.6")!
+            routeFingerprint == expectedFingerprint, !expectedFingerprint.isEmpty, sessionRoles?.send_video == true
         else { return }
         allowWindowsModes = session.deskCommand(3)
-        if allowWindowsModes, version >= AppRelease("0.14.8")!, layout.working == layout.baseline {
+        if allowWindowsModes, layout.working == layout.baseline {
             layoutRevision = UInt32.random(in: 1...UInt32.max)
             var copy = blocks
             for i in copy.indices {

@@ -132,10 +132,10 @@ struct WorkspaceView: View {
             } else if app.textSession {
                 DashboardCard {
                     Label("本機 ↔ 對方，僅剪貼簿", systemImage: "doc.on.clipboard").font(.headline)
-                    Toggle("雙向同步純文字", isOn: $app.clipboardSync)
+                    Toggle("與對方共用剪貼簿", isOn: $app.clipboardSync)
                         .onChange(of: app.clipboardSync) { _ in app.updateClipboardSync() }
-                    Hint(app.clipboardSync ? "純文字上限 256 KiB。可在設定傳送檔案或開啟 PNG 同步。" : "已暫停同步，連線仍保留。")
-                    Hint("本次連線無法控制鍵鼠或傳送畫面。若要切換用途，請中斷後到設定選擇自動協商。")
+                    Hint(app.clipboardSync ? "文字上限 256 KiB，PNG 圖片 4 MiB。可在設定傳送檔案。" : "已暫停同步，連線仍保留。")
+                    Hint("本次連線無法控制鍵鼠或傳送畫面。若要恢復，請中斷後到「\(WorkspaceUI.diagnostics)」頁關閉「下次只連線共用剪貼簿」。")
                     Button("中斷連線") { app.disconnect() }
                 }
             } else {

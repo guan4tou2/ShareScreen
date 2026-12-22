@@ -14,7 +14,9 @@ struct WorkspaceIssue: Equatable {
         let value = raw.lowercased()
         if value.contains("clipboard-only-needs-updated-peer") {
             return Self(
-                title: "對方無法使用僅剪貼簿模式", detail: "請更新對方的 ShareScreen 至 0.10.0 以上，或在設定改用自動協商。", action: .retryConnection)
+                title: "對方無法使用僅剪貼簿模式",
+                detail: "請把兩台電腦的 ShareScreen 更新到同一版，或到「\(WorkspaceUI.diagnostics)」頁關閉「下次只連線共用剪貼簿」。",
+                action: .retryConnection)
         }
         if value.contains("handshake-timeout:tcp") || value.contains("tcp connect:") {
             return Self(
@@ -52,6 +54,21 @@ struct WorkspaceIssue: Equatable {
             return Self(title: "與對方的連線中斷", detail: "輸入已釋放。請確認兩台電腦與線路就緒，再重試；已開啟自動連線時會尋找原本的電腦。", action: .retryConnection)
         }
         return nil
+    }
+}
+
+/// Both computers run the same ShareScreen release. Every feature then works the same way on
+/// both sides, and the app needs no per-version exceptions.
+enum VersionPolicy {
+    static var local: AppRelease? { AppRelease(StreamProfile.release) }
+    /// The message to show and disconnect with, or nil when the releases match.
+    static func mismatch(peer: String?, local: AppRelease? = local) -> String? {
+        guard let local else { return nil }
+        guard let peer = AppRelease(peer) else {
+            return "對方的 ShareScreen 版本無法辨識。請兩台電腦都更新到 \(local.label) 後再連線。"
+        }
+        return peer == local
+            ? nil : "兩台電腦的 ShareScreen 版本不同（本機 \(local.label)，對方 \(peer.label)）。請把兩台更新到同一版後再連線。"
     }
 }
 

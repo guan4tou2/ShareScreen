@@ -394,13 +394,35 @@ mod tests {
 pub const FILE_LIMIT: usize = 16 * 1024 * 1024;
 pub const PNG_LIMIT: usize = 4 * 1024 * 1024;
 const WIRE_LIMIT: usize = FILE_LIMIT.div_ceil(3) * 4 + 1536;
+/// The peer understands files and images: ShareScreen 0.14.0 or later, any later minor or
+/// major release included.
 pub fn modern(inner: &crate::session::SessionInner) -> bool {
     inner
         .peer_app_version
         .read()
         .unwrap()
         .as_deref()
-        .is_some_and(|v| v.starts_with("0.14."))
+        .is_some_and(supports_attachments)
+}
+fn supports_attachments(version: &str) -> bool {
+    let mut parts = version
+        .trim_end_matches("-dev")
+        .split('.')
+        .map(|p| p.parse::<u32>());
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(Ok(major)), Some(Ok(minor)), Some(Ok(_)), None) => (major, minor) >= (0, 14),
+        _ => false,
+    }
+}
+
+#[test]
+fn attachments_need_0_14_or_any_later_release() {
+    for yes in ["0.14.0", "0.14.10", "0.14.10-dev", "0.15.0", "1.0.0"] {
+        assert!(supports_attachments(yes), "{yes}");
+    }
+    for no in ["0.13.9", "0.14", "0.14.x", "", "0.14.1.2"] {
+        assert!(!supports_attachments(no), "{no}");
+    }
 }
 pub fn valid_wire(wire: &str) -> bool {
     if wire.len() > WIRE_LIMIT || !wire.is_ascii() || wire.contains('\0') {
