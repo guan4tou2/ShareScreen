@@ -70,19 +70,13 @@ struct ConnectionStatusView: View {
                             }
                             Text("延遲是加密訊息的往返時間；影像速率不是線材最高速度。").font(.caption).foregroundStyle(.secondary)
                         }
-                        Toggle("自動選擇已配對連線（有線優先，Wi-Fi 備援）", isOn: $app.automaticConnection)
-                            .onChange(of: app.automaticConnection) { enabled in
-                                if !enabled {
-                                    app.cancelAutomaticRouting()
-                                } else {
-                                    app.saveConnectionSettings()
-                                    app.findWindows()
-                                }
-                            }
+                        // One switch for this, on the settings page; here only its state.
+                        Text("自動尋找已配對裝置：\(app.automaticConnection ? "已開啟" : "已關閉")。可在「\(WorkspaceUI.settings)」頁變更。")
                         Text(app.linkMessage).font(.callout)
-                        Text("切換會先停止鍵鼠與串流。重新連線後，需手動啟用控制或 延伸桌面。").font(.caption).foregroundStyle(.secondary)
+                        Text("切換會先停止鍵鼠與串流。重新連線後，需手動開始控制或\(WorkspaceUI.macMode)。").font(.caption).foregroundStyle(
+                            .secondary)
                     }
-                    Section("延伸畫面") {
+                    Section(WorkspaceUI.macMode) {
                         if app.videoPhase == "active" {
                             if let failure = app.lastCodecFailure {
                                 Text("上次啟動未成功：" + failure).foregroundStyle(.secondary)
@@ -232,7 +226,7 @@ struct ConnectionStatusView: View {
                     }
                     Section("線材與連接埠偵測") { HardwarePanel(app: app) }
                     Section("螢幕與連接埠") {
-                        if app.remoteMonitors.isEmpty { Text("連線後顯示 對方螢幕與連接資訊").foregroundStyle(.secondary) }
+                        if app.remoteMonitors.isEmpty { Text("連線後顯示對方螢幕與連接資訊").foregroundStyle(.secondary) }
                         ForEach(app.remoteMonitors) { monitor in
                             Text(
                                 "\(app.monitorName(monitor))，\(monitor.connector ?? "連接類型未確認")，\(monitor.width)×\(monitor.height)"

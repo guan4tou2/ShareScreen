@@ -118,7 +118,7 @@ extension AppState {
                 resumeAvailable = !textSession
                 remoteAddress = attemptedAddress
                 saveConnectionSettings()
-                linkMessage = textSession ? "已恢復僅剪貼簿連線" : "已重新建立加密連線。鍵鼠與 延伸桌面已停止，請確認後重新啟用"
+                linkMessage = textSession ? "已恢復僅剪貼簿連線" : "已重新建立加密連線。鍵鼠與\(WorkspaceUI.macMode)已停止，請確認後重新啟用"
             }
             if previousState != "connected" || remoteMonitors != snapshot.monitors {
                 connectionMessage = "已建立加密連線；對方回報 \(snapshot.monitors.count) 台螢幕"
@@ -139,6 +139,13 @@ extension AppState {
                         layout.commit()
                         statusMessage = "已恢復原本的螢幕排列"
                         resumeAvailable = true
+                    } else if Self.appliesDefaultLayout(
+                        saved: deviceProfiles[expectedFingerprint]?.layout, working: layout.working, demo: demoMode)
+                    {
+                        apply()
+                        if layout.working == layout.baseline {
+                            statusMessage = "已把\(peerName)的螢幕放在 Mac 右側，可到「\(WorkspaceUI.displays)」頁調整"
+                        }
                     }
                 }
             }
