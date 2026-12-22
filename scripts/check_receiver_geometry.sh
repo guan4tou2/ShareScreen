@@ -12,3 +12,6 @@ trap 'rm -rf "$task_geometry_dir"' EXIT
 "${SHARESCREEN_HOST_CXX:-c++}" -std=c++17 -Wall -Wextra -Werror \
   crates/sharescreen-windows/native/tests/edge_route.cpp -o "$task_geometry_dir/edge"
 "$task_geometry_dir/edge"
+"${SHARESCREEN_HOST_CXX:-c++}" -std=c++17 -Wall -Wextra -Werror \
+  crates/sharescreen-windows/native/tests/covered_window.cpp -o "$task_geometry_dir/covered"
+"$task_geometry_dir/covered"
