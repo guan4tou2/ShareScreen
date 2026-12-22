@@ -58,6 +58,8 @@ extension AppState {
                 pairingMessage = "配對結果無效"
                 return
             }
+            let firstDevice = PairingFlow.enablesAutomaticConnection(pairedBefore: deviceProfiles.count)
+            if firstDevice { automaticConnection = true }
             if expectedFingerprint == fingerprint {
                 saveConnectionSettings()
             } else {
@@ -70,7 +72,7 @@ extension AppState {
             // input or video, so save the user a step; control still needs a click.
             if PairingFlow.connectsAfterPairing(address: remoteAddress, state: connectionState) {
                 connect()
-                connectionMessage = "已記住此裝置，正在連線…"
+                connectionMessage = firstDevice ? "已記住此裝置並開啟自動連線，正在連線…" : "已記住此裝置，正在連線…"
             } else {
                 connectionMessage = "已記住此裝置；請啟動對方共享後點連線"
             }

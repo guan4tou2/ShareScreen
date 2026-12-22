@@ -4,6 +4,8 @@ import SwiftUI
 /// Things a person changes now and then: names, typing, speed, permissions, updates.
 struct SettingsTab: View {
     @ObservedObject var app: AppState
+    @State private var loginItem = LoginItem.State.unavailable
+    @State private var loginItemError: String?
     /// One page grouped by topic, as in the design; nothing hides behind sub-tabs.
     var body: some View {
         VStack(alignment: .leading, spacing: WorkspaceUI.sectionGap) {
@@ -76,6 +78,17 @@ struct SettingsTab: View {
                     }
                 }
             Hint("睡眠喚醒或暫時斷線後，自動尋找同一台裝置。恢復連線後仍需要你按開始控制。")
+            Toggle(
+                "登入時開啟 ShareScreen",
+                isOn: Binding(
+                    get: { loginItem == .on || loginItem == .needsApproval },
+                    set: { enabled in
+                        (loginItem, loginItemError) = LoginItem.set(enabled)
+                    })
+            )
+            .disabled(loginItem == .unavailable)
+            .onAppear { loginItem = LoginItem.current }
+            Hint(loginItemError ?? LoginItem.hint(loginItem))
         }
     }
 

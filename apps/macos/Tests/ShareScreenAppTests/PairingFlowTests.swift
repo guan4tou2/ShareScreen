@@ -33,4 +33,9 @@ final class PairingGuideTests: XCTestCase {
         XCTAssertNil(PairingGuide.onlyChoice(["a"], hasAddress: true))
         XCTAssertNil(PairingGuide.onlyChoice([String](), hasAddress: false))
     }
+
+    func testOnlyTheFirstPairedDeviceTurnsOnAutomaticConnection() {
+        XCTAssertTrue(PairingFlow.enablesAutomaticConnection(pairedBefore: 0))
+        XCTAssertFalse(PairingFlow.enablesAutomaticConnection(pairedBefore: 1))
+    }
 }
