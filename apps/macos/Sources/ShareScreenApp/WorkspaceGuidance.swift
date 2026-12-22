@@ -53,6 +53,13 @@ struct WorkspaceIssue: Equatable {
         {
             return Self(title: "與對方的連線中斷", detail: "輸入已釋放。請確認兩台電腦與線路就緒，再重試；已開啟自動連線時會尋找原本的電腦。", action: .retryConnection)
         }
+        // A code with no explanation above: say what to do and keep the code for a report.
+        if !value.isEmpty, !value.unicodeScalars.contains(where: { (0x4E00...0x9FFF).contains($0.value) }) {
+            return Self(
+                title: "連線發生未預期的錯誤",
+                detail: "請重試。若持續發生，請到「\(WorkspaceUI.diagnostics)」頁複製診斷摘要回報。錯誤代碼：\(value.prefix(120))",
+                action: .retryConnection)
+        }
         return nil
     }
 }

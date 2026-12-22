@@ -99,4 +99,11 @@ final class WorkspaceGuidanceTests: XCTestCase {
         corner[1].y = 1125
         XCTAssertFalse(DisplayPassage.shared(corner).contains { $0.first == "main" && $0.second == "win" })
     }
+    func testUnexplainedCodesGetAPlainMessageButChineseStatusDoesNot() throws {
+        let issue = try XCTUnwrap(WorkspaceIssue.explain("protocol: unexpected-attachment-mode"))
+        XCTAssertEqual(issue.title, "連線發生未預期的錯誤")
+        XCTAssertTrue(issue.detail.contains("unexpected-attachment-mode"))
+        XCTAssertNil(WorkspaceIssue.explain("已建立加密連線；對方回報 1 台螢幕"))
+        XCTAssertNil(WorkspaceIssue.explain(""))
+    }
 }
