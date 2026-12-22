@@ -6,8 +6,8 @@ import subprocess
 import sys
 
 inspector, *artifacts = sys.argv[1:]
-system = {"kernel32.dll", "ntdll.dll", "user32.dll", "gdi32.dll", "d3d11.dll", "d2d1.dll", "dxgi.dll", "shell32.dll",
-          "comdlg32.dll", "advapi32.dll", "ole32.dll", "oleaut32.dll", "mfplat.dll",
+system = {"kernel32.dll", "ntdll.dll", "user32.dll", "gdi32.dll", "gdiplus.dll", "oleacc.dll", "d3d11.dll", "d2d1.dll", "dxgi.dll", "shell32.dll",
+          "comdlg32.dll", "advapi32.dll", "ole32.dll", "windowscodecs.dll", "oleaut32.dll", "mfplat.dll",
           "mf.dll", "mfreadwrite.dll", "ws2_32.dll", "iphlpapi.dll", "bcrypt.dll",
           "bcryptprimitives.dll", "crypt32.dll", "secur32.dll", "ucrtbase.dll"}
 for artifact in artifacts:

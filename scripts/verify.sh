@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 
 if [[ "$(uname)" == "Darwin" ]]; then export MACOSX_DEPLOYMENT_TARGET=13.0; fi
 
+python3 scripts/workspace_ui.py --check
 echo "== cargo fmt =="
 cargo fmt --all --check
 
