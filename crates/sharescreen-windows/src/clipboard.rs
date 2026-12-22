@@ -109,36 +109,89 @@ mod native {
         CreateWindowExW, DestroyWindow, HWND_MESSAGE,
     };
     const CF_UNICODETEXT: u32 = 13;
+    const CF_DIB: u32 = 8;
+    /// A full-screen 32-bit bitmap at 8K is 256 MiB; anything larger is not an image to share.
+    const DIB_LIMIT: usize = 256 * 1024 * 1024;
+    extern "C" {
+        fn ss_dib_to_png(dib: *const u8, len: usize, out: *mut *mut u8, out_len: *mut usize)
+            -> i32;
+        fn ss_png_to_dib(png: *const u8, len: usize, out: *mut *mut u8, out_len: *mut usize)
+            -> i32;
+        fn ss_image_free(bytes: *mut u8);
+    }
+    type Codec = unsafe extern "C" fn(*const u8, usize, *mut *mut u8, *mut usize) -> i32;
+    fn convert(codec: Codec, bytes: &[u8]) -> Option<Vec<u8>> {
+        let mut out = std::ptr::null_mut();
+        let mut len = 0usize;
+        if unsafe { codec(bytes.as_ptr(), bytes.len(), &mut out, &mut len) } != 1 || out.is_null() {
+            return None;
+        }
+        let data = unsafe { std::slice::from_raw_parts(out, len) }.to_vec();
+        unsafe { ss_image_free(out) };
+        Some(data)
+    }
+    pub fn dib_to_png(dib: &[u8]) -> Option<Vec<u8>> {
+        convert(ss_dib_to_png, dib)
+    }
+    pub fn png_to_dib(png: &[u8]) -> Option<Vec<u8>> {
+        convert(ss_png_to_dib, png)
+    }
+    /// Copies one clipboard format; None when it is missing or its size is outside `range`.
+    unsafe fn bytes(
+        id: u32,
+        range: std::ops::RangeInclusive<usize>,
+    ) -> Result<Option<Vec<u8>>, ()> {
+        let handle = GetClipboardData(id) as HGLOBAL;
+        if handle.is_null() {
+            return Err(());
+        }
+        let n = GlobalSize(handle);
+        if !range.contains(&n) {
+            return Ok(None);
+        }
+        let ptr = GlobalLock(handle) as *const u8;
+        if ptr.is_null() {
+            return Err(());
+        }
+        let data = std::slice::from_raw_parts(ptr, n).to_vec();
+        GlobalUnlock(handle);
+        Ok(Some(data))
+    }
+    /// The clipboard image as PNG. Apps that copy only a bitmap (Paint, Print Screen) are
+    /// converted, but only when no text is on the clipboard: Office and browsers add a
+    /// bitmap next to copied text, and then the text is what the user means to share.
     pub fn read_png() -> Result<(u32, Option<Vec<u8>>), ()> {
         let _open = Open::new(std::ptr::null_mut()).ok_or(())?;
         let id = format("PNG");
-        if private() || id == 0 || unsafe { IsClipboardFormatAvailable(id) } == 0 {
+        if private() {
             return Ok((sequence(), None));
         }
-        unsafe {
-            let handle = GetClipboardData(id) as HGLOBAL;
-            if handle.is_null() {
-                return Err(());
-            }
-            let n = GlobalSize(handle);
-            if !(33..=sharescreen_session::clipboard::PNG_LIMIT).contains(&n) {
-                return Ok((sequence(), None));
-            }
-            let ptr = GlobalLock(handle) as *const u8;
-            if ptr.is_null() {
-                return Err(());
-            }
-            let data = std::slice::from_raw_parts(ptr, n).to_vec();
-            GlobalUnlock(handle);
-            Ok((sequence(), Some(data)))
+        if id != 0 && unsafe { IsClipboardFormatAvailable(id) } != 0 {
+            let data = unsafe { bytes(id, 33..=sharescreen_session::clipboard::PNG_LIMIT) }?;
+            return Ok((sequence(), data));
         }
+        if unsafe { IsClipboardFormatAvailable(CF_DIB) } == 0
+            || unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT) } != 0
+        {
+            return Ok((sequence(), None));
+        }
+        let png = unsafe { bytes(CF_DIB, 40..=DIB_LIMIT) }?
+            .and_then(|dib| dib_to_png(&dib))
+            .filter(|png| png.len() <= sharescreen_session::clipboard::PNG_LIMIT);
+        Ok((sequence(), png))
     }
+    /// Puts the image on the clipboard as PNG and, for apps that paste only bitmaps, as CF_DIB.
     pub fn write_png(bytes: &[u8], expected: u32) -> Result<u32, u32> {
         let id = format("PNG");
         if id == 0 {
             return Err(expected);
         }
-        write_bytes(bytes, expected, id)
+        let dib = png_to_dib(bytes);
+        let mut formats = vec![(id, bytes)];
+        if let Some(dib) = dib.as_deref() {
+            formats.push((CF_DIB, dib));
+        }
+        write_formats(&formats, expected)
     }
 
     pub fn sequence() -> u32 {
@@ -250,6 +303,9 @@ mod native {
         write_bytes(bytes, expected, CF_UNICODETEXT)
     }
     fn write_bytes(bytes: &[u8], expected: u32, id: u32) -> Result<u32, u32> {
+        write_formats(&[(id, bytes)], expected)
+    }
+    fn write_formats(formats: &[(u32, &[u8])], expected: u32) -> Result<u32, u32> {
         // EmptyClipboard makes this window the owner. A NULL owner makes
         // SetClipboardData fail after the old clipboard has been cleared.
         let Some(owner) = OwnerWindow::new() else {
@@ -261,22 +317,50 @@ mod native {
         if sequence() != expected {
             return Err(expected);
         }
-        unsafe {
-            let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
-            if memory.is_null() {
-                return Err(expected);
-            }
-            let target = GlobalLock(memory) as *mut u8;
+        // Copy every format first, so a failed allocation leaves the clipboard untouched.
+        let mut memory = Vec::with_capacity(formats.len());
+        for (_, bytes) in formats {
+            let block = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) };
+            let target = if block.is_null() {
+                std::ptr::null_mut()
+            } else {
+                unsafe { GlobalLock(block) as *mut u8 }
+            };
             if target.is_null() {
-                GlobalFree(memory);
+                unsafe {
+                    if !block.is_null() {
+                        GlobalFree(block);
+                    }
+                    memory.into_iter().for_each(|b| {
+                        GlobalFree(b);
+                    });
+                }
                 return Err(expected);
             }
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), target, bytes.len());
-            GlobalUnlock(memory);
-            if EmptyClipboard() == 0 || SetClipboardData(id, memory as HANDLE).is_null() {
-                // Ownership passes to the system only when SetClipboardData succeeds.
-                GlobalFree(memory);
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), target, bytes.len());
+                GlobalUnlock(block);
+            }
+            memory.push(block);
+        }
+        unsafe {
+            if EmptyClipboard() == 0 {
+                memory.into_iter().for_each(|b| {
+                    GlobalFree(b);
+                });
                 return Err(sequence());
+            }
+            let mut first = true;
+            for ((id, _), block) in formats.iter().zip(memory) {
+                // Ownership passes to the system only when SetClipboardData succeeds.
+                if SetClipboardData(*id, block as HANDLE).is_null() {
+                    GlobalFree(block);
+                    // The first format is the one asked for; later ones only help other apps.
+                    if first {
+                        return Err(sequence());
+                    }
+                }
+                first = false;
             }
         }
         Ok(sequence())
@@ -610,4 +694,23 @@ fn mailbox_requires_both_sides_and_forgets_files() {
     assert_ne!(board.status().1, 0);
     board.reset(false);
     assert_eq!(board.status(), (0, 0, false));
+}
+#[cfg(windows)]
+#[test]
+fn bitmap_and_png_convert_both_ways() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    // 3×2 RGBA PNG.
+    let png = STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAFElEQVR4nGP4z8DwHwgbgBSIRnAAihsK91TVXS8AAAAASUVORK5CYII=")
+        .unwrap();
+    let dib = native::png_to_dib(&png).expect("PNG to DIB");
+    let width = i32::from_le_bytes(dib[4..8].try_into().unwrap());
+    let height = i32::from_le_bytes(dib[8..12].try_into().unwrap()).abs();
+    assert_eq!((width, height), (3, 2));
+    let back = native::dib_to_png(&dib).expect("DIB to PNG");
+    assert!(png_header(&back));
+    assert_eq!(u32::from_be_bytes(back[16..20].try_into().unwrap()), 3);
+    assert_eq!(u32::from_be_bytes(back[20..24].try_into().unwrap()), 2);
+    assert!(native::png_to_dib(b"not a png").is_none());
+    assert!(native::dib_to_png(&[0; 8]).is_none());
 }

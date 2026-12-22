@@ -122,6 +122,7 @@ fn main() {
             .file("native/capture.cpp")
             .file("native/receiver.cpp")
             .file("native/manager.cpp")
+            .file("native/image_codec.cpp")
             .flag_if_supported("-fno-exceptions")
             .flag_if_supported("-fno-rtti")
             .compile("sharescreen_receiver");
@@ -160,6 +161,7 @@ fn main() {
     println!("cargo:rerun-if-changed=native/aspect_fit.hpp");
     println!("cargo:rerun-if-changed=native/cursor_overlay.hpp");
     println!("cargo:rerun-if-changed=native/manager.cpp");
+    println!("cargo:rerun-if-changed=native/image_codec.cpp");
     println!("cargo:rerun-if-changed=native/layout_editor.hpp");
     println!("cargo:rerun-if-changed=native/covered_window.hpp");
 }

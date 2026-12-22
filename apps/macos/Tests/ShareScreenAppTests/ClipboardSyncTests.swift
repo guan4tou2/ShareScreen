@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 @testable import ShareScreenApp
@@ -121,5 +122,34 @@ extension ClipboardSyncTests {
         sync.applyPNG("ShareScreen-PNG/1:AA==")
         XCTAssertEqual(board.changeCount, 3)
         XCTAssertFalse(ClipboardSync.validPNG(Data(count: 4194305)))
+    }
+    func testOtherImageTypesShareOnlyWithoutText() {
+        XCTAssertTrue(ClipboardSync.sharesImage(["public.tiff"]))
+        XCTAssertTrue(ClipboardSync.sharesImage(["public.jpeg", "public.file-url"]))
+        XCTAssertFalse(ClipboardSync.sharesImage(["public.rtf", "public.tiff", "public.utf8-plain-text"]))
+        XCTAssertTrue(ClipboardSync.sharesImage(["public.png", "public.utf8-plain-text"]))
+        XCTAssertFalse(ClipboardSync.sharesImage(["public.utf8-plain-text"]))
+    }
+    func testTIFFOnTheSystemPasteboardBecomesPNG() throws {
+        let image = try XCTUnwrap(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 3, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let tiff = try XCTUnwrap(image.tiffRepresentation)
+        let board = NSPasteboard.general
+        let saved = board.pasteboardItems?.compactMap { item -> NSPasteboardItem? in
+            let copy = NSPasteboardItem()
+            for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
+            return copy
+        }
+        defer {
+            board.clearContents()
+            if let saved { board.writeObjects(saved) }
+        }
+        board.clearContents()
+        board.setData(tiff, forType: .tiff)
+        let png = try XCTUnwrap(SystemPasteboard().png())
+        XCTAssertTrue(ClipboardSync.validPNG(png))
+        XCTAssertEqual(NSBitmapImageRep(data: png)?.pixelsWide, 3)
     }
 }
