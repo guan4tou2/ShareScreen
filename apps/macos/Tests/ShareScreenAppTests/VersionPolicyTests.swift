@@ -20,4 +20,11 @@ final class VersionPolicyTests: XCTestCase {
     func testThisBuildKnowsItsOwnRelease() {
         XCTAssertNotNil(VersionPolicy.local)
     }
+
+    func testAMismatchOffersToCheckForUpdates() throws {
+        for peer in ["0.14.8", nil] {
+            let message = try XCTUnwrap(VersionPolicy.mismatch(peer: peer, local: local))
+            XCTAssertEqual(WorkspaceIssue.explain(message)?.action, .checkUpdates)
+        }
+    }
 }

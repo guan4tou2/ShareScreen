@@ -5,12 +5,16 @@ enum IssueAction: String, Equatable {
     case retryConnection = "重試連線"
     case retryExtension = "重試延伸模式"
     case reviewPairing = "查看配對設定"
+    case checkUpdates = "檢查更新"
 }
 
 struct WorkspaceIssue: Equatable {
     let title: String, detail: String, action: IssueAction
     /// `wireless`: this Mac reaches the network only over Wi-Fi, which some networks isolate.
     static func explain(_ raw: String, wireless: Bool = false) -> Self? {
+        if raw.hasPrefix(VersionPolicy.differentPrefix) || raw.hasPrefix(VersionPolicy.unknownPrefix) {
+            return Self(title: "兩台電腦的 ShareScreen 版本不同", detail: raw, action: .checkUpdates)
+        }
         let value = raw.lowercased()
         if value.contains("clipboard-only-needs-updated-peer") {
             return Self(
@@ -67,15 +71,17 @@ struct WorkspaceIssue: Equatable {
 /// Both computers run the same ShareScreen release. Every feature then works the same way on
 /// both sides, and the app needs no per-version exceptions.
 enum VersionPolicy {
+    static let differentPrefix = "兩台電腦的 ShareScreen 版本不同"
+    static let unknownPrefix = "對方的 ShareScreen 版本無法辨識"
     static var local: AppRelease? { AppRelease(StreamProfile.release) }
     /// The message to show and disconnect with, or nil when the releases match.
     static func mismatch(peer: String?, local: AppRelease? = local) -> String? {
         guard let local else { return nil }
         guard let peer = AppRelease(peer) else {
-            return "對方的 ShareScreen 版本無法辨識。請兩台電腦都更新到 \(local.label) 後再連線。"
+            return unknownPrefix + "。請兩台電腦都更新到 \(local.label) 後再連線。"
         }
         return peer == local
-            ? nil : "兩台電腦的 ShareScreen 版本不同（本機 \(local.label)，對方 \(peer.label)）。請把兩台更新到同一版後再連線。"
+            ? nil : differentPrefix + "（本機 \(local.label)，對方 \(peer.label)）。請把兩台更新到同一版後再連線。"
     }
 }
 
