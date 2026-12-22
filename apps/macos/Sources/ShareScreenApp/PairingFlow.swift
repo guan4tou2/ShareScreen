@@ -5,6 +5,9 @@ enum PairingFlow {
     static func connectsAfterPairing(address: String, state: String) -> Bool {
         !address.trimmingCharacters(in: .whitespaces).isEmpty && ["disconnected", "error"].contains(state)
     }
+    /// The first paired device turns on automatic connection, so the next launch or wake
+    /// reconnects without a click. Pairing another device keeps the user's own choice.
+    static func enablesAutomaticConnection(pairedBefore: Int) -> Bool { pairedBefore == 0 }
 }
 
 /// The three pairing steps as the controller sees them. The other computer's
