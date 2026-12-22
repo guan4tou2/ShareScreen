@@ -17,7 +17,19 @@ extension PasteboardAccess {
     func writePNG(_ data: Data) -> Int { changeCount }
 }
 struct SystemPasteboard: PasteboardAccess {
-    func png() -> Data? { NSPasteboard.general.data(forType: .png) }
+    /// PNG as is; other image types (TIFF from Preview, JPEG, HEIC, GIF, BMP) re-encoded as PNG.
+    func png() -> Data? {
+        let board = NSPasteboard.general
+        if let png = board.data(forType: .png) { return png }
+        for type in ClipboardSync.convertibleImageTypes {
+            guard let data = board.data(forType: NSPasteboard.PasteboardType(type)),
+                let image = NSBitmapImageRep(data: data),
+                image.pixelsWide <= 8192, image.pixelsHigh <= 8192
+            else { continue }
+            return image.representation(using: .png, properties: [:])
+        }
+        return nil
+    }
     func writePNG(_ data: Data) -> Int {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setData(data, forType: .png)
@@ -66,10 +78,21 @@ struct ClipboardSync {
             return (1...8192).contains(size)
         }
     }
+    /// Image types converted to PNG before sharing.
+    static let convertibleImageTypes = [
+        "public.tiff", "public.jpeg", "public.heic", "com.compuserve.gif", "com.microsoft.bmp",
+    ]
+    /// An image to share: PNG, or another image type when the copy carries no text. Rich text
+    /// with pictures also carries TIFF, and then the text is what the user means to share.
+    static func sharesImage(_ types: [String]) -> Bool {
+        if types.contains("public.png") { return true }
+        let text = ["public.utf8-plain-text", "public.rtf", "public.html"]
+        return types.contains(where: convertibleImageTypes.contains) && !types.contains(where: text.contains)
+    }
     mutating func localPNG() -> String? {
         let count = pasteboard.changeCount
         guard count != handled, Self.privateTypes.isDisjoint(with: pasteboard.typeIdentifiers),
-            pasteboard.typeIdentifiers.contains("public.png"), let data = pasteboard.png(), Self.validPNG(data),
+            Self.sharesImage(pasteboard.typeIdentifiers), let data = pasteboard.png(), Self.validPNG(data),
             count == pasteboard.changeCount
         else { return nil }
         handled = count
