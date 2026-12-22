@@ -15,12 +15,15 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     private var rateControl = RateControl()
     private(set) var targetRate = StreamProfile().bitrate
-    func adapt(rtt: Double?, writtenFPS: Double?, writeMS: Double? = nil, performance: EncodedFrameGate.Snapshot) {
+    func adapt(
+        rtt: Double?, writtenFPS: Double?, writeMS: Double? = nil, queueMS: Double? = nil,
+        performance: EncodedFrameGate.Snapshot
+    ) {
         guard profile.adaptive else { return }
         let next = rateControl.target(
             base: profile.bitrate, current: targetRate, rtt: rtt, sent: performance.sentFPS,
             dropped: performance.droppedFPS, writtenFPS: writtenFPS, writeMS: writeMS,
-            frameMS: 1000 / Double(profile.fps))
+            frameMS: 1000 / Double(profile.fps), queueMS: queueMS)
         guard next != targetRate else { return }
         if let encoder,
             VTSessionSetProperty(encoder, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: next))

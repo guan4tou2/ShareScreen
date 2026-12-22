@@ -96,6 +96,12 @@ enum DiagnosticSummary {
             if let fps = app.networkSnapshot?.video_written_fps {
                 lines.append(String(format: "完成連線寫入：%.1f fps", fps))
             }
+            if let write = app.networkSnapshot?.video_write_ms {
+                lines.append(String(format: "每幀寫入：%.1f ms", write))
+            }
+            if let queue = app.networkSnapshot?.video_queue_ms {
+                lines.append(String(format: "影像排隊延遲：%.1f ms", queue))
+            }
             let perf = app.streamPerformance
             lines.append(
                 String(

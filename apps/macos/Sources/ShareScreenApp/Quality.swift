@@ -64,7 +64,8 @@ struct RateControl {
     private var bad = 0, good = 0
     mutating func target(
         base: Int, current: Int, rtt: Double?, sent: Double, dropped: Double,
-        writtenFPS: Double? = nil, writeMS: Double? = nil, frameMS: Double = 1000.0 / 30
+        writtenFPS: Double? = nil, writeMS: Double? = nil, frameMS: Double = 1000.0 / 30,
+        queueMS: Double? = nil
     ) -> Int {
         guard sent + dropped >= 5 else {
             bad = 0
@@ -81,8 +82,14 @@ struct RateControl {
         // Writes that block for half a frame mean the socket buffer is full: the link is
         // slower than the bitrate. This shows before frames are lost or RTT climbs.
         let write = writeMS ?? 0
-        bad = delivery < 0.75 || loss > 0.12 || (rtt ?? 0) > 80 || write > frameMS / 2 ? bad + 1 : 0
-        good = delivery >= 0.90 && loss < 0.025 && (rtt ?? 0) < 40 && write < frameMS / 4 ? good + 1 : 0
+        // Queueing delay measured from the receiver's arrival times: frames waiting in buffers
+        // or Wi-Fi retries. 30 ms is about two frames at 60 fps and is felt as lag.
+        let queue = queueMS ?? 0
+        bad =
+            delivery < 0.75 || loss > 0.12 || (rtt ?? 0) > 80 || write > frameMS / 2 || queue > 30 ? bad + 1 : 0
+        good =
+            delivery >= 0.90 && loss < 0.025 && (rtt ?? 0) < 40 && write < frameMS / 4 && queue < 10
+            ? good + 1 : 0
         if bad >= 3 {
             bad = 0
             return max(base / 4, current * 3 / 4)

@@ -615,6 +615,7 @@ fn apply_payload(
                     network,
                     video_stats: inner.video.receiver_stats(),
                     input_stats: inner.diagnostics.input_stats(),
+                    video_arrivals: inner.diagnostics.take_arrivals(),
                 })
                 .map_err(|e| e.to_string())
         }
@@ -623,6 +624,7 @@ fn apply_payload(
             network,
             video_stats,
             input_stats,
+            video_arrivals,
         } => {
             if !role_client || !inner.diagnostics.enabled.load(Ordering::SeqCst) {
                 return Err("unexpected-link-pong".into());
@@ -632,7 +634,7 @@ fn apply_payload(
             }
             inner
                 .diagnostics
-                .pong_full(token, network, video_stats, input_stats)
+                .pong_full(token, network, video_stats, input_stats, video_arrivals)
         }
         ControlMsg::Heartbeat { .. } => Ok(()),
         ControlMsg::Input(event) => {

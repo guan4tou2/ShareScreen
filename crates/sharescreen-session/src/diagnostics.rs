@@ -31,6 +31,8 @@ struct Data {
     input_samples: VecDeque<(Instant, u32)>,
     /// Time to hand each video frame to the socket, in microseconds, over the last two seconds.
     video_writes: VecDeque<(Instant, u32)>,
+    arrivals: crate::queue_delay::Arrivals,
+    queue: crate::queue_delay::QueueEstimator,
 }
 impl Diagnostics {
     pub fn configure(&self, enabled: bool, inventory: Option<NetworkInventory>) {
@@ -66,7 +68,7 @@ impl Diagnostics {
         network: Option<NetworkInventory>,
         video: Option<sharescreen_protocol::VideoStats>,
     ) -> Result<(), String> {
-        self.pong_full(token, network, video, None)
+        self.pong_full(token, network, video, None, None)
     }
     pub fn pong_full(
         &self,
@@ -74,8 +76,13 @@ impl Diagnostics {
         network: Option<NetworkInventory>,
         video: Option<sharescreen_protocol::VideoStats>,
         input: Option<sharescreen_protocol::InputStats>,
+        arrivals: Option<sharescreen_protocol::VideoArrivals>,
     ) -> Result<(), String> {
         let mut data = self.data.lock().unwrap();
+        // Arrival times stay valid even when the pong itself is late.
+        if let Some(arrivals) = arrivals {
+            data.queue.record_arrivals(&arrivals, Instant::now());
+        }
         if let Some((sent, t)) = data.pending {
             if sent == token {
                 data.pending = None;
@@ -156,6 +163,26 @@ impl Diagnostics {
             data.video.push_back((Instant::now(), bytes as u64, 1));
         }
     }
+    /// Receiver: a video frame finished arriving.
+    pub fn record_arrival(&self, stream: u64, frame: u64) {
+        self.data
+            .lock()
+            .unwrap()
+            .arrivals
+            .record(stream, frame, Instant::now());
+    }
+    /// Receiver: arrival times since the last report, for the next pong.
+    pub fn take_arrivals(&self) -> Option<sharescreen_protocol::VideoArrivals> {
+        self.data.lock().unwrap().arrivals.take()
+    }
+    /// Sender: a video frame is about to be written.
+    pub fn record_send(&self, stream: u64, frame: u64) {
+        self.data
+            .lock()
+            .unwrap()
+            .queue
+            .record_send(stream, frame, Instant::now());
+    }
     pub fn record_video_write(&self, took: Duration) {
         let mut data = self.data.lock().unwrap();
         while data
@@ -200,7 +227,7 @@ impl Diagnostics {
                 / 1_000_000.0
                 / t.elapsed().as_secs_f64().clamp(1.0, 2.0)
         });
-        serde_json::json!({"supported":self.enabled.load(Ordering::SeqCst),"local_endpoint":data.local.map(|a|a.to_string()),"peer_endpoint":data.peer.map(|a|a.to_string()),"rtt_ms":rtt.map(|(ms,_)|ms),"rtt_age_ms":data.rtt.map(|(_,t)|t.elapsed().as_millis() as u64),"remote":data.inventory.as_ref().map(|(i,_)|i),"report_age_ms":data.inventory.as_ref().map(|(_,t)|t.elapsed().as_millis() as u64),"video_written_fps":fps,"video_mbps":mbps,"video_write_ms":Self::video_write_ms(&data),"receiver":data.receiver.as_ref().filter(|(_,t)|t.elapsed()<Duration::from_secs(3)).map(|(v,_)|v),"input":data.input.as_ref().filter(|(_,t)|t.elapsed()<Duration::from_secs(3)).map(|(v,_)|v)})
+        serde_json::json!({"supported":self.enabled.load(Ordering::SeqCst),"local_endpoint":data.local.map(|a|a.to_string()),"peer_endpoint":data.peer.map(|a|a.to_string()),"rtt_ms":rtt.map(|(ms,_)|ms),"rtt_age_ms":data.rtt.map(|(_,t)|t.elapsed().as_millis() as u64),"remote":data.inventory.as_ref().map(|(i,_)|i),"report_age_ms":data.inventory.as_ref().map(|(_,t)|t.elapsed().as_millis() as u64),"video_written_fps":fps,"video_mbps":mbps,"video_write_ms":Self::video_write_ms(&data),"video_queue_ms":data.queue.queue_ms(Instant::now()),"receiver":data.receiver.as_ref().filter(|(_,t)|t.elapsed()<Duration::from_secs(3)).map(|(v,_)|v),"input":data.input.as_ref().filter(|(_,t)|t.elapsed()<Duration::from_secs(3)).map(|(v,_)|v)})
     }
 }
 #[cfg(test)]
@@ -219,10 +246,12 @@ mod tests {
         let client = Diagnostics::default();
         let token = client.ping().unwrap();
         client
-            .pong_full(token + 1, None, None, Some(sample.clone()))
+            .pong_full(token + 1, None, None, Some(sample.clone()), None)
             .unwrap();
         assert!(client.snapshot()["input"].is_null());
-        client.pong_full(token, None, None, Some(sample)).unwrap();
+        client
+            .pong_full(token, None, None, Some(sample), None)
+            .unwrap();
         assert_eq!(client.snapshot()["input"]["mean_us"], 400);
         client.data.lock().unwrap().input.as_mut().unwrap().1 =
             Instant::now() - Duration::from_secs(4);
@@ -242,6 +271,7 @@ mod tests {
                     mean_us: 5000,
                     max_us: 10,
                 }),
+                None,
             )
             .unwrap();
         assert!(client.snapshot()["input"].is_null());

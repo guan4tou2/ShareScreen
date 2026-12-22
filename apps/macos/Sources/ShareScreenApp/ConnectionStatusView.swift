@@ -62,6 +62,9 @@ struct ConnectionStatusView: View {
                             if let write = snapshot.video_write_ms {
                                 Text("影像寫入連線：每幀 \(write,specifier:"%.1f") ms")
                             }
+                            if let queue = snapshot.video_queue_ms {
+                                Text("影像排隊延遲：\(queue,specifier:"%.1f") ms")
+                            }
                             if app.wirelessRoute {
                                 Text(Self.wirelessAdvice).font(.caption).foregroundStyle(.secondary)
                             }

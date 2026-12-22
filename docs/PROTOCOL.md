@@ -130,6 +130,8 @@ VideoStats 為可省略數字量測：stream_id、received_fps_milli／painted_f
 
 `link-pong.body.input_stats` is optional: successful inbound mouse-move handling sample count (1–512), mean/max microseconds (mean ≤ max ≤ 2,000,000). Bounded last-two-second samples include protocol/trust/guard/native injection, no coordinates or key data. Measurements bind to a matching pending probe and expire after three seconds. No changes to sequence, nonce, trust checks, input order or queue limits.
 
+`link-pong.body.video_arrivals` is optional (0.15): `{stream_id:u64, frames:[[frame_id,u64 µs],…]}`, at most 90 entries. The receiver lists frames that finished arriving since the previous pong, timed on its own monotonic clock from the stream's first frame. The sender pairs each id with the time it started writing that frame; arrival minus send carries a constant clock offset, so the sender reports the median of the last second above the ten-second minimum as `video_queue_ms`. Older peers ignore the field and never send it; the sender then reports no queue. Reports for another stream are ignored.
+
 ## 剪貼簿文字（0.9.1）
 
 Agent（Windows）能共用剪貼簿時，在 Capabilities 加上 `clipboard_text: true`。舊版 Agent 沒有這個欄位，Controller 視為不支援，不送出任何剪貼簿訊息。協定版本不變。
