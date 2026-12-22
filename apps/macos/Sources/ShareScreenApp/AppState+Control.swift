@@ -47,6 +47,10 @@ extension AppState {
                 physicalDisplays: Dictionary(uniqueKeysWithValues: physical.map { ($0.block.id, $0.displayID) }),
                 virtualDisplayID: videoPhase == "active" ? displayStream.displayID : 0)
             controlling = true
+            // Control pauses whenever another Mac app is frontmost while the pointer is on the
+            // other computer. Starting from the menu bar or automatically leaves ShareScreen in
+            // the background, so the first crossing would pause at once.
+            NSApplication.shared.activate(ignoringOtherApps: true)
             connectionMessage = "控制已啟用；游標跨入 Windows 即可操作。Ctrl＋Option＋Escape 停止"
         } catch {
             controlling = false
