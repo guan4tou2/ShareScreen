@@ -62,7 +62,8 @@ static HFONT font,head,big,title; // 一般／小標（粗體）／配對碼大�
 // 視窗>>>可在 760x620 邏輯最小值到 800x640 之間自由調整，裁切風險由最小追蹤尺寸擋下。
 // zone 1 的控制項排在配對／進階區塊下方，區塊收合時整組上移（見 block_shift）。
 struct Placed{HWND c;int x,y,w,h,bottom,zone;};static std::vector<Placed> placements;static int S(int v){return MulDiv(v,(int)dpi,96);}
-static HWND state_label,next_label,summary_label,btn_start,btn_text,btn_stop,btn_refresh,startup,notice,hint_label,pair_title;
+// page_title names the open page, like the Mac header; state_label below it says what the connection is doing.
+static HWND page_title,state_label,next_label,summary_label,btn_start,btn_text,btn_stop,btn_refresh,startup,notice,hint_label,pair_title;
 static HWND fingerprint,certificate,path_edit,peer_edit,confirmed,btn_trust,peers,btn_copy,btn_export,btn_choose,btn_revoke;
 static HWND pair_code_edit,btn_pair_show,btn_pair_cancel,pair_peer_label,pair_status_label,pair_detail_label,pair_allow,pair_deny,view_toggle,diag_edit;
 static HWND details,btn_install,btn_uninstall,btn_close,btn_launch;
@@ -168,7 +169,7 @@ static void update_fonts(){HWND w=window;if(!w)return;HDC dc=GetDC(w);int unit=d
     auto nf=mk(10,FW_NORMAL),nh=mk(10,FW_SEMIBOLD),nb=mk(30,FW_BOLD),nt=mk(15,FW_SEMIBOLD);
     if(font)DeleteObject(font);if(head)DeleteObject(head);if(big)DeleteObject(big);if(title)DeleteObject(title);
     font=nf;head=nh;big=nb;title=nt;
-    for(auto&p:placements){WPARAM f=(WPARAM)font;if(p.c==pair_code_edit)f=(WPARAM)big;else if(p.c==state_label)f=(WPARAM)title;else if(p.c==pair_title||p.c==sectionTitle||p.c==sectionInput||p.c==sectionFiles||p.c==diagTitle||p.c==sectionDisplay)f=(WPARAM)head;SendMessageW(p.c,WM_SETFONT,f,TRUE);}
+    for(auto&p:placements){WPARAM f=(WPARAM)font;if(p.c==pair_code_edit)f=(WPARAM)big;else if(p.c==(setup?state_label:page_title))f=(WPARAM)title;else if(p.c==pair_title||p.c==sectionTitle||p.c==sectionInput||p.c==sectionFiles||p.c==diagTitle||p.c==sectionDisplay)f=(WPARAM)head;SendMessageW(p.c,WM_SETFONT,f,TRUE);}
 }
 // Shared header and emergency controls stay available on every page.
 static int page=0;
@@ -391,7 +392,8 @@ static void relayout(){
         bool settingsItem=false;
         if(!setup){
             const int id=GetDlgCtrlID(p.c);
-            if(p.c==state_label){y=S(9);width=S(312);}
+            if(p.c==page_title){y=S(9);width=S(312);}
+            if(p.c==state_label){y=S(42);height=S(18);width=S(312);}
             if(p.c==next_label){y=S(60);height=S(34);}
             if(p.c==detail_button&&session_busy){x=S(438);width=S(114);}
             if(id==34||id==35){x=S(id==34?20:386);y=S(180);width=S(354);height=S(WorkspaceUI::cardHeight);}
@@ -500,6 +502,8 @@ static void apply_view(){
     outbound=page==0&&!workspace_live&&!receive_selected&&!can_send; if(page!=2||pairing_open)advanced=false; diag=page==4;
     auto show=[](HWND c,bool yes){ShowWindow(c,yes?SW_SHOWNA:SW_HIDE);};
     for(auto c:pages)InvalidateRect(c,nullptr,TRUE);
+    {const wchar_t* names[]={WorkspaceUI::home,WorkspaceUI::displays,WorkspaceUI::devices,WorkspaceUI::settings,WorkspaceUI::diagnostics};
+     if(page>=0&&page<5)SetWindowTextW(page_title,names[page]);}
     for(auto c:roles){show(c,page==0&&!workspace_live);InvalidateRect(c,nullptr,TRUE);}
     const bool host=page==0&&receive_selected&&!workspace_live;
     for(auto c:{btn_start,btn_text,btn_refresh,home_pair})show(c,host);
@@ -962,7 +966,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             ShowWindow(btn_launch,SW_HIDE);
             refresh();return 0;
         }
-        control(L"STATIC",L"ShareScreen",0,20,42,220,17,0,SS_NOPREFIX);
+        page_title=control(L"STATIC",WorkspaceUI::home,0,20,9,312,32,0,SS_NOPREFIX);SendMessageW(page_title,WM_SETFONT,(WPARAM)title,TRUE);
+        SendMessageW(state_label,WM_SETFONT,(WPARAM)font,TRUE);
         badge=control(L"STATIC",WorkspaceUI::linkNone,54,338,16,90,28,0,SS_OWNERDRAW);
         heroView=control(L"STATIC",L"",95,0,HERO_TOP,400,HERO_HEIGHT,0,SS_OWNERDRAW|SS_NOPREFIX);
         SetWindowTextW(heroView,heroText().c_str());
