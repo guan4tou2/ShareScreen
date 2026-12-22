@@ -32,9 +32,10 @@ struct StreamProfile: Codable, Equatable {
     }
     var width: Int { height * 16 / 9 }
     /// Frames between forced key frames. Ordered (low-latency) streams run over TCP and lose no
-    /// frames, so a key frame is only a safety refresh: every 10 s instead of every second keeps
-    /// the large key-frame bursts from causing a stall each second on Wi-Fi.
-    var keyFrameInterval: Int { inter == true ? fps * 10 : 1 }
+    /// frames, but a receiver that resets its decoder (the Windows GPU-to-software fallback) can
+    /// show a picture again only from the next key frame, and it cannot ask for one. Every 2 s
+    /// halves the key-frame bursts of the old 1 s interval and bounds that freeze to 2 s.
+    var keyFrameInterval: Int { inter == true ? fps * 2 : 1 }
     /// Over Wi-Fi the extended desktop is limited to 1080p: 1440p and 4K need 26 to 216 Mbps,
     /// more than a shared Wi-Fi link holds steadily.
     func limited(wireless: Bool) -> Self {

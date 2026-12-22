@@ -249,8 +249,12 @@ pub struct VideoArrivals {
 impl VideoArrivals {
     /// Most frames one report carries: a second and a half at 60 fps.
     pub const LIMIT: usize = 90;
+    /// Latest arrival time accepted: a week of streaming, far below any arithmetic overflow.
+    pub const MAX_US: u64 = 7 * 24 * 3600 * 1_000_000;
     pub fn valid(&self) -> bool {
-        self.stream_id != 0 && self.frames.len() <= Self::LIMIT
+        self.stream_id != 0
+            && self.frames.len() <= Self::LIMIT
+            && self.frames.iter().all(|[_, us]| *us <= Self::MAX_US)
     }
 }
 

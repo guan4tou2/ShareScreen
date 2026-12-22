@@ -3,7 +3,9 @@ import SwiftUI
 
 /// 鍵鼠控制的啟停，以及除錯用的游標軌跡錄製。
 extension AppState {
-    func startControl() {
+    /// `activate`: the person started control here, so ShareScreen comes to the front. Restarts
+    /// after a mode change pass false: the person may be working on the other computer.
+    func startControl(activate: Bool = true) {
         guard !clipboardOnly, sessionRoles?.send_input != false else { return }
         resumeAvailable = false
         refreshPermissions()
@@ -47,11 +49,11 @@ extension AppState {
                 physicalDisplays: Dictionary(uniqueKeysWithValues: physical.map { ($0.block.id, $0.displayID) }),
                 virtualDisplayID: videoPhase == "active" ? displayStream.displayID : 0)
             controlling = true
-            if rememberWorkspaceAccess { setWorkspaceAccess(true) }
+            if rememberWorkspaceAccess && !allowWindowsModes { setWorkspaceAccess(true) }
             // Control pauses whenever another Mac app is frontmost while the pointer is on the
             // other computer. Starting from the menu bar or automatically leaves ShareScreen in
             // the background, so the first crossing would pause at once.
-            NSApplication.shared.activate(ignoringOtherApps: true)
+            if activate { NSApplication.shared.activate(ignoringOtherApps: true) }
             connectionMessage = "控制已啟用；游標跨入 Windows 即可操作。Ctrl＋Option＋Escape 停止"
         } catch {
             controlling = false
@@ -130,9 +132,13 @@ extension AppState {
     }
     /// Saves the choice for this device and applies it now when control is running.
     func setRememberedWorkspaceAccess(_ enabled: Bool) {
+        if controlling && allowWindowsModes != enabled {
+            setWorkspaceAccess(enabled)
+            // The grant failed now; keep the earlier choice so the switch and the setting agree.
+            if enabled && !allowWindowsModes { return }
+        }
         rememberWorkspaceAccess = enabled
         saveConnectionSettings()
-        if controlling && allowWindowsModes != enabled { setWorkspaceAccess(enabled) }
     }
     func setWorkspaceAccess(_ enabled: Bool) {
         if !enabled {

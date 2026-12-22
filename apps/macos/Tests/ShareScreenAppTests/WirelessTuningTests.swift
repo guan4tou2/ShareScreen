@@ -25,8 +25,8 @@ final class WirelessTuningTests: XCTestCase {
         XCTAssertEqual(current, 9_600_000)
     }
 
-    func testOrderedStreamsRefreshEveryTenSecondsAndIndependentFramesStayAllKey() {
-        XCTAssertEqual(StreamProfile(fps: 60, inter: true).keyFrameInterval, 600)
+    func testOrderedStreamsRefreshEveryTwoSecondsAndIndependentFramesStayAllKey() {
+        XCTAssertEqual(StreamProfile(fps: 60, inter: true).keyFrameInterval, 120)
         XCTAssertEqual(StreamProfile(fps: 30, inter: false).keyFrameInterval, 1)
     }
 

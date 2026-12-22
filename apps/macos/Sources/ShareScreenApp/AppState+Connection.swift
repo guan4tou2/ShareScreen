@@ -144,8 +144,9 @@ extension AppState {
                         layout.commit()
                         statusMessage = "已恢復原本的螢幕排列"
                         resumeAvailable = true
-                    } else if Self.appliesDefaultLayout(
-                        saved: deviceProfiles[expectedFingerprint]?.layout, working: layout.working, demo: demoMode)
+                    } else if previousState != "connected",
+                        Self.appliesDefaultLayout(
+                            saved: deviceProfiles[expectedFingerprint]?.layout, working: layout.working, demo: demoMode)
                     {
                         apply()
                         if layout.working == layout.baseline {

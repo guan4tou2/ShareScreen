@@ -171,7 +171,7 @@ extension AppState {
             videoPhase = "active"
             videoMessage = "所選螢幕已顯示延伸桌面"
             startCursorOverlay(enabled: snapshot.cursor_overlay == true)
-            startControl()
+            startControl(activate: false)
             if controlling { restoreModePointer() }
             if !controlling {
                 stopMacMode(resumeControl: false)
@@ -219,7 +219,7 @@ extension AppState {
                     clearWorkspaceAccess()
                 }
             } else if resume {
-                startControl()
+                startControl(activate: false)
                 restoreModePointer()
             } else {
                 clearWorkspaceAccess()

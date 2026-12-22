@@ -57,6 +57,8 @@ extension AppState {
         if !clipboardAnnounced {
             // Once per connection. Start from now: nothing copied earlier is shared.
             clipboardAnnounced = true
+            // Every new session, reconnects included, asks for images again.
+            imagesRequested = false
             _ = session.clipboardEnable(clipboardSync)
             clipboard.reset()
         }
