@@ -1,6 +1,9 @@
 import SwiftUI
 
 struct ConnectionStatusView: View {
+    /// Shown while the session runs over Wi-Fi on either computer.
+    static let wirelessAdvice =
+        "目前經由 Wi-Fi 連線。畫面或游標不順時，可改用線材直連；Mac 關閉 AirDrop 可減少 Wi-Fi 延遲突波，Windows 可在 Wi-Fi 介面卡的電源管理關閉省電。"
     @ObservedObject var app: AppState
     @State var section = 0
     @State private var refreshID: UInt = 0
@@ -56,6 +59,12 @@ struct ConnectionStatusView: View {
                             }
                             if let fps = snapshot.video_written_fps { Text("完成連線寫入：\(fps,specifier:"%.1f") fps") }
                             if let rate = snapshot.video_mbps { Text("近期送出影像：\(rate,specifier:"%.1f") Mbps") }
+                            if let write = snapshot.video_write_ms {
+                                Text("影像寫入連線：每幀 \(write,specifier:"%.1f") ms")
+                            }
+                            if app.wirelessRoute {
+                                Text(Self.wirelessAdvice).font(.caption).foregroundStyle(.secondary)
+                            }
                             Text("延遲是加密訊息的往返時間；影像速率不是線材最高速度。").font(.caption).foregroundStyle(.secondary)
                         }
                         Toggle("自動選擇已配對連線（有線優先，Wi-Fi 備援）", isOn: $app.automaticConnection)
