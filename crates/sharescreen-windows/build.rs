@@ -1,5 +1,9 @@
 fn main() {
-    let version_file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../VERSION");
+    println!("cargo:rerun-if-changed=native/avc_encoder.hpp");
+    let version_file = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"),
+    )
+    .join("../../VERSION");
     let app_version = std::fs::read_to_string(&version_file).unwrap();
     let app_version = app_version.trim();
     assert!(
@@ -115,6 +119,7 @@ fn main() {
             )
             .static_crt(true)
             .file("native/controller.cpp")
+            .file("native/capture.cpp")
             .file("native/receiver.cpp")
             .file("native/manager.cpp")
             .flag_if_supported("-fno-exceptions")
@@ -124,8 +129,12 @@ fn main() {
             "mfplat",
             "mfuuid",
             "ole32",
+            "windowscodecs",
             "user32",
             "gdi32",
+            "gdiplus",
+            "oleacc",
+            "oleaut32",
             "d3d11",
             "d2d1",
             "dxgi",
@@ -139,7 +148,10 @@ fn main() {
             println!("cargo:rustc-link-lib={lib}");
         }
     }
+    println!("cargo:rerun-if-changed=native/workspace_ui.hpp");
+    println!("cargo:rerun-if-changed=native/input_options.hpp");
     println!("cargo:rerun-if-changed=native/controller.cpp");
+    println!("cargo:rerun-if-changed=native/capture.cpp");
     println!("cargo:rerun-if-changed=native/edge_route.hpp");
     println!("cargo:rerun-if-changed=native/role_switch.hpp");
     println!("cargo:rerun-if-changed=native/receiver.cpp");
@@ -148,6 +160,6 @@ fn main() {
     println!("cargo:rerun-if-changed=native/aspect_fit.hpp");
     println!("cargo:rerun-if-changed=native/cursor_overlay.hpp");
     println!("cargo:rerun-if-changed=native/manager.cpp");
-    println!("cargo:rerun-if-changed=native/edge_route.hpp");
-    println!("cargo:rerun-if-changed=native/role_switch.hpp");
+    println!("cargo:rerun-if-changed=native/layout_editor.hpp");
+    println!("cargo:rerun-if-changed=native/covered_window.hpp");
 }

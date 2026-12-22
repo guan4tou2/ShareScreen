@@ -27,7 +27,7 @@ pub fn summary(context: Context<'_>) -> String {
         format!(
             "配對：{}",
             if context.paired {
-                "已記住 Mac"
+                "已記住對方"
             } else {
                 "未配對"
             }
@@ -56,11 +56,11 @@ pub fn summary(context: Context<'_>) -> String {
                 "尚未啟動共享"
             } else {
                 match context.connection {
-                    Connection::Waiting => "等待 Mac",
-                    Connection::Windows => "已連線 · Windows 模式",
-                    Connection::Reverse => "已連線 · Windows 主控 Mac",
-                    Connection::TextOnly => "已連線 · 僅剪貼簿",
-                    Connection::MacExtended => "已連線 · Mac 延伸模式",
+                    Connection::Waiting => "等待對方",
+                    Connection::Windows => "已連線，各自顯示",
+                    Connection::Reverse => "已連線，本機主控",
+                    Connection::TextOnly => "已連線，僅剪貼簿",
+                    Connection::MacExtended => "已連線，延伸桌面",
                     Connection::Unknown => "狀態未確認",
                 }
             }

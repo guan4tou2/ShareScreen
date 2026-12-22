@@ -103,7 +103,7 @@ pub fn inventory(listeners: &[SocketAddr]) -> NetworkInventory {
             let name = if description.is_empty() {
                 friendly
             } else {
-                format!("{friendly} · {description}")
+                format!("{friendly}（{description}）")
                     .chars()
                     .take(64)
                     .collect()

@@ -5,6 +5,7 @@ pub mod clipboard;
 #[cfg(windows)]
 pub mod controller;
 pub mod diagnostics;
+pub mod state;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentError {
@@ -239,12 +240,16 @@ mod platform {
             let _ = self.release_all();
         }
     }
+    /// Win32 calls this during EnumDisplayMonitors; a panic must not unwind into Win32.
     unsafe extern "system" fn monitor_proc(
         monitor: HMONITOR,
-        _: HDC,
-        _: *mut RECT,
+        hdc: HDC,
+        rect: *mut RECT,
         data: LPARAM,
     ) -> i32 {
+        sharescreen_session::ffi::guard(|| 0, || unsafe { add_monitor(monitor, hdc, rect, data) })
+    }
+    unsafe fn add_monitor(monitor: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> i32 {
         let out = &mut *(data as *mut Vec<Display>);
         let mut info: MONITORINFOEXW = std::mem::zeroed();
         info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
@@ -425,6 +430,8 @@ pub fn detect_monitors() -> Result<Vec<sharescreen_protocol::MonitorInfo>, Agent
                     connector: if valid {
                         match connector {
                             5 => Some("HDMI"),
+                            16 => Some("Indirect Wired"),
+                            17 => Some("Indirect Virtual"),
                             10 => Some("DisplayPort"),
                             4 => Some("DVI"),
                             0 => Some("VGA"),

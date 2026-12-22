@@ -15,6 +15,7 @@ unsafe extern "C" {
         error: *mut std::ffi::c_char,
         capacity: usize,
     ) -> *mut std::ffi::c_void;
+    fn ss_receiver_writable(handle: *mut std::ffi::c_void) -> i32;
     fn ss_receiver_submit(
         handle: *mut std::ffi::c_void,
         data: *const u8,
@@ -76,6 +77,11 @@ impl VideoBackend for NativeReceiver {
         }
         *guard = Some(handle as usize);
         Ok(())
+    }
+    fn accepts_next(&self) -> bool {
+        self.0.lock().is_ok_and(|guard| {
+            guard.is_some_and(|handle| unsafe { ss_receiver_writable(handle as *mut _) != 0 })
+        })
     }
     fn submit(&self, packet: &Packet) -> Result<(), String> {
         let guard = self.0.lock().map_err(|_| "receiver lock poisoned")?;

@@ -1,209 +1,363 @@
-//! DNS-SD advertisement for the explicitly started Agent. TXT is a hint, never trust.
+//! DNS-SD advertisement and lookup through mdns-sd. TXT is a hint, never trust:
+//! only the TLS pin authorizes the selected peer.
+use mdns_sd::{IfKind, ResolvedService, ServiceDaemon, ServiceInfo};
 use std::net::Ipv4Addr;
-const SERVICE: &str = "_sharescreen._tcp.local";
-fn name(out: &mut Vec<u8>, s: &str) {
-    for label in s.split('.') {
-        out.push(label.len() as u8);
-        out.extend_from_slice(label.as_bytes());
-    }
-    out.push(0);
+
+pub const SERVICE: &str = "_sharescreen._tcp.local.";
+pub const PORT: u16 = 53001;
+
+fn valid_fingerprint(fp: &str) -> bool {
+    fp.len() == 64 && fp.bytes().all(|c| c.is_ascii_hexdigit())
 }
-fn rr(out: &mut Vec<u8>, owner: &str, kind: u16, ttl: u32, data: &[u8], unique: bool) {
-    name(out, owner);
-    out.extend_from_slice(&kind.to_be_bytes());
-    out.extend_from_slice(&(if unique { 0x8001u16 } else { 1u16 }).to_be_bytes());
-    out.extend_from_slice(&ttl.to_be_bytes());
-    out.extend_from_slice(&(data.len() as u16).to_be_bytes());
-    out.extend_from_slice(data);
-}
-pub fn announcement(
-    fingerprint: &str,
-    addresses: &[Ipv4Addr],
-    port: u16,
-    ttl: u32,
-) -> Option<Vec<u8>> {
-    if fingerprint.len() != 64
-        || !fingerprint.bytes().all(|c| c.is_ascii_hexdigit())
-        || addresses.is_empty()
-        || addresses.len() > 8
-        || port == 0
-    {
+
+/// The record set this Agent publishes. Names match what earlier releases sent,
+/// so older Macs keep listing the device the same way.
+pub fn service(fingerprint: &str, addresses: &[Ipv4Addr], port: u16) -> Option<ServiceInfo> {
+    if !valid_fingerprint(fingerprint) || addresses.is_empty() || addresses.len() > 8 || port == 0 {
         return None;
     }
-    let instance = format!("ShareScreen-{}.{}", &fingerprint[..12], SERVICE);
-    let host = format!("ss-{}.local", &fingerprint[..12]);
-    let mut out = vec![0, 0, 0x84, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    out[7] = (3 + addresses.len()) as u8;
-    let mut ptr = Vec::new();
-    name(&mut ptr, &instance);
-    rr(&mut out, SERVICE, 12, ttl, &ptr, false);
-    let mut srv = vec![0, 0, 0, 0];
-    srv.extend_from_slice(&port.to_be_bytes());
-    name(&mut srv, &host);
-    rr(&mut out, &instance, 33, ttl, &srv, true);
-    let txt = format!("fp={fingerprint}");
-    let mut data = vec![txt.len() as u8];
-    data.extend_from_slice(txt.as_bytes());
-    data.push(6);
-    data.extend_from_slice(b"pv=0.1");
-    rr(&mut out, &instance, 16, ttl, &data, true);
-    for ip in addresses {
-        rr(&mut out, &host, 1, ttl, &ip.octets(), true);
-    }
-    Some(out)
+    let short = &fingerprint[..12];
+    // "os" is an OS hint for the device list before connecting; Hello confirms it after TLS.
+    let txt = [("fp", fingerprint), ("pv", "0.1"), ("os", "windows")];
+    ServiceInfo::new(
+        SERVICE,
+        &format!("ShareScreen-{short}"),
+        &format!("ss-{short}.local."),
+        &addresses
+            .iter()
+            .map(|ip| std::net::IpAddr::V4(*ip))
+            .collect::<Vec<_>>()[..],
+        port,
+        &txt[..],
+    )
+    .ok()
 }
-fn dns_name(packet: &[u8], cursor: &mut usize, depth: u8) -> Option<String> {
-    if depth > 8 {
-        return None;
+
+/// Addresses of a resolved peer that may carry the session for `fp`: the TXT
+/// fingerprint must match, the port must be the control port, and only private or
+/// link-local IPv4 is used. A Mac pins its advertisement to one address with `ip=`.
+pub fn candidates(found: &ResolvedService, fp: &str) -> Vec<Ipv4Addr> {
+    let fingerprint = found.get_property_val_str("fp").unwrap_or_default();
+    if !valid_fingerprint(fp) || !fingerprint.eq_ignore_ascii_case(fp) || found.port != PORT {
+        return Vec::new();
     }
-    let mut parts = Vec::new();
-    let mut total = 0;
-    loop {
-        let n = *packet.get(*cursor)?;
-        *cursor += 1;
-        if n == 0 {
-            break;
-        }
-        if n & 0xc0 == 0xc0 {
-            let second = *packet.get(*cursor)?;
-            *cursor += 1;
-            let mut other = (((n & 0x3f) as usize) << 8) | second as usize;
-            parts.push(dns_name(packet, &mut other, depth + 1)?);
-            break;
-        }
-        if n > 63 {
-            return None;
-        }
-        let bytes = packet.get(*cursor..*cursor + n as usize)?;
-        *cursor += n as usize;
-        total += n as usize + 1;
-        if total > 255 {
-            return None;
-        }
-        parts.push(std::str::from_utf8(bytes).ok()?.to_ascii_lowercase());
-    }
-    let result = parts.join(".");
-    (result.len() <= 255).then_some(result)
+    let bound = found.get_property_val_str("ip").map(str::parse::<Ipv4Addr>);
+    let mut out: Vec<_> = found
+        .get_addresses_v4()
+        .into_iter()
+        .filter(|ip| ip.is_private() || ip.is_link_local())
+        .filter(|ip| match &bound {
+            Some(Ok(only)) => only == ip,
+            Some(Err(_)) => false,
+            None => true,
+        })
+        .collect();
+    out.sort();
+    out
 }
-pub fn relevant_query(packet: &[u8], fingerprint: &str) -> bool {
-    if packet.len() < 12 || packet.len() > 9000 || packet[2] & 0x80 != 0 || fingerprint.len() != 64
-    {
-        return false;
+
+/// A daemon that only uses the given local addresses' interfaces.
+fn daemon(local: &[Ipv4Addr]) -> Result<ServiceDaemon, String> {
+    let daemon = ServiceDaemon::new().map_err(|e| e.to_string())?;
+    daemon
+        .disable_interface(IfKind::All)
+        .map_err(|e| e.to_string())?;
+    for ip in local {
+        daemon
+            .enable_interface(IfKind::Addr((*ip).into()))
+            .map_err(|e| e.to_string())?;
     }
-    let count = u16::from_be_bytes([packet[4], packet[5]]) as usize;
-    if count > 32 {
-        return false;
-    }
-    let instance = format!("sharescreen-{}.{}", &fingerprint[..12], SERVICE);
-    let host = format!("ss-{}.local", &fingerprint[..12]);
-    let mut cursor = 12;
-    for _ in 0..count {
-        let Some(name) = dns_name(packet, &mut cursor, 0) else {
-            return false;
-        };
-        let Some(tail) = packet.get(cursor..cursor + 4) else {
-            return false;
-        };
-        cursor += 4;
-        let kind = u16::from_be_bytes([tail[0], tail[1]]);
-        let class = u16::from_be_bytes([tail[2], tail[3]]) & 0x7fff;
-        if class == 1
-            && (name == SERVICE || name == instance || name == host)
-            && [1, 12, 16, 33, 255].contains(&kind)
-        {
-            return true;
-        }
-    }
-    false
+    Ok(daemon)
 }
-#[cfg(windows)]
+
+/// Publishes until `stop` changes, then sends goodbye records.
 pub async fn advertise(
     fingerprint: String,
     addresses: Vec<Ipv4Addr>,
     mut stop: tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), String> {
-    use socket2::{Domain, Protocol, Socket, Type};
-    use std::{
-        net::{Ipv4Addr, SocketAddr},
-        time::{Duration, Instant},
-    };
-    let multicast = Ipv4Addr::new(224, 0, 0, 251);
-    let destination = SocketAddr::new(multicast.into(), 5353);
-    let listener =
-        Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).map_err(|e| e.to_string())?;
-    listener
-        .set_reuse_address(true)
-        .map_err(|e| e.to_string())?;
-    listener
-        .bind(&SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 5353).into())
-        .map_err(|e| e.to_string())?;
-    let mut senders = Vec::new();
-    for ip in &addresses {
-        listener
-            .join_multicast_v4(&multicast, ip)
-            .map_err(|e| e.to_string())?;
-        let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))
-            .map_err(|e| e.to_string())?;
-        socket.set_reuse_address(true).map_err(|e| e.to_string())?;
-        socket
-            .bind(&SocketAddr::new((*ip).into(), 5353).into())
-            .map_err(|e| e.to_string())?;
-        socket.set_multicast_if_v4(ip).map_err(|e| e.to_string())?;
-        socket
-            .set_multicast_ttl_v4(255)
-            .map_err(|e| e.to_string())?;
-        socket.set_nonblocking(true).map_err(|e| e.to_string())?;
-        senders.push(tokio::net::UdpSocket::from_std(socket.into()).map_err(|e| e.to_string())?);
+    let info = service(&fingerprint, &addresses, PORT).ok_or("invalid discovery inventory")?;
+    let fullname = info.get_fullname().to_owned();
+    let daemon = daemon(&addresses)?;
+    daemon.register(info).map_err(|e| e.to_string())?;
+    let _ = stop.changed().await;
+    if let Ok(done) = daemon.unregister(&fullname) {
+        let _ = done.recv_timeout(std::time::Duration::from_secs(1));
     }
-    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-    let listener = tokio::net::UdpSocket::from_std(listener.into()).map_err(|e| e.to_string())?;
-    let packet =
-        announcement(&fingerprint, &addresses, 53001, 120).ok_or("invalid discovery inventory")?;
-    let goodbye = announcement(&fingerprint, &addresses, 53001, 0).unwrap();
-    let mut timer = tokio::time::interval(Duration::from_secs(10));
-    let mut buf = [0u8; 9000];
-    let mut last = Instant::now() - Duration::from_secs(1);
-    loop {
-        let mut send = false;
-        tokio::select! {
-            _=stop.changed()=>{for socket in &senders{let _=socket.send_to(&goodbye,destination).await;}break;}
-            _=timer.tick()=>{send=true;}
-            received=listener.recv_from(&mut buf)=>{if let Ok((length,_))=received {send=relevant_query(&buf[..length],&fingerprint) && last.elapsed()>Duration::from_millis(250);}}
-        }
-        if send {
-            for socket in &senders {
-                socket
-                    .send_to(&packet, destination)
-                    .await
-                    .map_err(|e| e.to_string())?;
-            }
-            last = Instant::now();
-        }
-    }
+    let _ = daemon.shutdown();
     Ok(())
 }
+
+pub mod browse {
+    use super::*;
+    use mdns_sd::ServiceEvent;
+    use std::{
+        sync::atomic::{AtomicBool, Ordering},
+        time::{Duration, Instant},
+    };
+
+    pub const WAIT_SECS: u64 = 15;
+
+    /// Looks for `fp` on the given local addresses. A wired answer wins at once; a
+    /// Wi-Fi answer is kept until the current round ends in case a wired one follows.
+    pub fn find_on(
+        fp: &str,
+        local: &[Ipv4Addr],
+        wired: impl Fn(Ipv4Addr) -> bool,
+        cancel: &AtomicBool,
+        wait: Duration,
+    ) -> Option<Ipv4Addr> {
+        if local.is_empty() || !valid_fingerprint(fp) {
+            return None;
+        }
+        let daemon = daemon(local).ok()?;
+        let events = daemon.browse(SERVICE).ok()?;
+        let deadline = Instant::now() + wait;
+        let mut wifi: Option<(Ipv4Addr, Instant)> = None;
+        let found = loop {
+            if cancel.load(Ordering::Acquire) {
+                break None;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                break wifi.map(|(ip, _)| ip);
+            }
+            if let Some((ip, since)) = wifi {
+                if now.duration_since(since) > Duration::from_secs(1) {
+                    break Some(ip);
+                }
+            }
+            let Ok(event) = events.recv_timeout(Duration::from_millis(100)) else {
+                continue;
+            };
+            if let ServiceEvent::ServiceResolved(service) = event {
+                let addresses = candidates(&service, fp);
+                if let Some(ip) = addresses.iter().copied().find(|ip| wired(*ip)) {
+                    break Some(ip);
+                }
+                if wifi.is_none() {
+                    wifi = addresses.first().map(|ip| (*ip, now));
+                }
+            }
+        };
+        let _ = daemon.stop_browse(SERVICE);
+        let _ = daemon.shutdown();
+        found
+    }
+
+    #[cfg(windows)]
+    pub fn find(fp: &str, cancel: &AtomicBool) -> Option<Ipv4Addr> {
+        use std::net::IpAddr;
+        let report = crate::network::inventory(&[]);
+        let local: Vec<Ipv4Addr> = crate::network::automatic_addresses(&report, 0)
+            .into_iter()
+            .filter_map(|a| match a.ip() {
+                IpAddr::V4(ip) => Some(ip),
+                IpAddr::V6(_) => None,
+            })
+            .collect();
+        // A peer is "wired" when it shares a /24 with a non-Wi-Fi adapter, or is
+        // link-local (USB4 and Thunderbolt direct links).
+        let wired_local: Vec<Ipv4Addr> = report
+            .adapters
+            .iter()
+            .filter(|a| a.kind != "wifi")
+            .flat_map(|a| a.addresses.iter().filter_map(|s| s.parse().ok()))
+            .collect();
+        let wired = |peer: Ipv4Addr| {
+            peer.is_link_local()
+                || wired_local
+                    .iter()
+                    .any(|l: &Ipv4Addr| l.octets()[..3] == peer.octets()[..3])
+        };
+        find_on(fp, &local, wired, cancel, Duration::from_secs(WAIT_SECS))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn valid_records_and_malformed_queries() {
+    fn publishes_the_same_names_and_hints_as_before() {
         let fp = "a".repeat(64);
-        let bytes = announcement(&fp, &[Ipv4Addr::new(192, 168, 1, 2)], 53001, 120).unwrap();
-        assert_eq!(&bytes[..8], &[0, 0, 0x84, 0, 0, 0, 0, 4]);
-        assert!(bytes
-            .windows(67)
-            .any(|s| s == format!("fp={fp}").as_bytes()));
-        let mut query = vec![0; 12];
-        query[5] = 1;
-        name(&mut query, SERVICE);
-        query.extend_from_slice(&[0, 12, 0, 1]);
-        assert!(relevant_query(&query, &fp));
-        query.truncate(query.len() - 1);
-        assert!(!relevant_query(&query, &fp));
-        let mut looping = vec![0; 12];
-        looping[5] = 1;
-        looping.extend_from_slice(&[0xc0, 12, 0, 12, 0, 1]);
-        assert!(!relevant_query(&looping, &fp));
-        assert!(announcement("bad", &[Ipv4Addr::LOCALHOST], 0, 1).is_none());
+        let info = service(&fp, &[Ipv4Addr::new(192, 168, 1, 2)], PORT).unwrap();
+        assert_eq!(
+            info.get_fullname(),
+            "ShareScreen-aaaaaaaaaaaa._sharescreen._tcp.local."
+        );
+        assert_eq!(info.get_hostname(), "ss-aaaaaaaaaaaa.local.");
+        assert_eq!(info.get_property_val_str("fp"), Some(fp.as_str()));
+        assert_eq!(info.get_property_val_str("os"), Some("windows"));
+        assert_eq!(info.get_property_val_str("pv"), Some("0.1"));
+        assert!(service("bad", &[Ipv4Addr::LOCALHOST], PORT).is_none());
+        assert!(service(&fp, &[], PORT).is_none());
+        assert!(service(&fp, &[Ipv4Addr::new(10, 0, 0, 1); 9], PORT).is_none());
+        assert!(service(&fp, &[Ipv4Addr::new(10, 0, 0, 1)], 0).is_none());
+    }
+
+    fn resolved(txt: &[(&str, &str)], ips: &[Ipv4Addr], port: u16) -> ResolvedService {
+        let info = ServiceInfo::new(
+            SERVICE,
+            "peer",
+            "peer.local.",
+            &ips.iter()
+                .map(|ip| std::net::IpAddr::V4(*ip))
+                .collect::<Vec<_>>()[..],
+            port,
+            txt,
+        )
+        .unwrap();
+        info.as_resolved_service()
+    }
+
+    #[test]
+    fn accepts_only_the_pinned_peer_on_local_addresses() {
+        let fp = "B".repeat(64);
+        let lan = Ipv4Addr::new(192, 168, 1, 9);
+        let link = Ipv4Addr::new(169, 254, 3, 4);
+        let public = Ipv4Addr::new(8, 8, 8, 8);
+        let lower = fp.to_lowercase();
+        let found = resolved(&[("fp", &lower)], &[lan, link, public], PORT);
+        assert_eq!(candidates(&found, &fp), vec![link, lan]);
+        assert!(candidates(&resolved(&[("fp", &"c".repeat(64))], &[lan], PORT), &fp).is_empty());
+        assert!(candidates(&resolved(&[("fp", &fp)], &[lan], 53002), &fp).is_empty());
+        assert!(candidates(&resolved(&[], &[lan], PORT), &fp).is_empty());
+        // A Mac names the one address that serves this session.
+        let pinned = resolved(&[("fp", &fp), ("ip", "169.254.3.4")], &[lan, link], PORT);
+        assert_eq!(candidates(&pinned, &fp), vec![link]);
+        let broken = resolved(&[("fp", &fp), ("ip", "nope")], &[lan], PORT);
+        assert!(candidates(&broken, &fp).is_empty());
+    }
+
+    #[test]
+    fn lookup_stops_when_cancelled_or_given_nothing() {
+        use std::sync::atomic::AtomicBool;
+        let fp = "d".repeat(64);
+        let never = |_| false;
+        let wait = std::time::Duration::from_secs(5);
+        assert_eq!(
+            browse::find_on(&fp, &[], never, &AtomicBool::new(false), wait),
+            None
+        );
+        assert_eq!(
+            browse::find_on(
+                "bad",
+                &[Ipv4Addr::LOCALHOST],
+                never,
+                &AtomicBool::new(false),
+                wait
+            ),
+            None
+        );
+        let start = std::time::Instant::now();
+        assert_eq!(
+            browse::find_on(
+                &fp,
+                &[Ipv4Addr::LOCALHOST],
+                never,
+                &AtomicBool::new(true),
+                wait
+            ),
+            None
+        );
+        assert!(start.elapsed() < wait);
+    }
+}
+
+/// Real-network check against the OS's own mDNS stack. Run by hand:
+/// `SS_MDNS_IP=<local IPv4> cargo test -p sharescreen-windows --lib -- --ignored mdns_interop`
+#[cfg(test)]
+mod interop {
+    use super::*;
+    use std::{process::Command, sync::atomic::AtomicBool, time::Duration};
+
+    fn local() -> Option<Ipv4Addr> {
+        std::env::var("SS_MDNS_IP").ok()?.parse().ok()
+    }
+
+    #[test]
+    #[ignore]
+    fn mdns_interop_published_record_is_seen_by_the_system_browser() {
+        let Some(ip) = local() else { return };
+        let fp = "e".repeat(64);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (stop, rx) = tokio::sync::watch::channel(false);
+        let task = rt.spawn(advertise(fp.clone(), vec![ip], rx));
+        let out = Command::new("sh")
+            .args(["-c", "dns-sd -L ShareScreen-eeeeeeeeeeee _sharescreen._tcp local. & p=$!; sleep 4; kill $p"])
+            .output()
+            .unwrap();
+        stop.send(true).unwrap();
+        rt.block_on(task).unwrap().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("ss-eeeeeeeeeeee.local.:53001"), "{text}");
+        assert!(
+            text.contains(&format!("fp={fp}")) && text.contains("os=windows"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn mdns_interop_finds_a_system_advertised_peer() {
+        let Some(ip) = local() else { return };
+        let fp = "f".repeat(64);
+        let mut child = Command::new("dns-sd")
+            .args([
+                "-R",
+                "ShareScreen-interop",
+                "_sharescreen._tcp",
+                "local.",
+                "53001",
+                &format!("fp={fp}"),
+                "os=macos",
+            ])
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        let found = browse::find_on(
+            &fp,
+            &[ip],
+            |_| true,
+            &AtomicBool::new(false),
+            Duration::from_secs(8),
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+        let found = found.expect("system-advertised peer not found");
+        assert!(found.is_private() || found.is_link_local(), "{found}");
+    }
+
+    /// Two-machine check: publish `SS_MDNS_FP` on `SS_MDNS_IP` for `SS_MDNS_SECS` seconds.
+    #[test]
+    #[ignore]
+    fn mdns_remote_advertise() {
+        let (Some(ip), Ok(fp)) = (local(), std::env::var("SS_MDNS_FP")) else {
+            return;
+        };
+        let secs = std::env::var("SS_MDNS_SECS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(10);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (stop, rx) = tokio::sync::watch::channel(false);
+        let task = rt.spawn(advertise(fp, vec![ip], rx));
+        std::thread::sleep(Duration::from_secs(secs));
+        stop.send(true).unwrap();
+        rt.block_on(task).unwrap().unwrap();
+    }
+
+    /// Two-machine check on Windows: the production lookup finds `SS_MDNS_FP`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn mdns_remote_find() {
+        let Ok(fp) = std::env::var("SS_MDNS_FP") else {
+            return;
+        };
+        let found = browse::find(&fp, &AtomicBool::new(false));
+        println!("FOUND {found:?}");
+        assert!(found.is_some());
     }
 }
