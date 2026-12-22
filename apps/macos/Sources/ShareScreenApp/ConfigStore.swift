@@ -21,6 +21,8 @@ public struct StoredConfigV1: Codable, Equatable {
     public var pairedPeer: String?
     public var lastAddress: String?
     public var automaticConnection: Bool?
+    /// Resume control or the extended desktop after an automatic reconnect. Off unless chosen.
+    public var resumeControlAutomatically: Bool?
     public var inputMethodShortcut: String?
     // Legacy 0.6.3–0.6.5 setting: retained on save, no longer drives native motion.
     public var extensionPointerGain: Double?
@@ -43,6 +45,7 @@ public struct StoredConfigV1: Codable, Equatable {
         case pairedPeer = "paired_peer"
         case lastAddress = "last_address"
         case automaticConnection = "automatic_connection"
+        case resumeControlAutomatically = "resume_control_automatically"
         case inputMethodShortcut = "input_method_shortcut"
         case extensionPointerGain = "extension_pointer_gain"
         case pointerGain = "pointer_gain"

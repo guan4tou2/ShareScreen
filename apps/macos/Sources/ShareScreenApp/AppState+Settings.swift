@@ -17,6 +17,7 @@ extension AppState {
         config.deviceProfiles = deviceProfiles
         config.lastAddress = remoteAddress
         config.automaticConnection = automaticConnection
+        config.resumeControlAutomatically = resumeControlAutomatically
         config.inputMethodShortcut = inputMethodShortcut.rawValue
         config.pointerGain = pointerGain
         config.scrollGain = scrollGain

@@ -115,6 +115,10 @@ final class AppState: ObservableObject {
     /// Peer OS reported in Hello; nil before connecting or for older peers.
     @Published var peerPlatform: String?
     @Published var resumeAvailable = false
+    /// The person chose to resume control by itself after an automatic reconnect.
+    @Published var resumeControlAutomatically = false
+    /// Control or the extended desktop was running when the connection dropped.
+    var resumeAfterDrop = false
     @Published var preferredMode = "windows"
     @Published var peerDisplayName = ""
     var resumeAfterWake = false
@@ -289,6 +293,7 @@ final class AppState: ObservableObject {
             expectedFingerprint = config.pairedPeer ?? ""
             remoteAddress = config.lastAddress ?? ""
             automaticConnection = config.automaticConnection ?? false
+            resumeControlAutomatically = config.resumeControlAutomatically ?? false
             inputMethodShortcut = InputMethodShortcut(rawValue: config.inputMethodShortcut ?? "") ?? .shift
             let tuning = InputTuning(pointer: config.pointerGain, scroll: config.scrollGain)
             pointerGain = tuning.pointer
@@ -339,9 +344,15 @@ final class AppState: ObservableObject {
         let shouldResume =
             automaticConnection && !expectedFingerprint.isEmpty
             && (resumeAfterWake || connectionState == "connected" || connectionState == "connecting" || recoveryActive)
+        let wasActive = controlling || videoPhase == "active"
         disconnect()
         resumeAfterWake = shouldResume
-        connectionMessage = shouldResume ? "Mac 已睡眠或鎖定；回來後會重新尋找裝置，不會自動接管輸入" : "Mac 已睡眠或鎖定，遠端控制已停止；回來後可重新連線"
+        resumeAfterDrop = shouldResume && wasActive
+        connectionMessage =
+            !shouldResume
+            ? "Mac 已睡眠或鎖定，遠端控制已停止；回來後可重新連線"
+            : resumeAfterDrop && resumeControlAutomatically
+                ? "Mac 已睡眠或鎖定；解鎖後會重新連線並恢復控制" : "Mac 已睡眠或鎖定；回來後會重新尋找裝置，不會自動接管輸入"
     }
     func resumeAfterSleep() {
         guard resumeAfterWake, automaticConnection else { return }
