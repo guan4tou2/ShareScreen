@@ -1,4 +1,4 @@
-//! Independent authenticated H.264 transport. Each packet is an independently decodable IDR.
+//! Independent authenticated H.264 transport. Ordered IP streams require explicit bilateral opt-in.
 use crate::{
     error::Error,
     session::{Phase, SessionInner},
@@ -34,10 +34,28 @@ pub struct Packet {
 /// Real native receiver and recorder tests cross this same interface.
 pub type Profile = (u32, u32, u32, bool);
 pub const STANDARD: Profile = (1920, 1080, 30, false);
-pub fn valid_profile((w, h, fps, _): Profile) -> bool {
-    matches!((w, h), (1920, 1080) | (2560, 1440) | (3840, 2160)) && matches!(fps, 30 | 60)
+pub const JPEG: Profile = (1920, 1080, 24, false);
+fn check_frame(bytes: &[u8], p: Profile) -> Result<(), String> {
+    if p != JPEG {
+        return validate_packet(bytes, p.3);
+    }
+    if bytes.len() > MAX_VIDEO
+        || bytes.len() < 16
+        || !bytes.starts_with(&[255, 216, 255])
+        || !bytes.ends_with(&[255, 217])
+    {
+        return Err("invalid JPEG".into());
+    }
+    Ok(())
+}
+pub fn valid_profile((w, h, fps, hevc): Profile) -> bool {
+    (w, h, fps, hevc) == JPEG
+        || matches!((w, h), (1920, 1080) | (2560, 1440) | (3840, 2160)) && matches!(fps, 30 | 60)
 }
 pub trait VideoBackend: Send + Sync + 'static {
+    fn jpeg(&self) -> bool {
+        false
+    }
     fn prepare_profile(&self, monitor: &MonitorInfo, profile: Profile) -> Result<(), String> {
         if profile != STANDARD {
             return Err("unsupported video profile".into());
@@ -45,6 +63,9 @@ pub trait VideoBackend: Send + Sync + 'static {
         self.prepare(monitor)
     }
     fn prepare(&self, monitor: &MonitorInfo) -> Result<(), String>;
+    fn accepts_next(&self) -> bool {
+        true
+    }
     fn submit(&self, packet: &Packet) -> Result<(), String>;
     /// Only returns a frame ID after its pixels have actually been painted.
     fn presented(&self) -> Result<Option<u64>, String>;
@@ -75,8 +96,11 @@ pub struct Status {
     /// The peer receiver draws the cursor itself; the sender should not bake it into the video.
     #[serde(default)]
     pub cursor_overlay: bool,
+    pub inter: bool,
 }
+type Ordered = tokio::sync::mpsc::Sender<Arc<Packet>>;
 struct State {
+    ordered: Option<(Ordered, Option<tokio::sync::mpsc::Receiver<Arc<Packet>>>)>,
     profile: Profile,
     status: Status,
     grant: Option<String>,
@@ -119,6 +143,7 @@ impl VideoHub {
         Self {
             failed_shutdown: AtomicBool::new(false),
             state: Mutex::new(State {
+                ordered: None,
                 profile: STANDARD,
                 status: Status {
                     phase: "off".into(),
@@ -126,6 +151,7 @@ impl VideoHub {
                     monitor: None,
                     error: None,
                     cursor_overlay: false,
+                    inter: false,
                 },
                 grant: None,
                 last_frame: 0,
@@ -182,6 +208,7 @@ impl VideoHub {
         if id.is_some_and(|id| id != state.status.stream_id) {
             return Ok(false);
         }
+        state.ordered = None;
         state.grant = None;
         state.last_frame = 0;
         state.status.phase = if error.is_some() { "error" } else { "off" }.into();
@@ -224,6 +251,7 @@ impl VideoHub {
             monitor: Some(monitor),
             error: None,
             cursor_overlay: false,
+            inter: false,
         };
         st.started = std::time::Instant::now();
         st.last_frame = 0;
@@ -233,21 +261,35 @@ impl VideoHub {
         let stream = self.state.lock().unwrap().status.stream_id;
         self.submit_for(stream, id, data)
     }
-    pub(crate) fn submit_for(&self, stream: u64, id: u64, data: Vec<u8>) -> Result<(), String> {
-        let profile = self.state.lock().unwrap().profile;
-        validate_packet(&data, profile.3)?;
+    pub fn has_room(&self, stream: u64) -> bool {
+        let st = self.state.lock().unwrap();
+        st.status.stream_id == stream
+            && st.ordered.as_ref().is_none_or(|(tx, _)| tx.capacity() >= 2)
+    }
+    pub fn submit_for(&self, stream: u64, id: u64, data: Vec<u8>) -> Result<(), String> {
+        let (profile, inter, last) = {
+            let st = self.state.lock().unwrap();
+            (st.profile, st.status.inter, st.last_frame)
+        };
+        check_sequence(&data, profile, inter, last, id)?;
         let mut st = self.state.lock().unwrap();
         if !matches!(st.status.phase.as_str(), "ready" | "presented" | "active")
             || st.status.stream_id != stream
+            || last != st.last_frame
             || id <= st.last_frame
             || id > MAX_FRAME_ID
         {
             return Err("stale frame or stream not ready".into());
         }
         // Publish under the same lock as stop_for so an old callback cannot refill a reset slot.
+        let packet = Arc::new(Packet { id, data });
+        if let Some((tx, _)) = &st.ordered {
+            tx.try_send(packet)
+                .map_err(|_| "ordered video queue full")?;
+        } else {
+            self.latest.send_replace(Some(packet));
+        }
         st.last_frame = id;
-        self.latest
-            .send_replace(Some(Arc::new(Packet { id, data })));
         Ok(())
     }
 }
@@ -261,6 +303,67 @@ fn grant() -> String {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).expect("CSPRNG");
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+// Require a complete refresh first. Ordered TLS carries every subsequent access unit.
+fn check_sequence(
+    data: &[u8],
+    profile: Profile,
+    inter: bool,
+    last: u64,
+    id: u64,
+) -> Result<(), String> {
+    if !inter {
+        return check_frame(data, profile);
+    }
+    if profile == JPEG
+        || last.checked_add(1) != Some(id)
+        || data.len() > MAX_VIDEO
+        || !data.starts_with(&[0, 0, 0, 1])
+    {
+        return Err("invalid ordered video sequence".into());
+    }
+    let mut refresh = false;
+    let mut predicted = false;
+    let mut params = 0;
+    let mut i = 0;
+    while i + 3 <= data.len() {
+        if data[i..i + 3] != [0, 0, 1] {
+            i += 1;
+            continue;
+        }
+        i += 3;
+        let h = *data.get(i).ok_or("missing NAL header")?;
+        if h & 128 != 0 || i + if profile.3 { 2 } else { 1 } >= data.len() {
+            return Err("invalid NAL header".into());
+        }
+        if profile.3 {
+            match (h >> 1) & 63 {
+                32 => params |= 1,
+                33 => params |= 2,
+                34 => params |= 4,
+                19 | 20 => refresh = true,
+                0 | 1 => predicted = true,
+                35..=40 => (),
+                _ => return Err("unsupported HEVC NAL".into()),
+            }
+        } else {
+            match h & 31 {
+                7 => params |= 1,
+                8 => params |= 2,
+                5 => refresh = true,
+                1 => predicted = true,
+                6 | 9 | 12 => (),
+                _ => return Err("unsupported AVC NAL".into()),
+            }
+        }
+    }
+    if refresh && !predicted && params == if profile.3 { 7 } else { 3 }
+        || predicted && !refresh && last != 0
+    {
+        Ok(())
+    } else {
+        Err("missing refresh or mixed video slices".into())
+    }
 }
 pub fn validate_idr(data: &[u8]) -> Result<(), String> {
     if data.len() > MAX_VIDEO || data.len() < 15 || !data.starts_with(&[0, 0, 0, 1]) {
@@ -339,8 +442,34 @@ pub fn prepare_profile(
     monitor: String,
     profile: Profile,
 ) -> Result<u64, Error> {
+    prepare_mode(inner, monitor, profile, false)
+}
+pub fn same_release(inner: &SessionInner) -> bool {
+    inner
+        .peer_app_version
+        .read()
+        .unwrap()
+        .as_deref()
+        .is_some_and(|s| s.strip_suffix("-dev").unwrap_or(s) == env!("SHARESCREEN_APP_VERSION"))
+}
+pub fn prepare_mode(
+    inner: &Arc<SessionInner>,
+    monitor: String,
+    profile: Profile,
+    inter: bool,
+) -> Result<u64, Error> {
+    if inter && !same_release(inner) {
+        return Err(Error::State("stream version mismatch".into()));
+    }
+    if inter && profile == JPEG {
+        return Err(Error::State("JPEG requires independent frames".into()));
+    }
     if !matches!(inner.phase(), Phase::Connected { .. }) {
         return Err(Error::State("not connected".into()));
+    }
+    let viewer = inner.peer_jpeg.load(Ordering::SeqCst);
+    if (profile == JPEG) != viewer && !(viewer && inter && profile == STANDARD) {
+        return Err(Error::State("codec mismatch".into()));
     }
     if !inner.peer_video.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(Error::State("peer has no video receiver".into()));
@@ -358,7 +487,9 @@ pub fn prepare_profile(
         .video
         .begin_profile(monitor.clone(), id, profile)
         .map_err(Error::State)?;
+    inner.video.state.lock().unwrap().status.inter = inter;
     inner.try_enqueue(ControlMsg::StreamPrepare {
+        inter,
         profile: (profile != STANDARD).then_some(profile),
         stream_id: id,
         monitor,
@@ -369,6 +500,7 @@ pub fn prepare_profile(
 pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Result<(), String> {
     match msg {
         ControlMsg::StreamPrepare {
+            inter,
             stream_id,
             monitor,
             profile,
@@ -384,7 +516,16 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
             if !valid_target(&info) {
                 return Err("unsupported stream target geometry".into());
             }
+            if inter && !same_release(inner) {
+                return Err("stream version mismatch".into());
+            }
             let spec = profile.unwrap_or(STANDARD);
+            if (inter && spec == JPEG)
+                || ((spec == JPEG) != backend.jpeg()
+                    && !(backend.jpeg() && inter && spec == STANDARD))
+            {
+                return Err("codec mismatch".into());
+            }
             inner.video.begin_profile(monitor, stream_id, spec)?;
             if let Err(e) = backend.prepare_profile(&info, spec) {
                 return stream_error(inner, stream_id, e);
@@ -398,11 +539,13 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
                 {
                     return Err("stream preparation cancelled".into());
                 }
+                st.status.inter = inter;
                 st.grant = Some(token.clone());
                 st.mark_ready();
             }
             inner
                 .try_enqueue(ControlMsg::StreamReady {
+                    inter,
                     profile,
                     stream_id,
                     grant: token,
@@ -415,6 +558,7 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
             }));
         }
         ControlMsg::StreamReady {
+            inter,
             profile,
             stream_id,
             grant,
@@ -425,7 +569,7 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
                 if st.status.stream_id != stream_id || st.status.phase != "preparing" {
                     return Ok(());
                 }
-                if profile.unwrap_or(STANDARD) != st.profile {
+                if profile.unwrap_or(STANDARD) != st.profile || inter != st.status.inter {
                     return Err("video profile not acknowledged".into());
                 }
                 if crate::trust::hex_to_32(&grant).is_none() {
@@ -433,6 +577,10 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
                 }
                 st.mark_ready();
                 st.status.cursor_overlay = cursor_overlay;
+                if inter {
+                    let (tx, rx) = tokio::sync::mpsc::channel(3);
+                    st.ordered = Some((tx, Some(rx)));
+                }
             }
             let session = inner.clone();
             inner.video.task(crate::session::runtime::spawn(async move {
@@ -714,6 +862,25 @@ async fn send_video(inner: Arc<SessionInner>, id: u64, token: String) -> Result<
     crate::framing::write_all_with_timeout(&mut tls, &hello, Duration::from_secs(2))
         .await
         .map_err(|e| e.to_string())?;
+    let ordered = {
+        let mut st = inner.video.state.lock().unwrap();
+        if st.status.stream_id != id {
+            return Ok(());
+        }
+        st.ordered.as_mut().and_then(|(_, rx)| rx.take())
+    };
+    if let Some(mut rx) = ordered {
+        loop {
+            match tokio::time::timeout(Duration::from_secs(1), rx.recv()).await {
+                Ok(Some(packet)) => {
+                    write_packet(&mut tls, id, Some(&packet)).await?;
+                    inner.diagnostics.record_video(packet.data.len());
+                }
+                Ok(None) => return Ok(()),
+                Err(_) => write_packet(&mut tls, id, None).await?,
+            }
+        }
+    }
     let mut latest = inner.video.latest.subscribe();
     let initial = latest.borrow_and_update().clone();
     if let Some(packet) = initial {
@@ -772,11 +939,44 @@ pub async fn accept_video(
             {
                 break;
             }
-            let hevc = session.video.state.lock().unwrap().profile.3;
-            let result = read_packet(&mut tls, stream_id, last, hevc).await;
+            let profile = session.video.state.lock().unwrap().profile;
+            let result = read_packet(
+                &mut tls,
+                stream_id,
+                last,
+                profile,
+                session.video.status().inter,
+            )
+            .await;
             match result {
                 Ok(Some(packet)) => {
                     last = packet.id;
+                    // Never overwrite a pending reference frame. Yield outside all session locks.
+                    if session.video.status().inter {
+                        // Allow a transient device stall without losing the reference chain.
+                        // Bound the wait below the two-second transport write timeout.
+                        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+                        while !session.video.backend.as_ref().unwrap().accepts_next() {
+                            if session.is_breaking_down()
+                                || session.video.status().stream_id != stream_id
+                                || matches!(
+                                    session.video.status().phase.as_str(),
+                                    "off" | "error" | "stopping"
+                                )
+                            {
+                                return;
+                            }
+                            if tokio::time::Instant::now() >= deadline {
+                                let _ = stream_error(
+                                    &session,
+                                    stream_id,
+                                    "decode queue stalled".into(),
+                                );
+                                return;
+                            }
+                            tokio::time::sleep(Duration::from_millis(1)).await;
+                        }
+                    }
                     let outcome = {
                         let state = session.video.state.lock().unwrap();
                         if session.is_breaking_down()
@@ -809,14 +1009,18 @@ async fn write_packet<W: tokio::io::AsyncWrite + Unpin>(
 ) -> Result<(), String> {
     let id = packet.map_or(0, |p| p.id);
     let data = packet.map_or(&[][..], |p| p.data.as_slice());
-    let mut header = Vec::with_capacity(28);
+    // Submit header and first payload bytes in one TLS record. Avoid
+    // duplicating multi-megabyte frames and keep the same wire format.
+    let prefix = data.len().min(16384 - 28);
+    let mut header = Vec::with_capacity(28 + prefix);
     header.extend_from_slice(MAGIC);
     header.extend_from_slice(&stream.to_le_bytes());
     header.extend_from_slice(&id.to_le_bytes());
     header.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    header.extend_from_slice(&data[..prefix]);
     tokio::time::timeout(Duration::from_secs(2), async {
         writer.write_all(&header).await?;
-        writer.write_all(data).await?;
+        writer.write_all(&data[prefix..]).await?;
         writer.flush().await
     })
     .await
@@ -827,7 +1031,8 @@ async fn read_packet<R: tokio::io::AsyncRead + Unpin>(
     reader: &mut R,
     stream: u64,
     last: u64,
-    hevc: bool,
+    profile: Profile,
+    inter: bool,
 ) -> Result<Option<Packet>, String> {
     let mut header = [0; 28];
     tokio::time::timeout(Duration::from_secs(3), reader.read_exact(&mut header))
@@ -850,7 +1055,7 @@ async fn read_packet<R: tokio::io::AsyncRead + Unpin>(
         .await
         .map_err(|_| "video body timeout")?
         .map_err(|e| e.to_string())?;
-    validate_packet(&data, hevc)?;
+    check_sequence(&data, profile, inter, last, id)?;
     Ok(Some(Packet { id, data }))
 }
 
@@ -954,6 +1159,55 @@ mod tests {
         info.x = i64::from(i32::MAX);
         assert!(!valid_target(&info));
     }
+    #[test]
+    fn ip_requires_refresh_and_continuity() {
+        let p = [0, 0, 0, 1, 0x41, 0x88];
+        let key = [
+            0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 1, 0, 0, 0, 1, 0x65, 0x88,
+        ];
+        assert!(check_sequence(&key, STANDARD, true, 0, 1).is_ok());
+        assert!(check_sequence(&p, STANDARD, true, 0, 1).is_err());
+        assert!(check_sequence(&p, STANDARD, true, 1, 2).is_ok());
+        assert!(check_sequence(&p, STANDARD, true, 1, 3).is_err());
+        assert!(check_sequence(&p, STANDARD, false, 1, 2).is_err());
+        let hevc = (1920, 1080, 60, true);
+        let key: Vec<u8> = [32, 33, 34, 19]
+            .into_iter()
+            .flat_map(|v| [0, 0, 0, 1, v << 1, 1, 128])
+            .collect();
+        assert!(check_sequence(&key, hevc, true, 0, 1).is_ok());
+        assert!(check_sequence(&[0, 0, 0, 1, 2, 1, 128], hevc, true, 1, 2).is_ok());
+        assert!(check_sequence(
+            &[key.as_slice(), &[0, 0, 1, 2, 1, 128]].concat(),
+            hevc,
+            true,
+            1,
+            2
+        )
+        .is_err());
+    }
+    #[tokio::test]
+    async fn packet_prefix_preserves_payload_and_heartbeat() {
+        for size in [105, 16355, 16356, 16357, 80000] {
+            let mut data = idr();
+            data.resize(size, 7);
+            let packet = Packet { id: 1, data };
+            let mut wire = Vec::new();
+            write_packet(&mut wire, 1, None).await.unwrap();
+            write_packet(&mut wire, 1, Some(&packet)).await.unwrap();
+            let mut input = &wire[..];
+            assert!(read_packet(&mut input, 1, 0, STANDARD, false)
+                .await
+                .unwrap()
+                .is_none());
+            let received = read_packet(&mut input, 1, 0, STANDARD, false)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(received.data, packet.data);
+            assert!(input.is_empty());
+        }
+    }
     #[tokio::test]
     async fn binary_framing_rejects_replay_binding_and_oversize() {
         for variant in ["valid", "replay", "binding", "oversize"] {
@@ -972,8 +1226,14 @@ mod tests {
             data.extend_from_slice(&(length as u32).to_le_bytes());
             data.extend_from_slice(&idr());
             tx.write_all(&data).await.unwrap();
-            let result =
-                read_packet(&mut rx, 1, if variant == "replay" { 1 } else { 0 }, false).await;
+            let result = read_packet(
+                &mut rx,
+                1,
+                if variant == "replay" { 1 } else { 0 },
+                STANDARD,
+                false,
+            )
+            .await;
             assert_eq!(result.is_ok(), variant == "valid");
         }
     }

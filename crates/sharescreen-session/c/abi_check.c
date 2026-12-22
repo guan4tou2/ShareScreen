@@ -32,6 +32,8 @@ const void* const ss_abi_check_symbols[] = {
     (const void*)&ss_cursor_sender_image,
     (const void*)&ss_cursor_sender_free,
     (const void*)&ss_video_sender_create,
+    (const void*)&ss_stream_release,
+    (const void*)&ss_video_sender_ready,
     (const void*)&ss_video_sender_frame,
     (const void*)&ss_video_sender_free,
     (const void*)0,

@@ -43,6 +43,8 @@ pub type ControllerOpen = Arc<dyn Fn(std::sync::Weak<SessionInner>, u32, u32) + 
 #[derive(Clone)]
 pub struct SessionLimits {
     pub receiver_grant: Option<Arc<crate::host::Grant>>,
+    pub workspace: Option<Arc<Mutex<std::sync::Weak<SessionInner>>>>,
+    pub open_desk: Option<crate::desk::Open>,
     pub open_controller: Option<ControllerOpen>,
     pub receive_target: Option<(u32, u32, Arc<dyn InputBackend>)>,
     pub clipboard_only: bool,
@@ -89,6 +91,8 @@ impl Default for SessionLimits {
     fn default() -> Self {
         SessionLimits {
             receiver_grant: None,
+            workspace: None,
+            open_desk: None,
             open_controller: None,
             receive_target: None,
             clipboard_only: false,
@@ -131,7 +135,13 @@ pub struct SessionInner {
     pub diagnostics: crate::diagnostics::Diagnostics,
     pub video: crate::video::VideoHub,
     pub clipboard: crate::clipboard::Clipboard,
+    pub workspace_layout: Mutex<Option<(u64, String)>>,
+    pub workspace_edit: Mutex<Option<serde_json::Value>>,
+    pub workspace_access: AtomicBool,
+    pub workspace_request: std::sync::atomic::AtomicU8,
+    pub desk: crate::desk::Desk,
     pub reverse_queue: OnceLock<Arc<crate::reverse::Queue>>,
+    pub peer_jpeg: AtomicBool,
     pub peer_video: AtomicBool,
     pub roles: OnceLock<sharescreen_protocol::roles::Offer>,
     pub fingerprint_hex: String,
@@ -142,6 +152,8 @@ pub struct SessionInner {
     pub monitors: RwLock<Vec<MonitorInfo>>,
     pub peer_fingerprint: RwLock<Option<String>>,
     pub peer_app_version: RwLock<Option<String>>,
+    /// Peer OS from Hello ("macos" / "windows"); None for older peers.
+    pub peer_platform: RwLock<Option<&'static str>>,
     pub guard: Mutex<InputGuard>,
     input_lock: Mutex<()>,
     pub seq: AtomicU64,
@@ -190,7 +202,13 @@ impl SessionInner {
                 clipboard
             },
             roles: OnceLock::new(),
+            workspace_layout: Default::default(),
+            workspace_edit: Default::default(),
+            workspace_access: AtomicBool::new(false),
+            workspace_request: Default::default(),
+            desk: Default::default(),
             reverse_queue: OnceLock::new(),
+            peer_jpeg: Default::default(),
             peer_video: AtomicBool::new(false),
             fingerprint_hex,
             nonce: RwLock::new(nonce),
@@ -199,6 +217,7 @@ impl SessionInner {
             monitors: RwLock::new(monitors),
             peer_fingerprint: RwLock::new(None),
             peer_app_version: RwLock::new(None),
+            peer_platform: RwLock::new(None),
             guard: Mutex::new(InputGuard::new(Vec::new())),
             input_lock: Mutex::new(()),
             seq: AtomicU64::new(0),
@@ -286,11 +305,13 @@ impl SessionInner {
             _ => None,
         };
         serde_json::json!({
+            "workspace_edit":self.workspace_edit.lock().unwrap().take(),"workspace_request":self.workspace_request.swap(0,Ordering::SeqCst),
             "state": phase.state_str(),
             "roles":self.roles.get(),
             "error": error,
             "peer_fingerprint": self.peer_fingerprint.read().unwrap().clone(),
             "peer_app_version": self.peer_app_version.read().unwrap().clone(),
+            "peer_platform": *self.peer_platform.read().unwrap(),
             "monitors": self.monitors.read().unwrap().clone(),
             "network": self.diagnostics.snapshot(),
             "video": self.video.status(), "video_supported":self.peer_video.load(Ordering::SeqCst),
@@ -467,6 +488,71 @@ fn apply_payload(
     role_client: bool,
 ) -> Result<(), String> {
     match payload {
+        ControlMsg::WorkspaceLayout { revision, layout } => {
+            if role_client || layout.len() > 6000 {
+                return Err("layout-invalid".into());
+            }
+            if inner.workspace_access.load(Ordering::SeqCst) {
+                *inner.workspace_layout.lock().unwrap() = Some((revision, layout))
+            }
+            Ok(())
+        }
+        ControlMsg::WorkspaceEdit {
+            revision,
+            positions,
+        } => {
+            if !role_client
+                || !(2..=8).contains(&positions.len())
+                || positions
+                    .iter()
+                    .flatten()
+                    .any(|v| v.unsigned_abs() > 1_000_000)
+            {
+                return Err("layout-invalid".into());
+            }
+            if inner.workspace_access.load(Ordering::SeqCst) {
+                *inner.workspace_edit.lock().unwrap() =
+                    Some(serde_json::json!({"revision":revision,"positions":positions}))
+            }
+            Ok(())
+        }
+        ControlMsg::WorkspaceAccess { enabled }
+            if !role_client
+                && inner
+                    .roles
+                    .get()
+                    .is_some_and(|r| r.receive_input && r.receive_video) =>
+        {
+            *inner.workspace_layout.lock().unwrap() = None;
+            inner.workspace_access.store(enabled, Ordering::SeqCst);
+            Ok(())
+        }
+        ControlMsg::WorkspaceRequest {
+            action: action @ 1..=3,
+        } if role_client => {
+            if (action == 3 || inner.workspace_access.load(Ordering::SeqCst))
+                && inner
+                    .roles
+                    .get()
+                    .is_some_and(|r| r.send_input && r.send_video)
+            {
+                inner.workspace_request.store(action, Ordering::SeqCst);
+            }
+            Ok(())
+        }
+        ControlMsg::WorkspaceAccess { .. } | ControlMsg::WorkspaceRequest { .. } => {
+            Err("workspace-direction".into())
+        }
+        ControlMsg::DeskGrant { epoch, edges } if !role_client => {
+            crate::desk::open(inner, epoch, edges)
+        }
+        ControlMsg::DeskEvent { epoch, data } if role_client => inner.desk.receive(epoch, data),
+        ControlMsg::DeskPause { epoch, landing } if !role_client => {
+            crate::desk::pause(inner, epoch, landing)
+        }
+        ControlMsg::DeskGrant { .. }
+        | ControlMsg::DeskEvent { .. }
+        | ControlMsg::DeskPause { .. } => Err("desk-direction".into()),
         ControlMsg::Hello { public_id, .. } => {
             if role_client {
                 let pinned = inner.peer_fingerprint.read().unwrap().clone();
@@ -577,7 +663,8 @@ fn apply_payload(
                 }
                 // Only park beneath this session's existing Mac receiver, after
                 // all held inputs have been released. Never click a covered desktop.
-                if returning_to_mac && inner.video.status().phase == "active" {
+                if returning_to_mac && !inner.desk.armed() && inner.video.status().phase == "active"
+                {
                     if let Some(id) = inner.video.blocked_monitor() {
                         if let Some(monitor) = inner.monitors().into_iter().find(|m| m.id == id) {
                             backend

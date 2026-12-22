@@ -146,6 +146,7 @@ async fn connect_flow(
         network_diagnostics: true,
         public_id: inner.fingerprint_hex.clone(),
         app_version: env!("SHARESCREEN_APP_VERSION").to_string(),
+        platform: Some(sharescreen_protocol::frames::local_platform().into()),
     })?;
     framing::write_all_with_timeout(&mut tls, &hello, inner.limits.write_timeout)
         .await
@@ -179,10 +180,13 @@ async fn connect_flow(
                 public_id,
                 app_version,
                 roles,
+                platform,
                 ..
             } if !got_hello => {
                 *inner.peer_app_version.write().unwrap() =
                     Some(app_version.chars().take(40).collect());
+                *inner.peer_platform.write().unwrap() =
+                    sharescreen_protocol::frames::known_platform(platform.as_deref());
                 if public_id != peer_fp {
                     return Err(Error::Trust("hello-fingerprint-mismatch".into()));
                 }
@@ -201,6 +205,10 @@ async fn connect_flow(
                     )
                 }));
                 resolved.send_video &= caps.fullscreen_receiver;
+                inner.peer_jpeg.store(
+                    resolved.send_video && caps.codecs == [sharescreen_protocol::CodecConfig::Jpeg],
+                    std::sync::atomic::Ordering::SeqCst,
+                );
                 resolved.text &= caps.clipboard_text;
                 if inner.limits.clipboard_only && (!resolved.text || peer.is_none()) {
                     return Err(Error::Protocol("clipboard-only-needs-updated-peer".into()));

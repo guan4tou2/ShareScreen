@@ -24,6 +24,10 @@ fn version(tag: &str) -> Option<([u32; 3], bool)> {
     parts.next().is_none().then_some((result, raw == number))
 }
 
+/// Before 0.14.7, requesting the keyboard invitation required display access.
+pub fn independent_desk_request(peer: &str) -> bool {
+    version(&format!("v{peer}")).is_some_and(|(numbers, _)| numbers >= [0, 14, 7])
+}
 fn latest(rows: &[Value], stable: bool) -> Option<String> {
     let current = (version(concat!("v", env!("CARGO_PKG_VERSION")))?.0, stable);
     let newest = rows
@@ -108,10 +112,9 @@ pub fn check() -> String {
 /// Call off the UI thread. Free with ss_session_string_free.
 #[no_mangle]
 pub extern "C" fn ss_check_updates() -> *mut std::ffi::c_char {
-    std::panic::catch_unwind(check)
-        .ok()
-        .and_then(|s| std::ffi::CString::new(s).ok())
-        .map_or(std::ptr::null_mut(), std::ffi::CString::into_raw)
+    crate::ffi::guard(std::ptr::null_mut, || {
+        std::ffi::CString::new(check()).map_or(std::ptr::null_mut(), std::ffi::CString::into_raw)
+    })
 }
 
 #[cfg(test)]
@@ -121,6 +124,15 @@ mod tests {
     fn row(tag: &str) -> Value {
         json!({"tag_name":tag,"prerelease":tag.ends_with("-dev"),"draft":false,"assets":[
             {"name":"ShareScreen-Mac.dmg","state":"uploaded"},{"name":"ShareScreenSetup-Windows-x64.exe","state":"uploaded"}]})
+    }
+    #[test]
+    fn desk_request_requires_compatible_version() {
+        for version in ["0.14.7", "0.14.7-dev", "0.15.0", "1.0.0"] {
+            assert!(independent_desk_request(version))
+        }
+        for version in ["", "0.14.6", "0.14.6-dev", "0.14.7-beta"] {
+            assert!(!independent_desk_request(version))
+        }
     }
     #[test]
     fn channels_and_numeric_order() {
