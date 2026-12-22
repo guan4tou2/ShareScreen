@@ -102,6 +102,8 @@ N bytes  H.264 Annex B (SPS + PPS + IDR) or HEVC Annex B (VPS + SPS + PPS + IDR)
 
 ## 連線診斷協商
 
+Hello.body.platform 為可選字串，值為 macos 或 windows，0.14.11 起送出。接收端只接受這兩個值，其他值與缺省都視為未知，不據此推論功能。探索廣播的 TXT 另帶 os 提示，只供裝置清單顯示，信任與功能仍以 TLS 身分與 Hello 為準。
+
 Hello.body.network_diagnostics 與 Capabilities.body.network_diagnostics 缺省 false；Capabilities.network 可缺省 null。MonitorInfo.connector 缺省 null，為 OS 訊號類型。新 client 與舊 Agent 只使用既有心跳，不送未協商的新訊息。
 
 - LinkPing `{token:u64}` / LinkPong `{token:u64,network:NetworkInventory|null,video_stats?:VideoStats}`：沿用控制通道 seq、nonce/generation、防重播與上限。Server 回應 read-only inventory，Client 只接受自己 pending token 的資料。
@@ -116,7 +118,7 @@ MonitorInfo 新增 optional stable_id，預設 None 保持舊訊息相容；同�
 
 LinkProbeAck 可帶 optional NetworkInventory，沿用 10KiB inventory 與 16KiB control 限制。已知路徑 probe 仍需最近 60 秒由活躍原 peer 宣告；discovery probe 是另一入口，只允許已在 trust pin 集合中的 expected leaf 及 private／link-local IPv4（loopback 供測試），TLS client pin 縮為該 leaf。兩者都使用獨立 nonce／generation／seq=1，不發 Hello、不取得控制 lease、不影響活躍輸入。
 
-DNS-SD _sharescreen._tcp.local 廣播 full public fp、pv、SRV port 與 A 位址。這是未驗證 hint，不能取代 PEM 信任、不能把廣播中的 fingerprint 自動加入 TrustStore。Windows 僅在已建立 listener 的介面公告，停止／地址更新送 TTL 0 goodbye。Mac 最多 16 個 service／每個 8 位址，不掃描 IP 範圍。
+DNS-SD _sharescreen._tcp.local 廣播 full public fp、pv、SRV port 與 A 位址。Windows 端以 mdns-sd（Apache-2.0 OR MIT）實作廣播與查詢，只啟用已建立 listener 的介面；instance 與 host 名稱沿用舊版格式（ShareScreen-指紋前 12 碼、ss-指紋前 12 碼.local）。這是未驗證 hint，不能取代 PEM 信任、不能把廣播中的 fingerprint 自動加入 TrustStore。Windows 僅在已建立 listener 的介面公告，停止／地址更新送 TTL 0 goodbye。Mac 最多 16 個 service／每個 8 位址，不掃描 IP 範圍。
 
 Guardian JSON IPC 為本機匿名 pipe，不是區網協定。每筆最多 4096 bytes，Request 包含 seq 與 tagged command，Reply 原樣確認 seq；Pulse 500ms、失聯 3 秒永久撤銷、回覆 2 秒超時。SendInput 僅由 guardian 執行，held set 不由 network worker 的退出清理負責。詳細見 M4_IMPLEMENTATION.md。
 

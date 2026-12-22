@@ -142,15 +142,15 @@ Mac 端：
 - 建立前保存 online display ID 集合與 primary ID。建立後在最多 40 次、每次 50 ms 內等待新螢幕成為 active、非 builtin、非 main。
 - 程式請求把新虛擬螢幕放在所有既有螢幕右側 4096 點之外（`DisplayStreamEngine`），只移動新虛擬螢幕。macOS 實際採用的原點由事件 tap 的 inventory 檢查讀回。
 - ScreenCaptureKit 只擷取新 display ID，格式 420v／BT.709。Mac 主畫面不作為擷取來源。
-- VideoToolbox 預設編成 H.264 High、30 fps、平均位元率目標 48 Mbps、低延遲 rate control。每一幀都是帶 SPS／PPS 的獨立 IDR。
-- `EncodedFrameGate` 只允許兩張 pending 影格；超過 150 ms 的影格不傳送。
+- VideoToolbox 自動模式優先使用 HEVC，失敗後嘗試 H.264 低延遲和獨立幀模式。相依幀停用畫面重排序，首幀及每秒固定影格數強制要求關鍵幀。
+- `EncodedFrameGate` 只允許兩筆編碼工作。相依幀於編碼前檢查傳送容量，避免丟掉已編碼的參考幀。
 - 擷取、編碼與傳送使用生命週期 generation；取消中的啟動與舊回呼不得建立新串流。
 
 傳輸：
 
 - 影像連線必須符合目前控制 session 的 nonce、相同的 peer 葉憑證、stream ID 與一次性 grant。
-- 影像使用定長二進位 header（magic `SSVIDEO1`、stream ID、frame ID、長度）加 H.264 Annex B。單一影格最多 6 MiB。協定 crate 內的 JSON／base64 `VideoMsg` 型別只供模擬，不是實際傳輸格式。
-- 兩端只保留最新一張獨立 IDR，丟棄舊畫面，不累積延遲。
+- 影像使用定長二進位 header（magic `SSVIDEO1`、stream ID、frame ID、長度）加 H.264／HEVC Annex B 或 JPEG。單一影格最多 6 MiB。協定 crate 內的 JSON／base64 `VideoMsg` 型別只供模擬，不是實際傳輸格式。
+- 協商 inter 的影格需按序解碼。只有獨立幀模式可覆寫未解碼影格。詳細流程見 [編碼比較](CODEC_BENCHMARK.md)。
 
 Windows 端：
 
@@ -245,7 +245,7 @@ Mac 仍為網路發起端。一次性確認後關閉既有連線，綁定所選�
 
 Mac 端由 Rust 校驗工作階段及座標，再交由 Swift 主執行緒套用。連續游標移動可以合併，按鍵和點擊保序，釋放會清空待處理事件。佇列上限 256 筆，滿載中止連線。睡眠、斷線、螢幕尺寸改變、撤銷信任或權限時停止。反向連線不自動重啟。
 
-待開發部分包括反向螢幕畫面、Windows 獨立延伸顯示器、同平台探索和接收。這些功能尚未宣告為可用能力。
+待開發部分包括 Windows 自動建立獨立延伸顯示器、同平台探索和接收。這些功能尚未宣告為可用能力。
 
 ## 0.12.0 同平台角色
 
@@ -274,3 +274,15 @@ Windows 在 backend.prepare_profile 成功並轉為 ready 後起算 8 秒。到�
 首次逾時的重試預算由一次使用者啟用動作建立。僅對正在啟動的相同已配對端點、螢幕配置及畫質生效，切換、恢復連線或停止時取消。重試沿用加密控制連線，重建虛擬螢幕與串流。Windows 確認呈現後才進入 active。
 
 Mac 的 event tap 繼續使用主執行緒。網路列舉和定期權限檢查在背景執行。手動檢查優先於較早的背景結果。即時診斷改走獨立發布，工作區只因網路路徑、介面清單、報告有效狀態等變更更新。游標在 Windows 或延伸螢幕之外時略過 NSCursor 圖片擷取。慢事件指標只統計有可用時間戳的移動事件，單位為到達回呼前的等待時間。
+
+## 雙向工作區（0.14.6）
+
+- WorkspaceAccess 由 Mac 依本次使用者設定送出。Windows 管理視窗透過既有子程序管道傳送要求，核對當次連線識別及時效後送出 WorkspaceRequest。Mac 只處理最新一筆，重新檢查授權、角色、配對及切換狀態。Windows 模式、Mac 延伸、請求雙向鍵鼠分別為 1、2、3。第 3 項只顯示請求。
+- DeskGrant 只描述本次授權代次與可見 Windows 螢幕的相接區段。Windows 確認並取得前景焦點後才送 DeskEvent。事件包含釋放、位移、按鈕、鍵盤、捲動、進入、接受或結束。Mac 主執行緒從有上限的佇列取用。DeskPause 讓 Windows 端放回本機游標，選用的落點只能在可見螢幕內。雙向控制沿用原本的雙向 TLS 連線，不改變原來的輸入角色。
+- ModePointer 保存切換前的設備、排列、螢幕識別與邏輯座標。新路由就緒後才還原。虛擬畫面用原生桌面座標，Windows 以螢幕內像素定位。失敗或中斷時丟棄。雙向控制區在模式切換後重建，需在 Windows 再確認。
+
+### 0.14.8 螢幕操作
+
+WorkspaceLayout 僅在授權後送出，包含本次修訂號與替代 ID。Windows 沿用 ArrangeEdit 做吸附，WorkspaceEdit 只回傳修訂號與座標。Mac 依原始排列重建，核對授權、版本與本機草稿後才能手動套用。
+
+Windows 主控在 Mac 同意後以 GDI 擷取所選螢幕，前後重新核對來源與桌面可用性。優先使用 Media Foundation H.264 1080p30，編碼器不可用時使用 WIC JPEG 1080p24。Mac 分別以 VideoToolbox 和 ImageIO 解碼。

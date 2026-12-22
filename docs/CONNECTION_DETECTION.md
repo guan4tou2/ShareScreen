@@ -6,7 +6,7 @@
 
 1. 安裝並開啟 Windows 圖形 Agent，完成一次性配對碼與 Windows 本機允許，點「啟動共享」。完整步驟見 QUICK_START.md。
 2. Mac 點「尋找 Windows」或輸入管理視窗列出的 IP:53001，再連線。DNS-SD 廣播未驗證；TLS 驗證後才採用 inventory。
-3. 開啟 Mac「連接狀態」，查看真正使用的介面／兩端 IP、RTT、影像 payload 速率與 Latitude／Dell 的 OS 連接類型。
+3. 開啟 Mac「連線詳情」，查看真正使用的介面／兩端 IP、RTT、影像 payload 速率與 Latitude／Dell 的 OS 連接類型。
 4. 有線必須已由 OS 建立可用 IP；插入線材本身不保證可通訊。GUI Agent 每 500ms 偵測介面／IP 變化，先停止 session 後重建 listener，不需手動重新指定 IP。
 5. 可手動「檢查並切換」，或開啟「自動選擇已配對連線」。預設關閉，開啟後保存；重連仍需明確開始鍵鼠與 Mac 模式。
 6. 進階 CLI connections 仍可唯讀列出介面；serve 只監聽明示 IP，不會隨 IP 更新。GUI 自動監聽啟用已分類介面的 private／link-local IPv4，最多 8 個，不開 wildcard。
