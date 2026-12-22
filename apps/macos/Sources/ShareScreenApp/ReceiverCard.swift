@@ -9,6 +9,8 @@ final class ReceiverState: ObservableObject {
     @Published var peers: [String] = []
     @Published var selected = ""
     @Published var phase = "idle"
+    /// The controller sent input in the last few seconds.
+    @Published var controlling = false
     var menuStatus: String? {
         switch phase {
         case "idle": return nil
@@ -71,6 +73,7 @@ final class ReceiverState: ObservableObject {
         timer?.invalidate()
         timer = nil
         input.finish()
+        controlling = false
         advertisement?.stop()
         advertisement = nil
         if phase != "idle" { _ = action("stop") }
@@ -170,6 +173,7 @@ final class ReceiverState: ObservableObject {
             message = error
             return []
         }
+        if controlling != input.active { controlling = input.active }
         if let viewer {
             viewer.presentation = WindowsViewer.Presentation.forController(platform: r["peer_platform"] as? String)
         }

@@ -30,12 +30,14 @@ inline Connection controllerConnection(const std::wstring& peer, bool paired, bo
 }
 
 // Another computer controls this one. phase is the pairing phase from the agent.
-inline Connection receiverConnection(bool live, bool sharing, const std::string& phase, const std::wstring& requester) {
+// controlling: the receiver applied remote input in the last few seconds.
+inline Connection receiverConnection(bool live, bool sharing, const std::string& phase, const std::wstring& requester,
+                                     bool controlling = false) {
     using namespace WorkspaceUI;
     Connection c;
     if (live) {
         c.peer = requester.empty() ? std::wstring(otherComputer) : requester;
-        c.link = Link::active;c.label = hostActive;c.hint = L"按 Ctrl＋Alt＋Escape 立即停止";
+        c.link = Link::active;c.label = controlling ? hostControlling : hostActive;c.hint = L"按 Ctrl＋Alt＋Escape 立即停止";
     } else if (phase == "pending" || phase == "approving") {
         c.peer = requester;c.link = Link::waiting;c.label = hostWaitCode;c.hint = hostRequestHint;
     } else if (phase == "offering") {

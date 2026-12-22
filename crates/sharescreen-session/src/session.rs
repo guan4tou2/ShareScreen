@@ -139,6 +139,8 @@ pub struct SessionInner {
     pub workspace_edit: Mutex<Option<serde_json::Value>>,
     pub workspace_access: AtomicBool,
     pub workspace_request: std::sync::atomic::AtomicU8,
+    /// Accepted remote input, for the receiver to show that someone controls it now.
+    pub input_activity: InputActivity,
     pub desk: crate::desk::Desk,
     pub reverse_queue: OnceLock<Arc<crate::reverse::Queue>>,
     pub peer_jpeg: AtomicBool,
@@ -206,6 +208,7 @@ impl SessionInner {
             workspace_edit: Default::default(),
             workspace_access: AtomicBool::new(false),
             workspace_request: Default::default(),
+            input_activity: Default::default(),
             desk: Default::default(),
             reverse_queue: OnceLock::new(),
             peer_jpeg: Default::default(),
@@ -318,6 +321,7 @@ impl SessionInner {
             "images_enabled":self.clipboard.images_enabled.load(Ordering::SeqCst),
             "clipboard_active": self.clipboard.active(self.limits.clipboard.is_some()),
             "clipboard_supported": self.clipboard.peer_supported.load(Ordering::SeqCst),
+            "input_active": self.input_activity.active(),
         })
         .to_string()
     }
@@ -657,6 +661,7 @@ fn apply_payload(
                 .unwrap()
                 .validate_release()
                 .map_err(|e| e.to_string())?;
+            inner.input_activity.release();
             if let Some(backend) = inner.backend.as_ref() {
                 if let Err(token) = backend.release_all() {
                     return Err(format!("release: {token}"));
@@ -872,7 +877,51 @@ fn handle_inbound_input(inner: &Arc<SessionInner>, event: InputEvent) -> Result<
         }
         InputKind::MouseAbsoluteMove { .. } => Err("absolute-move-unsupported".into()),
     };
+    if outcome.is_ok() {
+        inner.input_activity.touch();
+    }
     outcome.map_err(|token| format!("input-rejected: {token}"))
+}
+
+/// When the receiver last applied remote input. The controller sends no input while its
+/// pointer stays on its own screens, and sends ReleaseAll when the pointer comes back, so
+/// recent input means the remote side is in control of this computer right now.
+#[derive(Debug, Default)]
+pub struct InputActivity {
+    /// Milliseconds since `epoch()` of the last applied input; 0 when control was released.
+    last_ms: std::sync::atomic::AtomicU64,
+}
+
+impl InputActivity {
+    /// Input older than this no longer counts as active control.
+    pub const WINDOW_MS: u64 = 3000;
+
+    fn epoch() -> std::time::Instant {
+        static EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
+        *EPOCH.get_or_init(std::time::Instant::now)
+    }
+
+    fn now_ms() -> u64 {
+        // Never 0, which means "released".
+        Self::epoch().elapsed().as_millis() as u64 + 1
+    }
+
+    pub fn touch(&self) {
+        self.last_ms.store(Self::now_ms(), Ordering::SeqCst);
+    }
+
+    pub fn release(&self) {
+        self.last_ms.store(0, Ordering::SeqCst);
+    }
+
+    pub fn active_at(&self, now_ms: u64) -> bool {
+        let last = self.last_ms.load(Ordering::SeqCst);
+        last != 0 && now_ms.saturating_sub(last) < Self::WINDOW_MS
+    }
+
+    pub fn active(&self) -> bool {
+        self.active_at(Self::now_ms())
+    }
 }
 
 fn valid_vk(vk: u32) -> bool {
@@ -935,6 +984,17 @@ pub mod runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn input_activity_expires_and_release_clears_it() {
+        let activity = InputActivity::default();
+        assert!(!activity.active());
+        activity.touch();
+        let last = activity.last_ms.load(Ordering::SeqCst);
+        assert!(activity.active_at(last + 100));
+        assert!(!activity.active_at(last + InputActivity::WINDOW_MS));
+        activity.release();
+        assert!(!activity.active_at(last + 100));
+    }
     #[test]
     fn full_queue_tears_down_and_release_resets_selection() {
         let inner = SessionInner::new(

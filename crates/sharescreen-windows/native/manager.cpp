@@ -625,7 +625,8 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     }
     {
         const bool outConnected=status.find("\"out_connected\":true")!=std::string::npos;
-        auto next=receive_selected?sharescreen::receiverConnection(live,sharing&&!stopping,field(status,"pair_phase"),wide(field(status,"pair_peer")))
+        const bool inputActive=status.find("\"input_active\":true")!=std::string::npos;
+        auto next=receive_selected?sharescreen::receiverConnection(live,sharing&&!stopping,field(status,"pair_phase"),wide(field(status,"pair_peer")),inputActive)
             :sharescreen::controllerConnection(hasPeers?text(out_peer):L"",paired,busy||waiting,outConnected);
         const int at=receive_selected?sharescreen::receiverStage(paired,live):sharescreen::controllerStage(paired,outConnected);
         if(next.peer!=link.peer||next.link!=link.link||next.label!=link.label||next.hint!=link.hint||at!=stageAt||linkReceiver!=receive_selected){

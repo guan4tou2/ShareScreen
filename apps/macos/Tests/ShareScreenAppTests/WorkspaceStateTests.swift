@@ -74,6 +74,11 @@ final class ConnectionModelTests: XCTestCase {
         XCTAssertEqual(ConnectionModel.receiver(phase: "waiting", requester: "", code: "123456").label, "等待對方輸入配對碼")
         XCTAssertEqual(ConnectionModel.receiver(phase: "waiting", requester: "桌機", code: "").peer, "桌機")
         XCTAssertEqual(ConnectionModel.receiver(phase: "connected", requester: "", code: "").link, .active)
+        XCTAssertEqual(
+            ConnectionModel.receiver(phase: "connected", requester: "", code: "").label, WorkspaceUI.hostActive)
+        XCTAssertEqual(
+            ConnectionModel.receiver(phase: "connected", requester: "", code: "", controlling: true).label,
+            WorkspaceUI.hostControlling)
     }
     func testStagesMarkOnlyOneCurrentStep() {
         let marks = StageProgress.controller(paired: true, connected: false, controlling: false).map(\.1)

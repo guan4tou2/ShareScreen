@@ -186,6 +186,8 @@ int main(){
    check(receiverConnection(false,false,"offering",L"").label==WorkspaceUI::hostWaitCode,"waiting for code");
    check(receiverConnection(false,false,"pending",L"Mac").peer==L"Mac","pairing request");
    check(receiverConnection(true,true,"",L"").link==Link::active,"controlled");
+   check(receiverConnection(true,true,"",L"").label==WorkspaceUI::hostActive,"connected, idle input");
+   check(receiverConnection(true,true,"",L"",true).label==WorkspaceUI::hostControlling,"input arriving");
    check(stageMark(0,1)==Stage::done&&stageMark(1,1)==Stage::current&&stageMark(2,1)==Stage::pending,"stages");
  }
  DestroyWindow(test);

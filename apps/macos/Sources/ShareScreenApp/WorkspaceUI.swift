@@ -99,6 +99,7 @@ enum WorkspaceUI {
     static let hostWaitHint = "對方必須在兩分鐘內連入"
     static let hostRequestHint = "請在下方允許或拒絕"
     static let hostActive = "已連線，對方可以控制"
+    static let hostControlling = "對方正在控制這台電腦"
     static let otherComputer = "對方電腦"
     static let pairedDevice = "已配對的裝置"
     static let stagePair = "配對"

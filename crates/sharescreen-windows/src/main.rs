@@ -192,13 +192,25 @@ mod runtime {
             let _ = tokio::signal::ctrl_c().await;
             stop.store(true, Ordering::SeqCst);
         });
+        use sharescreen_windows::stall::mark;
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            sharescreen_windows::stall::watch(
+                PathBuf::from(local)
+                    .join("ShareScreen")
+                    .join("logs")
+                    .join("receiver.log"),
+            );
+        }
         loop {
             if quitting.load(Ordering::SeqCst) {
                 break;
             }
+            mark("loop:guardian");
             broker.request(Command::Pulse)?;
+            mark("loop:network");
             let info = sharescreen_windows::network::inventory(&[]);
             let binds = sharescreen_windows::network::automatic_addresses(&info, 53001);
+            mark("loop:monitors");
             let monitors = inventory().unwrap_or_default();
             if binds.is_empty() || monitors.is_empty() || monitors.len() > 7 || !desktop_available()
             {
@@ -233,6 +245,7 @@ mod runtime {
                 clipboard: Some(board.clone()),
                 ..Default::default()
             };
+            mark("loop:identity");
             let server = AgentServer {
                 identity: Identity::load(&dir, sharescreen_session::store::default_store())?,
                 trust: trust.clone(),
@@ -243,6 +256,7 @@ mod runtime {
                     sharescreen_windows::receiver::NativeReceiver::default(),
                 )),
             };
+            mark("loop:bind");
             let mut listeners = Vec::new();
             let mut bind_error = None;
             for address in &binds {
@@ -288,21 +302,26 @@ mod runtime {
             let pulse = tokio::spawn(async move {
                 let mut timer = tokio::time::interval(Duration::from_millis(500));
                 loop {
+                    mark("pulse:wait");
                     timer.tick().await;
+                    mark("pulse:guardian");
                     if stop.load(Ordering::SeqCst) || pulse_broker.request(Command::Pulse).is_err()
                     {
                         let _ = tx.send(true);
                         break;
                     }
+                    mark("pulse:network");
                     let next = sharescreen_windows::network::automatic_addresses(
                         &sharescreen_windows::network::inventory(&[]),
                         53001,
                     );
+                    mark("pulse:monitors");
                     if next != watch_binds || inventory().ok().as_deref() != Some(&monitor_snapshot)
                     {
                         let _ = tx.send(true);
                         break;
                     }
+                    mark("pulse:status");
                     let status = connected
                         .lock()
                         .unwrap()
@@ -316,6 +335,7 @@ mod runtime {
                     let text_only = status.as_ref().is_some_and(|s| {
                         s["roles"]["receive_input"] == false && s["roles"]["text"] == true
                     });
+                    mark("pulse:session");
                     let current = modes
                         .lock()
                         .unwrap()
@@ -343,6 +363,7 @@ mod runtime {
                         .and_then(|v| v["video"]["phase"].as_str())
                         .unwrap_or("off");
                     let changing = !matches!(phase, "active" | "off" | "error");
+                    mark("pulse:print");
                     let mac_mode = status
                         .as_ref()
                         .is_some_and(|s| s["video"]["phase"] == "active");
@@ -354,12 +375,13 @@ mod runtime {
                             format!("接收畫面  {:.1} fps     提交呈現  {:.1} fps     解碼  {:.1} ms     {}×{}",
                             v.received_fps_milli as f64 / 1000., v.painted_fps_milli as f64 / 1000.,
                             v.decode_us as f64 / 1000., v.width, v.height)})),
-                            "layout":current.as_ref().and_then(|s|s.workspace_layout.lock().unwrap().clone()),"workspace_token":token,"mode_access":access,"can_request":can_request,"changing":changing,"desk_epoch":epoch,"mac_mode":mac_mode,"dual":desk,"session":session,"receipt":receipt,"png":png,"transfer":paired && status.as_ref().is_some_and(|s|s["clipboard_active"]==true && s["peer_app_version"].as_str().is_some_and(|v|v.starts_with("0.14."))),"state":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode,clipboard_only).code(),"state_label":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode,clipboard_only).label(desk),"details":format!("可用位址：{}\nWindows 螢幕：{}\n{}",next.iter().map(ToString::to_string).collect::<Vec<_>>().join("、"),monitor_snapshot.iter().map(|m|format!("{} {}×{}，{}",m.name,m.width,m.height,m.connector.as_deref().unwrap_or("連接類型未確認"))).collect::<Vec<_>>().join("、"),if paired && reverse{"請在控制視窗按一下開始，Esc 暫停，關閉視窗結束。"}else if paired && text_only{"本次僅啟用剪貼簿模式，鍵鼠和畫面接收已停用。"}else if desk{"雙向鍵鼠已啟用。移到藍邊或點一下進入 Mac，Esc 結束。"}else if paired && access{"可從這裡切換顯示模式。雙向鍵鼠需要在 Mac 確認。"}else if paired{"請在主控端允許本次切換模式。"}else{"在主控端尋找本機，或使用上面的位址連線。"})})
+                            "layout":current.as_ref().and_then(|s|s.workspace_layout.lock().unwrap().clone()),"workspace_token":token,"mode_access":access,"can_request":can_request,"changing":changing,"input_active":status.as_ref().is_some_and(|s|s["input_active"]==true),"desk_epoch":epoch,"mac_mode":mac_mode,"dual":desk,"session":session,"receipt":receipt,"png":png,"transfer":paired && status.as_ref().is_some_and(|s|s["clipboard_active"]==true && s["peer_app_version"].as_str().is_some_and(|v|v.starts_with("0.14."))),"state":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode,clipboard_only).code(),"state_label":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode,clipboard_only).label(desk),"details":format!("可用位址：{}\nWindows 螢幕：{}\n{}",next.iter().map(ToString::to_string).collect::<Vec<_>>().join("、"),monitor_snapshot.iter().map(|m|format!("{} {}×{}，{}",m.name,m.width,m.height,m.connector.as_deref().unwrap_or("連接類型未確認"))).collect::<Vec<_>>().join("、"),if paired && reverse{"請在控制視窗按一下開始，Esc 暫停，關閉視窗結束。"}else if paired && text_only{"本次僅啟用剪貼簿模式，鍵鼠和畫面接收已停用。"}else if desk{"雙向鍵鼠已啟用。移到藍邊或點一下進入 Mac，Esc 結束。"}else if paired && access{"可從這裡切換顯示模式。雙向鍵鼠需要在 Mac 確認。"}else if paired{"請在主控端允許本次切換模式。"}else{"在主控端尋找本機，或使用上面的位址連線。"})})
                     );
                 }
             });
             let result = server.run_with_listeners(listeners, rx).await;
             pulse.abort();
+            mark("after:advertise");
             let _ = advertise_stop.send(true);
             let advertisement_result =
                 tokio::time::timeout(Duration::from_secs(2), &mut announcement).await;
@@ -385,7 +407,9 @@ mod runtime {
                     serde_json::json!({"state_label":"連線暫時無法啟動","details":error.to_string()})
                 );
             }
+            mark("after:release");
             broker.request(Command::Release)?;
+            mark("after:sleep");
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
         broker.request(Command::Release)?;
@@ -474,7 +498,7 @@ async fn main() {
         let message = format!("ShareScreen：{e}");
         println!(
             "{}",
-            serde_json::json!({"state_label":"無法啟動共享","details":message,"fatal":true})
+            serde_json::json!({"state_label":"無法開始共享","details":message,"fatal":true})
         );
         if !std::env::args().any(|a| a == "--supervised") {
             let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();

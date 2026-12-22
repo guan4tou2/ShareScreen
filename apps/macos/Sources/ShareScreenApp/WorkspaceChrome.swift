@@ -51,12 +51,14 @@ struct ConnectionModel: Equatable {
     }
 
     /// Another computer controls this Mac.
-    static func receiver(phase: String, requester: String, code: String) -> ConnectionModel {
+    static func receiver(phase: String, requester: String, code: String, controlling: Bool = false)
+        -> ConnectionModel
+    {
         switch phase {
         case "connected":
             return .init(
                 peer: requester.isEmpty ? WorkspaceUI.otherComputer : requester, peerSystem: "", link: .active,
-                label: WorkspaceUI.hostActive,
+                label: controlling ? WorkspaceUI.hostControlling : WorkspaceUI.hostActive,
                 hint: "按 Ctrl＋Option＋Escape 立即停止")
         case "idle":
             return .init(

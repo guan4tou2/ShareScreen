@@ -98,6 +98,7 @@ inline constexpr auto hostWaitPeer = L"等待已配對的裝置連入";
 inline constexpr auto hostWaitHint = L"對方必須在兩分鐘內連入";
 inline constexpr auto hostRequestHint = L"請在下方允許或拒絕";
 inline constexpr auto hostActive = L"已連線，對方可以控制";
+inline constexpr auto hostControlling = L"對方正在控制這台電腦";
 inline constexpr auto otherComputer = L"對方電腦";
 inline constexpr auto pairedDevice = L"已配對的裝置";
 inline constexpr auto stagePair = L"配對";
