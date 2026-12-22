@@ -33,6 +33,9 @@ struct Receiver {
     UINT sw,sh,fps; bool hevc; LONGLONG frameDuration;
     volatile LONG refs,closed,stopping;
     volatile LONG gpu_fallback;
+    // A new decoder shows a picture only from the next key frame. Set when the decoder is
+    // replaced mid-stream; the session asks the sender for a key frame at once.
+    volatile LONG refresh_wanted;
     HANDLE ready,done;
     // Decoding and colour conversion run on their own thread. A 1080p frame took
     // 54 ms to decode and 19 ms to convert on the 2026-11-26 hardware run; on the
@@ -214,6 +217,11 @@ static HRESULT initialize(Receiver *r,IMFDXGIDeviceManager *manager=nullptr) {
 static HRESULT switch_to_software(Receiver *r) {
     if(r->decoder){r->decoder->Release();r->decoder=nullptr;}
     return initialize(r);
+}
+// Mid-stream replacement: the new decoder has no reference frames.
+static HRESULT replace_decoder(Receiver *r) {
+    InterlockedExchange(&r->refresh_wanted,1);
+    return switch_to_software(r);
 }
 static uint8_t clamp(int v){return(uint8_t)(v<0?0:v>255?255:v);}
 static HRESULT convert(Receiver *r,IMFSample *sample,uint64_t frame_id) {
@@ -474,12 +482,12 @@ static DWORD WINAPI decode_worker(void *data) {
         if(!packet)continue;
         HRESULT hr=com;
         if(SUCCEEDED(hr)) {
-            if(fallback)hr=switch_to_software(r);
+            if(fallback)hr=replace_decoder(r);
             if(SUCCEEDED(hr))hr=decode(r,packet,length,id);
             // Every compressed frame is independent. Retry the same frame on
             // the software decoder if the driver rejects the D3D path.
             if(FAILED(hr)&&r->gpu_decode) {
-                hr=switch_to_software(r);
+                hr=replace_decoder(r);
                 if(SUCCEEDED(hr))hr=decode(r,packet,length,id);
             }
         }
@@ -614,6 +622,11 @@ extern "C" int ss_receiver_cursor_image(void *handle,const uint8_t *bgra,size_t 
     r->cursor_revision++;
     LeaveCriticalSection(&r->lock);
     notify_cursor(r);return 1;
+}
+// 1 once after the decoder was replaced mid-stream: the sender should send a key frame.
+extern "C" int ss_receiver_take_refresh(void *handle) {
+    Receiver *r=(Receiver*)handle;if(!r||InterlockedCompareExchange(&r->closed,0,0))return 0;
+    return InterlockedExchange(&r->refresh_wanted,0)?1:0;
 }
 // Lock only numeric counters. Never wait on decode, GDI or the UI thread.
 extern "C" int ss_receiver_stats(void *handle,uint32_t *out) {

@@ -184,6 +184,10 @@ pub enum ControlMsg {
     StreamPresented {
         stream_id: u64,
         frame_id: u64,
+        /// The receiver needs a key frame now (0.15). Sent while the stream is active, where
+        /// older controllers ignore this message entirely.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        refresh: bool,
     },
     StreamCommit {
         stream_id: u64,
@@ -636,6 +640,28 @@ mod video_stats_tests {
         let encoded = serde_json::to_value(message).unwrap();
         assert!(encoded["body"].get("video_stats").is_none());
         assert!(encoded["body"].get("video_arrivals").is_none());
+    }
+    #[test]
+    fn key_frame_requests_ride_on_presented_without_breaking_older_peers() {
+        let old: ControlMsg = serde_json::from_str(
+            r#"{"type":"stream-presented","body":{"stream_id":3,"frame_id":9}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            old,
+            ControlMsg::StreamPresented { refresh: false, .. }
+        ));
+        let plain = serde_json::to_value(&old).unwrap();
+        assert!(plain["body"].get("refresh").is_none());
+        let request = ControlMsg::StreamPresented {
+            stream_id: 3,
+            frame_id: 9,
+            refresh: true,
+        };
+        assert_eq!(
+            serde_json::to_value(request).unwrap()["body"]["refresh"],
+            true
+        );
     }
     #[test]
     fn invalid_receiver_numbers_are_not_publishable() {

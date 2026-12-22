@@ -616,6 +616,19 @@ pub unsafe extern "C" fn ss_video_sender_ready(sender: *mut VideoSender) -> i32 
         },
     )
 }
+/// 1 once after the receiver asked for a key frame; the next frame should be one.
+#[no_mangle]
+pub unsafe extern "C" fn ss_video_sender_take_refresh(sender: *mut VideoSender) -> i32 {
+    guard(
+        || 0,
+        || {
+            sender
+                .as_ref()
+                .is_some_and(|s| s.inner.video.take_refresh(s.stream))
+                .into()
+        },
+    )
+}
 #[no_mangle]
 pub unsafe extern "C" fn ss_video_sender_frame(
     sender: *mut VideoSender,

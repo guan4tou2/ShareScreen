@@ -262,6 +262,8 @@ final class VideoSender {
     private let handle: UnsafeMutableRawPointer
     init(handle: UnsafeMutableRawPointer) { self.handle = handle }
     var ready: Bool { ss_video_sender_ready(handle) == 1 }
+    /// The receiver asked for a key frame; true once per request.
+    func takeRefresh() -> Bool { ss_video_sender_take_refresh(handle) == 1 }
     func send(_ data: Data, frame: UInt64) -> Bool {
         data.withUnsafeBytes {
             ss_video_sender_frame(handle, $0.bindMemory(to: UInt8.self).baseAddress, data.count, frame) == 1

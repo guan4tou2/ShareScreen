@@ -62,6 +62,18 @@ final class EncodedFrameGate {
         defer { lock.unlock() }
         record(sent ? 1 : 2, delay: ageMS, send: sendMS)
     }
+    private var refreshes = 0
+    /// Key frames the receiver asked for since this stream started.
+    var refreshRequests: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return refreshes
+    }
+    func recordRefreshRequest() {
+        lock.lock()
+        refreshes += 1
+        lock.unlock()
+    }
     func recordBackpressure() {
         lock.lock()
         defer { lock.unlock() }
@@ -70,6 +82,7 @@ final class EncodedFrameGate {
     }
     func reset() {
         lock.lock()
+        refreshes = 0
         pending.removeAll()
         events.removeAll()
         lock.unlock()
