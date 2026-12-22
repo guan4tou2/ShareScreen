@@ -73,7 +73,14 @@ struct SettingsTab: View {
                         app.cancelAutomaticRouting()
                     }
                 }
-            Hint("睡眠喚醒或暫時斷線後，自動尋找同一台裝置。恢復連線後仍需要你按開始控制。")
+            Hint("睡眠喚醒或暫時斷線後，自動尋找同一台裝置。")
+            Toggle("重新連線後恢復原本的控制或延伸桌面", isOn: $app.resumeControlAutomatically)
+                .disabled(!app.automaticConnection)
+                .onChange(of: app.resumeControlAutomatically) { _ in app.saveConnectionSettings() }
+            Hint(
+                app.resumeControlAutomatically
+                    ? "只在斷線前正在使用、同一台已配對裝置、螢幕排列沒變且 Mac 已解鎖時恢復。按中斷連線則不會恢復。"
+                    : "關閉時，重新連線後需要你按「繼續」。")
             Toggle(
                 "登入時開啟 ShareScreen",
                 isOn: Binding(

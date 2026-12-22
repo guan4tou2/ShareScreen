@@ -157,7 +157,10 @@ extension AppState {
             }
             if let proposal = snapshot.workspace_edit { receiveProposal(proposal) }
             if let action = snapshot.workspace_request, action != 0 { handleWorkspaceRequest(action) }
+            resumeIfChosen()
         } else {
+            // Decided at the moment the connection drops, from what was running then.
+            if previousState == "connected" { resumeAfterDrop = controlling || videoPhase == "active" }
             clearWorkspaceAccess()
             stopControl()
             remoteMonitors = []
@@ -248,6 +251,7 @@ extension AppState {
         if clipboardSupported { clipboardSupported = false }
         resumeAfterWake = false
         resumeAvailable = false
+        resumeAfterDrop = false
         connectionRetries = 0
         peerAppVersion = nil
         peerPlatform = nil
@@ -281,6 +285,21 @@ extension AppState {
         resumeWindowsControl = false
         videoPhase = "off"
         videoMessage = WorkspaceUI.windowsMode
+    }
+
+    /// After an automatic reconnect, start again what was running before the drop, when the
+    /// person chose that. Only for the same paired device with an unchanged arrangement (the
+    /// cases that offer "continue") and never while the Mac is locked.
+    func resumeIfChosen() {
+        guard
+            ResumePolicy.resumes(
+                chosen: resumeControlAutomatically, wasActive: resumeAfterDrop, offered: resumeAvailable,
+                arrangementReady: arrangementReady, idle: !controlling && videoPhase == "off" && !switchingMode,
+                locked: ResumePolicy.screenLocked())
+        else { return }
+        resumeAfterDrop = false
+        if preferredMode == "mac" { startMacMode() } else { startControl(activate: false) }
+        linkMessage = "已重新連線並恢復" + (preferredMode == "mac" ? WorkspaceUI.macMode : "鍵鼠控制")
     }
 
     func findWindows() {
@@ -406,6 +425,7 @@ extension AppState {
             [verifiedCandidate] + linkCandidates.filter { $0.address != candidate.address }, automatic: automaticProbe)
     }
     private func scheduleReconnect(_ candidates: [LinkCandidate], automatic: Bool) {
+        resumeAfterDrop = controlling || videoPhase == "active"
         probe = nil
         probeCandidate = nil
         checkingLink = false
