@@ -38,7 +38,7 @@ struct SessionCard: View {
                     && !app.checkingLink
                     && app.expectedFingerprint.count == 64
                 {
-                    Button("讓 對方控制本機") { confirmReverse = true }
+                    Button("讓對方控制本機") { confirmReverse = true }
                         .disabled(!app.accessibilityGranted)
                         .confirmationDialog(
                             "允許已配對裝置操作本機？", isPresented: $confirmReverse, titleVisibility: .visible
@@ -73,11 +73,11 @@ struct SessionCard: View {
                         Button("拒絕") { app.layoutProposal = nil }
                     }
                 }
-                Hint(app.allowWindowsModes ? "對方可在首頁或螢幕頁切換。停止控制或斷線時取消授權。" : "允許後，對方能啟動所選螢幕的延伸畫面。")
+                Hint(app.allowWindowsModes ? "對方可在首頁或螢幕頁切換。停止控制或斷線時取消授權。" : "允許後，對方能在所選螢幕啟動\(WorkspaceUI.macMode)。")
             }
             if app.windowsDeskRequest && app.controlling && app.deskStatus == nil {
                 HStack {
-                    Text("對方要求操作 本機與延伸桌面").fixedSize(horizontal: false, vertical: true)
+                    Text("對方要求操作本機與延伸桌面").fixedSize(horizontal: false, vertical: true)
                     Button("允許本次控制本機") { app.enableDesk() }.disabled(app.remoteOwnership || app.switchingMode)
                     Button("拒絕") { app.windowsDeskRequest = false }
                 }
@@ -95,7 +95,7 @@ struct SessionCard: View {
                     Button(WorkspaceUI.startDualInput) { confirmDesk = true }
                         .disabled(app.remoteOwnership || app.switchingMode)
                         .confirmationDialog(
-                            "允許對方操作本機 與延伸桌面？", isPresented: $confirmDesk, titleVisibility: .visible
+                            "允許對方操作本機與延伸桌面？", isPresented: $confirmDesk, titleVisibility: .visible
                         ) {
                             Button("僅允許本次") {
                                 app.enableDesk()
@@ -157,7 +157,7 @@ struct SessionCard: View {
                     Hint("不限定螢幕品牌或筆電／桌機；合計最多 8 個螢幕。")
                 }.font(.callout)
             } else {
-                Hint("對方支援鍵鼠控制，未提供延伸畫面。")
+                Hint("對方支援鍵鼠控制，未提供\(WorkspaceUI.macMode)。")
             }
             DisclosureGroup("游標與捲動速度") { SpeedControls(app: app) }.font(.callout)
         }

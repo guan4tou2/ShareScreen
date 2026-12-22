@@ -54,7 +54,7 @@ struct ScreenMapPreview: View {
                     VStack(spacing: 3) {
                         Text(app.displayName(for: block)).font(.caption).lineLimit(2)
                         if block.id == app.receiverMonitor || block.dell {
-                            Text(app.videoPhase == "active" ? "延伸桌面" : "接收螢幕").font(.caption2)
+                            Text(app.videoPhase == "active" ? WorkspaceUI.macMode : "接收螢幕").font(.caption2)
                         } else {
                             Text(app.displaySource(for: block)).font(.caption2).foregroundStyle(.secondary)
                         }

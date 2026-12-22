@@ -124,7 +124,7 @@ final class RemoteInputController {
             Set(nativeSurfaces.keys).isDisjoint(with: Set(monitors.map(\.id))),
             blocks.count == monitors.count + nativeSurfaces.count
         else {
-            throw ControlError.message("排列需包含本機 Mac 與已連線的 對方螢幕，請重新載入遠端配置並套用")
+            throw ControlError.message("排列需包含本機 Mac 與已連線的對方螢幕，請重新載入遠端配置並套用")
         }
         self.router = try NativeInputRouter(layout: layout, ids: blocks.map(\.id))
         layoutJSON = layout

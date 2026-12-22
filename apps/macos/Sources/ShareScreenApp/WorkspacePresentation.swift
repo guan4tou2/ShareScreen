@@ -29,7 +29,7 @@ struct WorkspacePresentation: Equatable {
         readiness: SetupReadiness, remoteOwnership: Bool, hasIssue: Bool, textOnly: Bool = false, reverse: Bool = false
     ) {
         if reverse {
-            headline = readiness.connection == "connected" ? "已允許 對方控制本機" : "正在交換鍵鼠方向"
+            headline = readiness.connection == "connected" ? "已允許對方控制本機" : "正在交換鍵鼠方向"
             badge = readiness.connection == "connected" ? "已允許" : WorkspaceUI.phaseConnecting
             tone = .active
             menuSymbol = "keyboard"

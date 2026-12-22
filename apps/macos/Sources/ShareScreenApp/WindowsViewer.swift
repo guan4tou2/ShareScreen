@@ -62,7 +62,7 @@ final class WindowsViewer {
             let w = NSWindow(
                 contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false, screen: screen)
             w.isReleasedWhenClosed = false
-            w.title = "延伸桌面"
+            w.title = WorkspaceUI.macMode
             w.backgroundColor = .black
             w.hasShadow = false
             w.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)

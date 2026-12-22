@@ -183,7 +183,7 @@ static void change_role(const std::string& command){
     if(!flag(status,"sharing")&&!flag(status,"out_busy")){
         result(call(command));return;
     }
-    if(MessageBoxW(window,L"切換角色會停止現在的共享、鍵鼠及延伸畫面。確認繼續？",L"ShareScreen",MB_YESNO|MB_DEFBUTTON2)!=IDYES)return;
+    if(MessageBoxW(window,L"切換角色會停止現在的共享、鍵鼠及延伸桌面。確認繼續？",L"ShareScreen",MB_YESNO|MB_DEFBUTTON2)!=IDYES)return;
     auto reply=call("{\"op\":\"stop\"}");
     if(!field(reply,"error").empty()){result(reply);return;}
     pending_role=command;switching.begin(GetTickCount64());
@@ -979,7 +979,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         for(int i=4;i<7;i++)control(L"BUTTON",groups[i],60+i,20,146,100,30,0,WS_TABSTOP|BS_OWNERDRAW);
         sectionDisplay=control(L"STATIC",WorkspaceUI::displayTitle,0,36,205,680,24,0,SS_NOPREFIX);
         sectionNote=control(L"STATIC",L"在首頁選擇已配對裝置即可自動尋找位址。若要變更信任或新增裝置，請前往「裝置」。",0,36,250,680,44,0,SS_NOPREFIX);
-        displayNote=control(L"STATIC",L"在「螢幕」選擇要分享的本機桌面。接收延伸畫面時，請在主控端的「設定」調整解析度、更新率和編碼。",0,36,250,680,44,0,SS_NOPREFIX);
+        displayNote=control(L"STATIC",L"在「螢幕」選擇要分享的本機桌面。接收延伸桌面時，請在主控端的「設定」調整解析度、更新率和編碼。",0,36,250,680,44,0,SS_NOPREFIX);
         const wchar_t* metrics[]={WorkspaceUI::rtt,WorkspaceUI::sent,WorkspaceUI::received,WorkspaceUI::painted};
         for(int i=0;i<4;i++){
             control(L"STATIC",metrics[i],87+i,36+170*i,235,163,23,0);

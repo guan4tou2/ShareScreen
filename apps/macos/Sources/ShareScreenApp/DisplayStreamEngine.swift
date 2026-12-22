@@ -231,7 +231,7 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
                 }
                 engine.encoded(sample, generation: generation, ageMS: finished.ageMS)
             }, refcon: Unmanaged.passUnretained(self).toOpaque(), compressionSessionOut: &session)
-        guard result == noErr, let session else { throw StreamError.message("無法建立 視訊編碼器") }
+        guard result == noErr, let session else { throw StreamError.message("無法建立視訊編碼器") }
         encoder = session
         for (key, value) in [
             (kVTCompressionPropertyKey_RealTime, kCFBooleanTrue as CFTypeRef),
@@ -249,11 +249,11 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             ),
         ] {
             guard VTSessionSetProperty(session, key: key, value: value) == noErr else {
-                throw StreamError.message("無法設定 視訊編碼參數")
+                throw StreamError.message("無法設定視訊編碼參數")
             }
         }
         guard VTCompressionSessionPrepareToEncodeFrames(session) == noErr else {
-            throw StreamError.message("無法準備 視訊編碼器")
+            throw StreamError.message("無法準備視訊編碼器")
         }
         enable()
         setCapture(stream)
@@ -421,7 +421,7 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
                     parameterSet(format, index, &ptr, &size, &count, &header) == noErr, header == 4, let ptr,
                     size > 0
                 else {
-                    fail("缺少 視訊SPS/PPS", generation: generation)
+                    fail("缺少視訊 SPS/PPS", generation: generation)
                     return
                 }
                 annex.append(contentsOf: [0, 0, 0, 1])

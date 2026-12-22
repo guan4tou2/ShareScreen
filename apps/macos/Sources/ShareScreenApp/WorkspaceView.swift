@@ -126,7 +126,7 @@ struct WorkspaceView: View {
                     Hint("本次只控制主螢幕，不傳送畫面與剪貼簿。")
                     HStack {
                         Button("結束控制") { app.disconnect() }
-                        Button("切回 本機主控") { app.connect() }
+                        Button("切回本機主控") { app.connect() }
                     }
                 }
             } else if app.textSession {

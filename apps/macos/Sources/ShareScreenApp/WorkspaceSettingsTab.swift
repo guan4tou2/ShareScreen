@@ -14,7 +14,7 @@ struct SettingsTab: View {
             DashboardCard {
                 SectionHeading(WorkspaceUI.displayTitle, icon: "display.2")
                 if !["off", "error"].contains(app.videoPhase) {
-                    Hint("切回「各自顯示」後即可調整解析度、更新率和編碼方式。")
+                    Hint("切回「\(WorkspaceUI.windowsMode)」後即可調整解析度、更新率和編碼方式。")
                 }
                 QualitySettings(app: app)
                 if app.peerPlatform == "macos" {
@@ -127,7 +127,8 @@ struct SettingsTab: View {
             permissionRow("鍵鼠控制", detail: "用本機的鍵盤與觸控板操作對方電腦", granted: app.accessibilityGranted, capture: false)
             Divider()
             permissionRow(
-                "螢幕錄製", detail: "只用於 延伸桌面：擷取新建的延伸畫面並傳到所選螢幕", granted: app.screenCaptureGranted, capture: true)
+                "螢幕錄製", detail: "只用於\(WorkspaceUI.macMode)：擷取新建的延伸畫面並傳到所選螢幕", granted: app.screenCaptureGranted,
+                capture: true)
             if !app.accessibilityGranted || !app.screenCaptureGranted {
                 DisclosureGroup("設定頁找不到 ShareScreen，或開關已開卻仍未授權？") {
                     Hint("在對應的權限頁按「加入」，選擇目前的 ShareScreen 並開啟。若舊項目已開啟卻仍被拒絕，先移除舊項目再重新加入。")
