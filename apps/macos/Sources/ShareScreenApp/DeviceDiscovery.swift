@@ -12,12 +12,7 @@ struct DiscoveredWindows: Identifiable, Equatable {
     func preferredAddresses(local: NetworkInventory) -> [String] {
         // A Bridge is a distinct OS type, not proof of Thunderbolt. Its active
         // IPv4 link-local address still provides a direct-link candidate.
-        let directLinkReady = local.adapters.contains { adapter in
-            adapter.up && ["ethernet", "thunderbolt", "bridge"].contains(adapter.kind)
-                && adapter.addresses.contains {
-                    $0.hasPrefix("169.254.") && NetworkEndpoint($0 + ":1")?.ipv4 == true
-                }
-        }
+        let directLinkReady = local.directLinkReady
         func priority(_ address: String) -> Int {
             guard directLinkReady, let endpoint = NetworkEndpoint(address), endpoint.ipv4,
                 endpoint.host.hasPrefix("169.254.")
