@@ -18,6 +18,7 @@ static STEP: AtomicUsize = AtomicUsize::new(0);
 static SINCE_MS: AtomicU64 = AtomicU64::new(0);
 static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+static PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 fn now_ms() -> u64 {
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
@@ -71,6 +72,14 @@ fn write(path: &PathBuf, line: &str) {
     }
 }
 
+/// Write one line to the watcher's log, for work outside the marked loop. Does nothing before
+/// `watch` starts.
+pub fn note(line: &str) {
+    if let Some(path) = PATH.get() {
+        write(path, line);
+    }
+}
+
 /// Start the watcher thread. It writes to `path` and never blocks the receiver.
 pub fn watch(path: PathBuf) {
     if let Some(dir) = path.parent() {
@@ -78,6 +87,7 @@ pub fn watch(path: PathBuf) {
     }
     mark("start");
     write(&path, "receiver started");
+    let _ = PATH.set(path.clone());
     std::thread::spawn(move || {
         let mut open: Option<(usize, u64)> = None;
         loop {
