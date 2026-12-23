@@ -132,6 +132,8 @@ final class SessionBridge {
     private var generation = 0
     /// True while `connect` loads the identity and opens the session on a background queue.
     private(set) var isOpening = false
+    /// When the current open began; opening normally takes milliseconds.
+    private(set) var openingSince: Date?
     /// Opening loads the identity from the keychain, which can wait on a system prompt, so it
     /// runs off the main thread. The handle is installed on the main thread when it is ready.
     func connect(address: String, clipboardOnly: Bool) {
@@ -140,6 +142,7 @@ final class SessionBridge {
         let ticket = generation
         let directory = directory
         isOpening = true
+        openingSince = Date()
         DispatchQueue.global(qos: .userInitiated).async {
             let opened = directory.withCString { dir in
                 address.withCString { ss_session_connect_mode(dir, $0, clipboardOnly ? 1 : 0) }
@@ -155,6 +158,7 @@ final class SessionBridge {
                     return
                 }
                 self.isOpening = false
+                self.openingSince = nil
                 self.handle = opened
             }
         }
@@ -232,6 +236,7 @@ final class SessionBridge {
     func disconnect() {
         generation += 1
         isOpening = false
+        openingSince = nil
         if let handle {
             ss_session_stop(handle)
             ss_session_free(handle)

@@ -124,3 +124,10 @@ final class ForegroundTakeoverTests: XCTestCase {
         XCTAssertTrue(RemoteInputController.foregroundTookOver(atEntry: 10, now: 20, own: 1))
     }
 }
+
+final class KeychainWaitTests: XCTestCase {
+    func testASlowOpenPointsToTheKeychainPrompt() {
+        XCTAssertNil(AppState.keychainWaitMessage(openingFor: 0.4))
+        XCTAssertTrue(AppState.keychainWaitMessage(openingFor: 3)?.contains("永遠允許") == true)
+    }
+}
