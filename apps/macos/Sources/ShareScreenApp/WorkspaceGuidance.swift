@@ -22,6 +22,23 @@ struct WorkspaceIssue: Equatable {
                 detail: "請把兩台電腦的 ShareScreen 更新到同一版，或到「\(WorkspaceUI.diagnostics)」頁關閉「下次只連線共用剪貼簿」。",
                 action: .retryConnection)
         }
+        // Opening failed before any connection: the keychain refused the pairing identity (a
+        // denied prompt, or a rebuilt app it no longer recognises), or nothing is paired.
+        if value.contains("identity-unavailable") {
+            return Self(
+                title: "無法讀取這台 Mac 的配對身分",
+                detail:
+                    "macOS 鑰匙圈拒絕了 ShareScreen 的存取。請按重試，若出現鑰匙圈對話框，輸入 Mac 登入密碼並按「永遠允許」。沒有出現對話框時，打開「鑰匙圈存取」，搜尋 com.sharescreen.session，在「存取控制」允許 ShareScreen。",
+                action: .retryConnection)
+        }
+        if value.contains("not-paired") {
+            return Self(title: "尚未與這台電腦配對", detail: "請先到「裝置」頁完成配對，再連線。", action: .reviewPairing)
+        }
+        if value.contains("trust-unavailable") {
+            return Self(
+                title: "無法讀取已配對電腦清單", detail: "ShareScreen 的設定資料夾無法讀取。請重新開啟 ShareScreen；若持續發生，請複製診斷摘要回報。",
+                action: .retryConnection)
+        }
         if value.contains("handshake-timeout:tcp") || value.contains("tcp connect:") {
             return Self(
                 title: "無法連到對方的共享服務",

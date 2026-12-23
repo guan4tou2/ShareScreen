@@ -76,6 +76,28 @@ pub(crate) fn to_c(json: String) -> *mut c_char {
     }
 }
 
+thread_local! {
+    /// Why the last `connect_mode` on this thread returned NULL.
+    static OPEN_ERROR: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+fn open_failed(reason: String) -> *mut SessionInner {
+    OPEN_ERROR.with(|e| *e.borrow_mut() = Some(reason));
+    std::ptr::null_mut()
+}
+
+/// Why the last session open on this thread returned NULL: `identity-unavailable: …`,
+/// `trust-unavailable`, `not-paired`, `peer-not-paired` or `connect: …`. NULL when it did not
+/// fail. Call it on the thread that opened. Free with `ss_session_string_free`.
+#[no_mangle]
+pub extern "C" fn ss_session_open_error() -> *mut c_char {
+    guard(std::ptr::null_mut, || {
+        OPEN_ERROR
+            .with(|e| e.borrow().clone())
+            .map_or(std::ptr::null_mut(), to_c)
+    })
+}
+
 fn fail(token: &str) -> *mut c_char {
     to_c(json!({"ok": false, "error": token}).to_string())
 }
@@ -258,20 +280,22 @@ unsafe fn connect_mode(
     let Some(dir) = (unsafe { opt_str(directory) }) else {
         return std::ptr::null_mut();
     };
+    OPEN_ERROR.with(|e| *e.borrow_mut() = None);
     let Some(address) = (unsafe { opt_str(address) }) else {
         return std::ptr::null_mut();
     };
-    let Ok(identity) = Identity::load(&PathBuf::from(dir), crate::store::default_store()) else {
-        return std::ptr::null_mut();
+    let identity = match Identity::load(&PathBuf::from(dir), crate::store::default_store()) {
+        Ok(identity) => identity,
+        Err(e) => return open_failed(format!("identity-unavailable: {e}")),
     };
     let Ok(trust) = TrustStore::open(&PathBuf::from(dir)) else {
-        return std::ptr::null_mut();
+        return open_failed("trust-unavailable".into());
     };
     let Ok(pins) = trust.pinned_leaf_fingerprints() else {
-        return std::ptr::null_mut();
+        return open_failed("trust-unavailable".into());
     };
     if pins.is_empty() {
-        return std::ptr::null_mut();
+        return open_failed("not-paired".into());
     }
     let mut limits = SessionLimits {
         clipboard_only,
@@ -282,7 +306,7 @@ unsafe fn connect_mode(
     if let Some((fp, w, h)) = target {
         pins.retain(|p| p == &fp);
         if pins.is_empty() {
-            return std::ptr::null_mut();
+            return open_failed("peer-not-paired".into());
         }
         limits.receive_target = Some((w, h, queue.clone()));
         let path = PathBuf::from(dir);
@@ -301,7 +325,7 @@ unsafe fn connect_mode(
             *inner.local_poll.lock().unwrap() = Some(std::time::Instant::now());
             Arc::into_raw(inner) as *mut SessionInner
         }
-        Err(_) => std::ptr::null_mut(),
+        Err(e) => open_failed(format!("connect: {e}")),
     }
 }
 

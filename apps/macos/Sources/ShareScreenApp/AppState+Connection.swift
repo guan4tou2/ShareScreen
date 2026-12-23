@@ -72,9 +72,12 @@ extension AppState {
             return
         }
         guard let snapshot = session.status() else {
+            let reason = session.openError
             disconnect()
             connectionState = "error"
-            connectionMessage = "連線狀態讀取失敗"
+            connectionMessage = reason ?? "連線狀態讀取失敗"
+            ConnectionLog.logger.notice(
+                "open failed \(String((reason ?? "status").prefix(while: { $0 != ":" })), privacy: .public)")
             return
         }
         if reverseRequested {

@@ -134,6 +134,8 @@ final class SessionBridge {
     private(set) var isOpening = false
     /// When the current open began; opening normally takes milliseconds.
     private(set) var openingSince: Date?
+    /// Why the last open failed before any connection existed (see `ss_session_open_error`).
+    private(set) var openError: String?
     /// Opening loads the identity from the keychain, which can wait on a system prompt, so it
     /// runs off the main thread. The handle is installed on the main thread when it is ready.
     func connect(address: String, clipboardOnly: Bool) {
@@ -143,9 +145,16 @@ final class SessionBridge {
         let directory = directory
         isOpening = true
         openingSince = Date()
+        openError = nil
         DispatchQueue.global(qos: .userInitiated).async {
             let opened = directory.withCString { dir in
                 address.withCString { ss_session_connect_mode(dir, $0, clipboardOnly ? 1 : 0) }
+            }
+            // Read on the opening thread: the reason is kept per thread.
+            var reason: String?
+            if opened == nil, let pointer = ss_session_open_error() {
+                reason = String(cString: pointer)
+                ss_session_string_free(pointer)
             }
             let bits = UInt(bitPattern: opened)
             DispatchQueue.main.async { [weak self] in
@@ -159,6 +168,7 @@ final class SessionBridge {
                 }
                 self.isOpening = false
                 self.openingSince = nil
+                self.openError = reason
                 self.handle = opened
             }
         }

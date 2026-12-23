@@ -147,3 +147,14 @@ final class PeerClosedTests: XCTestCase {
         XCTAssertTrue(RecoveryPolicy.retryable("controller-unresponsive"))
     }
 }
+
+final class OpenFailureTests: XCTestCase {
+    /// Hardware run 2026-12-23: the keychain refused the identity (CSSMERR_CSP_OPERATION_AUTH_DENIED)
+    /// and the card said only "connection status could not be read".
+    func testAnOpenFailureNamesItsCause() {
+        XCTAssertEqual(
+            WorkspaceIssue.explain("identity-unavailable: platform: keychain read failed")?.title, "無法讀取這台 Mac 的配對身分")
+        XCTAssertEqual(WorkspaceIssue.explain("not-paired")?.action, .reviewPairing)
+        XCTAssertEqual(WorkspaceIssue.explain("trust-unavailable")?.title, "無法讀取已配對電腦清單")
+    }
+}
