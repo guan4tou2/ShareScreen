@@ -120,7 +120,15 @@ final class AppState: ObservableObject {
     /// Edge rules that keep the pointer on the Mac (corners, full screen, a held key).
     @Published var edgeCrossing = EdgeCrossingGuard.Settings()
     /// Control or the extended desktop was running when the connection dropped.
-    var resumeAfterDrop = false
+    var lastResumeReport: String?
+    var resumeAfterDrop = false {
+        didSet {
+            if oldValue != resumeAfterDrop {
+                ConnectionLog.logger.notice(
+                    "resumeAfterDrop \(oldValue, privacy: .public) -> \(self.resumeAfterDrop, privacy: .public)")
+            }
+        }
+    }
     @Published var preferredMode = "windows"
     @Published var peerDisplayName = ""
     var resumeAfterWake = false

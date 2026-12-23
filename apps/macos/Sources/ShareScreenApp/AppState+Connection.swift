@@ -35,6 +35,7 @@ extension AppState {
     func pollConnection() {
         input.validateAvailability()
         if recoveryActive && Date() > recoveryDeadline {
+            ConnectionLog.logger.notice("recovery deadline passed")
             disconnect()
             connectionMessage = "重新連線已逾時，請確認對方的共享服務與線路"
             linkMessage = connectionMessage
@@ -43,6 +44,7 @@ extension AppState {
         if Date().timeIntervalSince(lastNetworkRead) > 5 { refreshNetwork() }
         if recoveryActive && connectionState != "connecting" && connectionState != "connected" {
             if Date() > recoveryDeadline || recoveryCandidates.isEmpty {
+                ConnectionLog.logger.notice("recovery out of candidates")
                 recoveryActive = false
                 statusTimer?.invalidate()
                 statusTimer = nil
@@ -51,6 +53,9 @@ extension AppState {
             }
             if Date() >= nextAttempt {
                 let candidate = recoveryCandidates.removeFirst()
+                ConnectionLog.logger.notice(
+                    "attempt kind=\(candidate.adapter.kind, privacy: .public) linkLocal=\(candidate.address.hasPrefix("169.254.") || candidate.address.lowercased().hasPrefix("fe80"), privacy: .public) left=\(self.recoveryCandidates.count, privacy: .public)"
+                )
                 openConnection(address: candidate.address)
             }
             return
@@ -133,6 +138,7 @@ extension AppState {
             }
             if let report = snapshot.network?.remote { knownNetwork = report }
             if recoveryActive {
+                ConnectionLog.logger.notice("recovered")
                 recoveryActive = false
                 recoveryCandidates = []
                 resumeAvailable = !textSession
@@ -175,12 +181,22 @@ extension AppState {
             resumeIfChosen()
         } else {
             // Decided at the moment the connection drops, from what was running then.
-            if previousState == "connected" { resumeAfterDrop = controlling || videoPhase == "active" }
+            if previousState == "connected" {
+                resumeAfterDrop = controlling || videoPhase == "active"
+                ConnectionLog.logger.notice(
+                    "drop error=\(String((snapshot.error ?? "").prefix(while: { $0 != ":" }).prefix(40)), privacy: .public) state=\(snapshot.state, privacy: .public) controlling=\(self.controlling, privacy: .public) video=\(self.videoPhase, privacy: .public) retryable=\(RecoveryPolicy.retryable(snapshot.error), privacy: .public)"
+                )
+            }
             clearWorkspaceAccess()
             stopControl()
             remoteMonitors = []
             connectionMessage = snapshot.error ?? (snapshot.state == "connecting" ? "正在連線…" : "連線已中斷")
             if snapshot.state == "error" || snapshot.state == "disconnected" {
+                if recoveryActive {
+                    ConnectionLog.logger.notice(
+                        "attempt failed error=\(String((snapshot.error ?? "").prefix(while: { $0 != ":" }).prefix(40)), privacy: .public)"
+                    )
+                }
                 stopMacMode(resumeControl: false)
                 stopCursorOverlay()
                 displayStream.stop()
@@ -225,7 +241,8 @@ extension AppState {
                     routeFingerprint != nil, RecoveryPolicy.retryable(snapshot.error)
                 {
                     let candidates = LinkCandidate.retryOrder(
-                        LinkCandidate.available(knownNetwork), failed: attemptedAddress, denied: deniedUntil)
+                        LinkCandidate.available(knownNetwork), failed: attemptedAddress, denied: deniedUntil,
+                        local: localNetwork)
                     scheduleReconnect(candidates, automatic: true)
                 } else {
                     statusTimer?.invalidate()
@@ -233,19 +250,21 @@ extension AppState {
                 }
             }
         }
-        if snapshot.state == "connected", automaticConnection, !checkingLink, Date().timeIntervalSince(lastProbe) > 30,
+        // Moving to a cable reconnects, which stops control and the extended desktop: wait until
+        // neither runs.
+        if snapshot.state == "connected", automaticConnection, !checkingLink, !controlling, videoPhase == "off",
+            Date().timeIntervalSince(lastProbe) > 30,
             let report = snapshot.network?.remote, snapshot.network?.report_age_ms ?? UInt64.max < 15_000
         {
             let current = report.adapter(endpoint: snapshot.network?.peer_endpoint)
             let currentWired =
                 current.map { ["ethernet", "thunderbolt"].contains($0.kind) } == true
-                && localNetwork.adapter(endpoint: snapshot.network?.local_endpoint).map {
-                    ["ethernet", "thunderbolt"].contains($0.kind)
-                } == true
+                && localNetwork.wiredEndpoint(snapshot.network?.local_endpoint)
             if !currentWired,
                 let candidate = LinkCandidate.available(report).first(where: {
                     $0.priority == 0 && $0.address != snapshot.network?.peer_endpoint
                         && deniedUntil[$0.address, default: .distantPast] < Date()
+                        && localNetwork.likelyReachable($0.address)
                 })
             {
                 checkLink(candidate, automatic: true)
@@ -253,6 +272,7 @@ extension AppState {
         }
     }
     func disconnect() {
+        ConnectionLog.logger.notice("disconnect")
         clearWorkspaceAccess()
         imagesRequested = false
         imageAgreement = false
@@ -307,6 +327,14 @@ extension AppState {
     /// person chose that. Only for the same paired device with an unchanged arrangement (the
     /// cases that offer "continue") and never while the Mac is locked.
     func resumeIfChosen() {
+        if resumeAfterDrop {
+            let report =
+                "resume check chosen=\(resumeControlAutomatically) offered=\(resumeAvailable) ready=\(arrangementReady) controlling=\(controlling) video=\(videoPhase) switching=\(switchingMode)"
+            if report != lastResumeReport {
+                lastResumeReport = report
+                ConnectionLog.logger.notice("\(report, privacy: .public)")
+            }
+        }
         guard
             ResumePolicy.resumes(
                 chosen: resumeControlAutomatically, wasActive: resumeAfterDrop, offered: resumeAvailable,
@@ -444,6 +472,9 @@ extension AppState {
         // A drop has already stopped control by the time it gets here and recorded what was
         // running, so keep that record; a link change while connected records it now.
         resumeAfterDrop = resumeAfterDrop || controlling || videoPhase == "active"
+        ConnectionLog.logger.notice(
+            "schedule reconnect candidates=\(candidates.count, privacy: .public) automatic=\(automatic, privacy: .public)"
+        )
         probe = nil
         probeCandidate = nil
         checkingLink = false

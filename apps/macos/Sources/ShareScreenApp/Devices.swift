@@ -191,10 +191,20 @@ func identifyScreens() {
 }
 
 extension LinkCandidate {
-    static func retryOrder(_ paths: [Self], failed: String, denied: [String: Date], now: Date = Date()) -> [Self] {
+    /// The path that just failed goes last, unless it is a direct link that is still ready here:
+    /// then the drop was most likely a stall, and the cable is the fastest way back. Paths this Mac
+    /// can likely reach come before the rest.
+    static func retryOrder(
+        _ paths: [Self], failed: String, denied: [String: Date], local: NetworkInventory = .empty, now: Date = Date()
+    ) -> [Self] {
         var seen = Set<String>()
         let unique = paths.filter { seen.insert($0.address).inserted }
+        let failedPath = unique.filter { $0.address == failed }
+        let cableFirst =
+            NetworkEndpoint(failed)?.host.hasPrefix("169.254.") == true && local.directLinkReady ? failedPath : []
         let usable = unique.filter { $0.address != failed && denied[$0.address, default: .distantPast] <= now }
-        return usable + unique.filter { $0.address == failed }
+        let reachable = usable.filter { local.likelyReachable($0.address) }
+        let rest = usable.filter { !local.likelyReachable($0.address) }
+        return cableFirst + reachable + rest + (cableFirst.isEmpty ? failedPath : [])
     }
 }

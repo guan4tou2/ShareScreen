@@ -42,3 +42,51 @@ final class DiscoveryRouteTests: XCTestCase {
         XCTAssertFalse(app.linkMessage.contains("已停止連線"))
     }
 }
+
+/// Addresses from the 2026-12-23 hardware run: Windows advertised Hyper-V and VMware adapters as
+/// wired, and the Mac reached Windows through a USB4 cable on its Thunderbolt Bridge.
+final class RecoveryRouteTests: XCTestCase {
+    private func adapter(_ id: String, _ kind: String, _ addresses: [String], up: Bool = true) -> NetworkAdapter {
+        NetworkAdapter(id: id, name: id, kind: kind, up: up, addresses: addresses, link_speed_bps: nil)
+    }
+    private func mac(cable: Bool = true) -> NetworkInventory {
+        NetworkInventory(
+            adapters: [
+                adapter("bridge0", "bridge", cable ? ["169.254.88.229", "fe80::1%bridge0"] : ["fe80::1%bridge0"]),
+                adapter("en0", "wifi", ["10.240.134.5"]),
+                adapter("bridge100", "other", ["192.168.139.3"]),
+            ], listeners: [], error: nil)
+    }
+    private var windows: [LinkCandidate] {
+        let wired = adapter("eth", "ethernet", [])
+        let wifi = adapter("wifi", "wifi", [])
+        return ["169.254.27.166", "172.18.112.1", "172.19.176.1", "192.168.123.1", "192.168.19.1"].map {
+            LinkCandidate(address: $0 + ":53001", adapter: wired)
+        } + [LinkCandidate(address: "10.240.134.82:53001", adapter: wifi)]
+    }
+
+    func testAStalledCableIsRetriedFirstAndUnreachableAdaptersLast() {
+        let order = LinkCandidate.retryOrder(
+            windows, failed: "169.254.27.166:53001", denied: ["169.254.27.166:53001": .distantFuture], local: mac()
+        ).map(\.address)
+        XCTAssertEqual(order.prefix(2), ["169.254.27.166:53001", "10.240.134.82:53001"])
+        XCTAssertEqual(order.count, 6)
+    }
+
+    func testAPulledCableGoesLastAndWiFiComesFirst() {
+        let order = LinkCandidate.retryOrder(
+            windows, failed: "169.254.27.166:53001", denied: [:], local: mac(cable: false)
+        ).map(\.address)
+        XCTAssertEqual(order.first, "10.240.134.82:53001")
+        XCTAssertEqual(order.last, "169.254.27.166:53001")
+    }
+
+    func testTheThunderboltBridgeCountsAsWired() {
+        let cable = windows[0]
+        XCTAssertTrue(cable.verifiedWired(localEndpoint: "169.254.88.229:50000", inventory: mac()))
+        XCTAssertFalse(cable.verifiedWired(localEndpoint: "10.240.134.5:50000", inventory: mac()))
+        XCTAssertFalse(mac().wiredEndpoint("192.168.139.3:50000"))
+        XCTAssertFalse(mac().likelyReachable("172.18.112.1:53001"))
+        XCTAssertTrue(mac().likelyReachable("10.240.134.82:53001"))
+    }
+}

@@ -33,6 +33,37 @@ struct NetworkInventory: Codable, Equatable {
         return adapters.contains { $0.kind == "wifi" && routable($0) }
             && !adapters.contains { ["ethernet", "thunderbolt"].contains($0.kind) && routable($0) }
     }
+    /// A wired or bridge adapter is up with an IPv4 link-local address: a cable straight to the
+    /// other computer. A bridge alone is not proof of Thunderbolt, but its link-local address is a
+    /// direct link. A pulled cable takes that address away.
+    var directLinkReady: Bool {
+        adapters.contains { adapter in
+            adapter.up && ["ethernet", "thunderbolt", "bridge"].contains(adapter.kind)
+                && adapter.addresses.contains { $0.hasPrefix("169.254.") && NetworkEndpoint($0 + ":1")?.ipv4 == true }
+        }
+    }
+    /// The local end of a connection sits on a wired adapter, or on a bridge's IPv4 link-local address.
+    func wiredEndpoint(_ endpoint: String?) -> Bool {
+        guard let adapter = adapter(endpoint: endpoint), adapter.up else { return false }
+        if ["ethernet", "thunderbolt"].contains(adapter.kind) { return true }
+        return adapter.kind == "bridge" && NetworkEndpoint(endpoint ?? "")?.host.hasPrefix("169.254.") == true
+    }
+    /// A hint for ordering, never a filter: the address is link-local with a direct link ready, or
+    /// in the same /24 as an IPv4 address of an adapter here that is up. Masks are not known, so a
+    /// wider network still gets tried, only later. Virtual adapters on the other computer (Hyper-V,
+    /// VMware) advertise addresses this Mac cannot reach; trying them first cost about 20 seconds.
+    func likelyReachable(_ address: String) -> Bool {
+        guard let endpoint = NetworkEndpoint(address), endpoint.ipv4 else { return false }
+        if endpoint.host.hasPrefix("169.254.") { return directLinkReady }
+        let prefix = endpoint.host.split(separator: ".").prefix(3)
+        return adapters.contains { adapter in
+            adapter.up
+                && adapter.addresses.contains {
+                    NetworkEndpoint($0 + ":1")?.ipv4 == true && !$0.hasPrefix("169.254.")
+                        && $0.split(separator: ".").prefix(3) == prefix
+                }
+        }
+    }
     func adapter(endpoint: String?) -> NetworkAdapter? {
         guard let endpoint, let host = NetworkEndpoint(endpoint)?.host else { return nil }
         let matches = adapters.filter { a in
@@ -137,10 +168,7 @@ struct LinkCandidate: Equatable, Identifiable {
         }.sorted { $0.priority == $1.priority ? $0.address < $1.address : $0.priority < $1.priority }
     }
     func verifiedWired(localEndpoint: String?, inventory: NetworkInventory) -> Bool {
-        priority == 0
-            && inventory.adapter(endpoint: localEndpoint).map {
-                ["ethernet", "thunderbolt"].contains($0.kind) && $0.up
-            } == true
+        priority == 0 && inventory.wiredEndpoint(localEndpoint)
     }
 }
 /// Reads OS interface type and address state. Never scans the LAN or guesses a cable specification.
