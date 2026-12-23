@@ -19,9 +19,12 @@
 #include <windowsx.h>
 #include <commctrl.h>
 #include <objidl.h>
-#include <oleacc.h>
 namespace Gdiplus{using std::min;using std::max;}
 #include <gdiplus.h>
+// MSVC's libraries do not define CLSID_AccPropServices or PROPID_ACC_*; define them here
+// (DEFINE_GUID under INITGUID is selectany, so MinGW's own copies do not clash).
+#include <initguid.h>
+#include <oleacc.h>
 #include "connection_model.hpp"
 #include "json_view.hpp"
 #include <memory>
