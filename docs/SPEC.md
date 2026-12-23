@@ -62,13 +62,13 @@
 |---|---|---|---|
 | F01 | 預設 Windows 模式與明確的連線狀態 | 未配對不能送輸入，不能進入 Mac 模式 | build-verified。實機只觀察到連線狀態顯示；「未配對拒絕輸入」pending |
 | F02 | 拓撲路由 | 負座標、不同 DPI、上下／左右相鄰、邊界部分重疊都有確定映射；禁止重疊與非法尺寸 | hardware-verified（部分）：跨兩台 Windows 螢幕並返回（10/14）、主 Mac 與 Dell 兩側跨入 Latitude（10/15）。最外側像素、其他 DPI 組合 pending |
-| F03 | Mac → Windows 輸入 | 滑鼠、左右鍵、捲動、鍵盤 down/up；切換與斷線時釋放全部按鍵；注入事件不再被擷取成迴圈 | hardware-verified（部分）：移動、點擊、打字、捲動（10/14）、觸控板平順捲動（10/16）、方向鍵與 Shift 選取（10/30）。斷線時釋放按鍵 pending |
-| F04 | Mac 延伸桌面 | 所選 Windows 螢幕顯示獨立、可拖入視窗的 Mac 桌面，其餘維持 Windows；不修改 Windows 原生螢幕排列 | hardware-verified（部分）：首幀、無閃爍、視窗拖曳、鍵鼠、持續捲動清楚（10/14，0.5.4）。Mac↔延伸畫面跨越自 0.6.3 起未通過（10/21、10/30），0.6.6 待測 |
+| F03 | Mac → Windows 輸入 | 滑鼠、左右鍵、捲動、鍵盤 down/up；切換與斷線時釋放全部按鍵；注入事件不再被擷取成迴圈 | hardware-verified（部分）：移動、點擊、打字、捲動（10/14）、觸控板平順捲動（10/16）、方向鍵與 Shift 選取（10/30）。按住 Shift 時中斷連線，Windows 在斷線後放開 Shift（12/23） |
+| F04 | Mac 延伸桌面 | 所選 Windows 螢幕顯示獨立、可拖入視窗的 Mac 桌面，其餘維持 Windows；不修改 Windows 原生螢幕排列 | hardware-verified（部分）：首幀、無閃爍、視窗拖曳、鍵鼠、持續捲動清楚（10/14，0.5.4）。Mac↔延伸畫面經 Windows 內建螢幕雙向跨越通過（12/23，0.14.10） |
 | F05 | 原子切換 | prepare → ready/first-frame → commit；超時、拒絕、舊 generation 的回覆全部回滾 | hardware-verified（部分）：正常提交（10/14）、首幀逾時後恢復 Windows 模式各觀察到（10/15）。拒絕與舊回覆只有 build-verified |
 | F06 | 隱藏區域處理 | Mac 模式禁止遠端 Windows 游標進入被接收視窗覆蓋的區域；Windows 本機接管時釋放限制 | build-verified；實機 pending |
 | F07 | 安全配對 | 雙端確認、裝置固定憑證、加密傳輸、可撤銷；未知來源／重播／過大訊息拒絕 | hardware-verified（部分）：手動指紋配對與既有配對的加密重連（10/13 起多次）。六位碼完整流程（錯碼、拒絕、逾時）與撤銷 pending |
 | F08 | 連線選擇 | 已可達且經驗證的有線 IP 優先，Wi-Fi 次之；不能只憑介面名稱宣稱 Thunderbolt 可用 | build-verified。10/16 實機觀察到探索選到 Wi-Fi 位址而握手逾時，已補回歸測試；修正後的選路、插拔線備援 pending |
-| F09 | 失效復原 | heartbeat 1 秒；3 秒未收到則撤銷租約、釋放輸入、接收視窗退出全螢幕；重連不自動恢復遠端按鍵 | build-verified；實機 pending |
+| F09 | 失效復原 | heartbeat 1 秒；3 秒未收到則撤銷租約、釋放輸入、接收視窗退出全螢幕；重連不自動恢復遠端按鍵 | hardware-verified（部分）：Mac 程式暫停 6 秒時，Windows 約 3.3 秒內放開按住的 Shift，Mac 顯示「輸入已釋放」，重試連線不自動恢復按鍵（12/23）。接收視窗退出全螢幕 pending |
 | F10 | 操作介面 | Mac：狀態、模式、停止、權限、排列；Windows：配對、接收狀態、停止；接收目標由 Mac 選擇；提供空／錯誤／切換中狀態 | hardware-verified（部分）：Mac 工作區與設定（CUA 觀察，至 0.6.6）、Windows 主視窗啟動與共享（使用者確認）。Windows 通知區、錯誤狀態 pending |
 | F11 | 設定與啟動 | 版本化設定原子寫入；損壞時使用安全預設；自動啟動由使用者選擇 | hardware-verified（部分）：設定與排列重開後保留（10/30）。損壞復原只有 build-verified；Windows 登入後啟動 pending |
 | F12 | 可拖曳螢幕排列 | 以實際偵測的螢幕方塊拖曳排列；支援左右、上下、負座標、邊緣吸附、套用／取消／還原預設與保存；重疊或無法連通時顯示原因並禁止套用；兩模式沿用同一排列 | hardware-verified（部分）：Mac 拖曳、吸附、命名、取消、保存、貼齊（10/13、10/15）。熱插拔後重新排列 pending |
