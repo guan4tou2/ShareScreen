@@ -52,6 +52,14 @@ struct WorkspaceIssue: Equatable {
         {
             return Self(title: "電腦身分無法確認", detail: "請核對已配對的電腦。身分不同時不會自動重試或接管輸入。", action: .reviewPairing)
         }
+        // This Mac's ShareScreen stopped answering for over 3 seconds (a hang, a debugger, heavy
+        // load): the session released input for safety. Nothing is wrong with the other computer.
+        if value.contains("controller-unresponsive") {
+            return Self(
+                title: "這台 Mac 的 ShareScreen 曾暫停回應",
+                detail: "為了安全，已釋放輸入並中斷連線。可以直接重試；已開啟自動連線時會自動重新連線，但不會自動恢復控制。",
+                action: .retryConnection)
+        }
         if value.contains("heartbeat") || value.contains("transport:") || value.contains("write-failed")
             || value.contains("connect-timeout")
         {
@@ -134,7 +142,7 @@ enum RecoveryPolicy {
         }
         return [
             "heartbeat", "tcp connect:", "transport:", "write-failed", "handshake-timeout", "connect-timeout",
-            "peer-closed",
+            "peer-closed", "controller-unresponsive",
         ]
         .contains(where: value.contains) || peerClosed(value)
     }

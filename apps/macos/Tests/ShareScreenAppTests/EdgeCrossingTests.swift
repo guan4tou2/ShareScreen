@@ -138,4 +138,12 @@ final class PeerClosedTests: XCTestCase {
         XCTAssertFalse(issue?.detail.contains("https://") ?? true)
         XCTAssertTrue(issue?.detail.hasSuffix("weird: thing happened") ?? false)
     }
+
+    /// Hardware run 2026-12-23: the Mac app was stopped for 6 seconds.
+    func testAMacThatStoppedAnsweringIsExplainedAndRetried() {
+        let issue = WorkspaceIssue.explain("controller-unresponsive")
+        XCTAssertEqual(issue?.title, "這台 Mac 的 ShareScreen 曾暫停回應")
+        XCTAssertEqual(issue?.action, .retryConnection)
+        XCTAssertTrue(RecoveryPolicy.retryable("controller-unresponsive"))
+    }
 }
