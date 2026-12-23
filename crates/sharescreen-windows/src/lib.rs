@@ -478,6 +478,8 @@ pub mod network;
 
 pub mod guardian;
 
+pub mod restart;
+
 #[cfg(windows)]
 pub mod manager;
 
