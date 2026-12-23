@@ -54,8 +54,6 @@ final class RemoteInputController {
         set { crossing.settings = newValue }
     }
     private var crossing = EdgeCrossingGuard()
-    /// The Mac app in front when the pointer last went to the other computer.
-    private var foregroundAtEntry: pid_t?
     /// Control＋Option＋L: the pointer stays on the computer it is on, in both directions.
     private(set) var pointerLocked = false
     /// The lock key went down; its key-up must not reach either computer.
@@ -320,11 +318,7 @@ final class RemoteInputController {
             stop(reason: "Mac 螢幕配置已變更，已恢復本機操作")
             return
         }
-        if remote
-            && Self.foregroundTookOver(
-                atEntry: foregroundAtEntry, now: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                own: ProcessInfo.processInfo.processIdentifier)
-        {
+        if remote && !NSRunningApplication.current.isActive {
             stop(reason: "Mac 前景操作已接管；連線保留，可重新啟用鍵鼠控制", disposition: .pause)
             return
         }
@@ -335,14 +329,6 @@ final class RemoteInputController {
         if !CGEvent.tapIsEnabled(tap: tap) {
             stop(reason: "輸入擷取已停用；連線保留，請重新啟用鍵鼠控制", disposition: .pause)
         }
-    }
-    /// Another Mac app came to the front while the pointer was on the other computer. ShareScreen
-    /// itself coming forward is not a takeover. macOS may refuse to bring ShareScreen forward
-    /// when control starts without a click (an automatic resume), so the app that was in front
-    /// at the crossing is the reference, not ShareScreen.
-    static func foregroundTookOver(atEntry: pid_t?, now: pid_t?, own: pid_t) -> Bool {
-        guard let now, now != own else { return false }
-        return now != atEntry
     }
     private func transmit(_ input: [String: Any]) -> Bool {
         if send?(input) == true { return true }
@@ -639,7 +625,6 @@ final class RemoteInputController {
             return false
         }
         releaseLocalHeldInputs()
-        foregroundAtEntry = NSWorkspace.shared.frontmostApplication?.processIdentifier
         remote = true
         motionScale.reset()
         routingStats.windowsEntries &+= 1
