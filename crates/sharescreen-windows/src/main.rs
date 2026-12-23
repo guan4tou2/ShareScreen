@@ -11,6 +11,30 @@ mod runtime {
         trust::TrustStore,
     };
     use sharescreen_windows::guardian::{Broker, Command};
+    /// Runs a blocking OS query on the blocking pool and keeps pulsing the guardian meanwhile.
+    /// A slow query (a monitor query took 2.7 s on hardware) must not exhaust the 3-second lease;
+    /// pulses still stop when this runtime itself stops. Gives up after 10 seconds.
+    async fn pulsing<T: Send + 'static>(
+        broker: &Broker,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, String> {
+        let mut job = tokio::task::spawn_blocking(work);
+        // A query that never returns must not keep this process alive forever: give up, exit,
+        // and let the manager restart the worker, as an expired lease did before.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            tokio::select! {
+                done = &mut job => return done.map_err(|e| e.to_string()),
+                _ = tokio::time::sleep_until(deadline) => {
+                    sharescreen_windows::stall::note("blocking query did not finish in 10 s");
+                    return Err("系統查詢逾時".into());
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(500)) => {
+                    broker.request(Command::Pulse)?;
+                }
+            }
+        }
+    }
     use std::{path::PathBuf, sync::Arc};
 
     fn inventory() -> Result<Vec<MonitorInfo>, String> {
@@ -208,12 +232,13 @@ mod runtime {
             mark("loop:guardian");
             broker.request(Command::Pulse)?;
             mark("loop:network");
-            let info = sharescreen_windows::network::inventory(&[]);
-            let binds = sharescreen_windows::network::automatic_addresses(&info, 53001);
-            mark("loop:monitors");
-            let monitors = inventory().unwrap_or_default();
-            if binds.is_empty() || monitors.is_empty() || monitors.len() > 7 || !desktop_available()
-            {
+            let (binds, monitors, unlocked) = pulsing(&broker, || {
+                let info = sharescreen_windows::network::inventory(&[]);
+                let binds = sharescreen_windows::network::automatic_addresses(&info, 53001);
+                (binds, inventory().unwrap_or_default(), desktop_available())
+            })
+            .await?;
+            if binds.is_empty() || monitors.is_empty() || monitors.len() > 7 || !unlocked {
                 println!(
                     "{}",
                     serde_json::json!({"state_label":"等待網路、螢幕或 Windows 解鎖","details":"請確認有 1～7 個活動 Windows 螢幕、私人 Wi-Fi／有線網路，且 Windows 已解鎖。介面與 IP 變更會自動重新偵測。"})
@@ -246,8 +271,13 @@ mod runtime {
                 ..Default::default()
             };
             mark("loop:identity");
+            let identity_dir = dir.clone();
+            let identity = pulsing(&broker, move || {
+                Identity::load(&identity_dir, sharescreen_session::store::default_store())
+            })
+            .await??;
             let server = AgentServer {
-                identity: Identity::load(&dir, sharescreen_session::store::default_store())?,
+                identity,
                 trust: trust.clone(),
                 backend,
                 monitors: monitors.clone(),
@@ -299,6 +329,51 @@ mod runtime {
             let stop = quitting.clone();
             let monitor_snapshot = monitors.clone();
             let mailbox = board.clone();
+            // The guardian ends this process when pulses stop for 3 seconds. Address and monitor
+            // queries can take seconds (one monitor query took 2.7 s on hardware), so they run in
+            // their own task on the blocking pool: a slow query delays only the next check, and
+            // pulses stop only when this runtime itself stops.
+            let tx = Arc::new(tx);
+            let restart = tx.clone();
+            let next = watch_binds.clone();
+            let check_snapshot = monitors.clone();
+            let check = tokio::spawn(async move {
+                let mut timer = tokio::time::interval(Duration::from_millis(500));
+                timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    timer.tick().await;
+                    let started = std::time::Instant::now();
+                    let query = tokio::task::spawn_blocking(|| {
+                        let next = sharescreen_windows::network::automatic_addresses(
+                            &sharescreen_windows::network::inventory(&[]),
+                            53001,
+                        );
+                        (next, inventory().ok())
+                    });
+                    // A query that never returns stops change detection; restart instead, as a
+                    // stalled pulse did before.
+                    let Ok(Ok((current, now))) =
+                        tokio::time::timeout(Duration::from_secs(5), query).await
+                    else {
+                        sharescreen_windows::stall::note(
+                            "address and monitor check failed or timed out",
+                        );
+                        let _ = restart.send(true);
+                        break;
+                    };
+                    let took = started.elapsed();
+                    if took > Duration::from_millis(1500) {
+                        sharescreen_windows::stall::note(&format!(
+                            "slow address and monitor check took {} ms",
+                            took.as_millis()
+                        ));
+                    }
+                    if current != watch_binds || now.as_deref() != Some(&check_snapshot) {
+                        let _ = restart.send(true);
+                        break;
+                    }
+                }
+            });
             let pulse = tokio::spawn(async move {
                 let mut timer = tokio::time::interval(Duration::from_millis(500));
                 loop {
@@ -306,17 +381,6 @@ mod runtime {
                     timer.tick().await;
                     mark("pulse:guardian");
                     if stop.load(Ordering::SeqCst) || pulse_broker.request(Command::Pulse).is_err()
-                    {
-                        let _ = tx.send(true);
-                        break;
-                    }
-                    mark("pulse:network");
-                    let next = sharescreen_windows::network::automatic_addresses(
-                        &sharescreen_windows::network::inventory(&[]),
-                        53001,
-                    );
-                    mark("pulse:monitors");
-                    if next != watch_binds || inventory().ok().as_deref() != Some(&monitor_snapshot)
                     {
                         let _ = tx.send(true);
                         break;
@@ -381,6 +445,7 @@ mod runtime {
             });
             let result = server.run_with_listeners(listeners, rx).await;
             pulse.abort();
+            check.abort();
             mark("after:advertise");
             let _ = advertise_stop.send(true);
             let advertisement_result =
