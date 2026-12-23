@@ -416,6 +416,13 @@ extension AppState {
         }
     }
     var linkCandidates: [LinkCandidate] { networkSnapshot?.remote.map(LinkCandidate.available) ?? [] }
+    /// Paths this Mac can likely reach (and the one in use) first; the rest are usually the other
+    /// computer's virtual adapters (Hyper-V, VMware) or another network.
+    var groupedLinkCandidates: (likely: [LinkCandidate], other: [LinkCandidate]) {
+        let current = networkSnapshot?.peer_endpoint
+        let likely = linkCandidates.filter { $0.address == current || localNetwork.likelyReachable($0.address) }
+        return (likely, linkCandidates.filter { candidate in !likely.contains(candidate) })
+    }
     func cancelAutomaticRouting() {
         discovery.stop()
         discoveryTimer?.invalidate()

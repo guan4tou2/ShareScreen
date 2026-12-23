@@ -201,18 +201,16 @@ struct ConnectionStatusView: View {
                             if let age = app.networkSnapshot?.report_age_ms, age > 15_000 {
                                 Text("資訊已過期，等待\(app.peerName)更新").foregroundStyle(.orange)
                             }
-                            ForEach(app.linkCandidates) { candidate in
-                                HStack {
-                                    Text("\(candidate.adapter.typeLabel)：\(candidate.address)").textSelection(.enabled)
-                                    Spacer()
-                                    if candidate.address == app.networkSnapshot?.peer_endpoint {
-                                        Text(WorkspaceUI.phaseConnected)
-                                    } else {
-                                        Button("檢查並切換") { app.checkLink(candidate) }.disabled(app.checkingLink)
-                                    }
+                            let groups = app.groupedLinkCandidates
+                            ForEach(groups.likely) { candidate in candidateRow(candidate) }
+                            if !groups.other.isEmpty {
+                                DisclosureGroup("其他位址（這台 Mac 可能連不到）：\(groups.other.count) 個") {
+                                    Text("通常是\(app.peerName)的虛擬網卡（例如 Hyper-V、VMware）或不同網段。自動重新連線會最後才嘗試它們。")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                    ForEach(groups.other) { candidate in candidateRow(candidate) }
                                 }
                             }
-                            if app.linkCandidates.count < 2 {
+                            if groups.likely.count < 2 {
                                 Text("要使用備援連線，\(app.peerName)必須同時監聽 Wi-Fi 與有線 IP；只有一個位址時無法切換。").font(.caption)
                                     .foregroundStyle(
                                         .secondary)
@@ -249,6 +247,17 @@ struct ConnectionStatusView: View {
                 app.refreshNetwork()
                 app.refreshHardware()
             }
+    }
+    private func candidateRow(_ candidate: LinkCandidate) -> some View {
+        HStack {
+            Text("\(candidate.adapter.typeLabel)：\(candidate.address)").textSelection(.enabled)
+            Spacer()
+            if candidate.address == app.networkSnapshot?.peer_endpoint {
+                Text(WorkspaceUI.phaseConnected)
+            } else {
+                Button("檢查並切換") { app.checkLink(candidate) }.disabled(app.checkingLink)
+            }
+        }
     }
 }
 

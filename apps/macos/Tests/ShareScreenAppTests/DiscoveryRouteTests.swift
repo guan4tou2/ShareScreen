@@ -90,3 +90,30 @@ final class RecoveryRouteTests: XCTestCase {
         XCTAssertTrue(mac().likelyReachable("10.240.134.82:53001"))
     }
 }
+
+final class CandidateGroupTests: XCTestCase {
+    func testUnreachableAdaptersAreGroupedAfterTheOnesThisMacCanReach() {
+        func adapter(_ id: String, _ kind: String, _ addresses: [String]) -> NetworkAdapter {
+            NetworkAdapter(id: id, name: id, kind: kind, up: true, addresses: addresses, link_speed_bps: nil)
+        }
+        let directory = NSTemporaryDirectory() + UUID().uuidString
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let app = AppState(store: ConfigStore(directory: directory), demoProvider: { "{}" })
+        app.localNetwork = NetworkInventory(
+            adapters: [adapter("bridge0", "bridge", ["169.254.88.229"]), adapter("en0", "wifi", ["10.240.134.5"])],
+            listeners: [], error: nil)
+        let remote = NetworkInventory(
+            adapters: [
+                adapter("usb4", "ethernet", ["169.254.27.166"]), adapter("hyperv", "ethernet", ["172.18.112.1"]),
+                adapter("vmnet8", "ethernet", ["192.168.123.1"]), adapter("wifi", "wifi", ["10.240.134.82"]),
+            ],
+            listeners: ["169.254.27.166:53001", "172.18.112.1:53001", "192.168.123.1:53001", "10.240.134.82:53001"],
+            error: nil)
+        app.networkSnapshot = NetworkSnapshot(
+            supported: true, local_endpoint: "10.240.134.5:50000", peer_endpoint: "10.240.134.82:53001", rtt_ms: 8,
+            rtt_age_ms: 0, remote: remote, report_age_ms: 0, video_mbps: nil)
+        let groups = app.groupedLinkCandidates
+        XCTAssertEqual(Set(groups.likely.map(\.address)), ["169.254.27.166:53001", "10.240.134.82:53001"])
+        XCTAssertEqual(Set(groups.other.map(\.address)), ["172.18.112.1:53001", "192.168.123.1:53001"])
+    }
+}

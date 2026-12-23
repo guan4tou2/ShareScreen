@@ -45,6 +45,7 @@ struct State {
     identity: Identity,
     pairing: Mutex<Option<PairHost>>,
     outgoing: Mutex<crate::controller::Outgoing>,
+    restarts: Mutex<crate::restart::RestartBudget>,
 }
 struct PairHost {
     server: sharescreen_session::pairing::PairingServer,
@@ -79,7 +80,43 @@ fn stop() -> Result<(), String> {
     Ok(())
 }
 /// Sharing always allows clipboard images: the controller's one clipboard switch decides.
+/// A start by a person (or at login) gives back the automatic restarts.
 fn start(clipboard_only: bool) -> Result<(), String> {
+    STATE.get().unwrap().restarts.lock().unwrap().reset();
+    launch(clipboard_only)
+}
+/// The worker stopped without being asked to: its input guardian ended it after a stall of over
+/// 3 seconds, it crashed, or it stopped answering. Start it again a few times; then a person
+/// decides. Nothing restarts after a stop request or a fatal error.
+fn restart_after_failure(clipboard_only: bool, stop: Arc<Mutex<Option<Instant>>>, why: &str) {
+    let state = STATE.get().unwrap();
+    let attempt = state.restarts.lock().unwrap().take(Instant::now());
+    let Some(attempt) = attempt else {
+        *state.report.lock().unwrap() = (
+            json!({"state_label":"接收程序已停止","details":format!("{why}已自動重新啟動 {} 次仍停止。輸入監視程序會清理按鍵；請解鎖 Windows，確認連接與已配對身分後，再按開始共享。", crate::restart::RestartBudget::LIMIT)}),
+            Instant::now(),
+        );
+        return;
+    };
+    *state.report.lock().unwrap() = (
+        json!({"state_label":"正在自動重新啟動共享","details":format!("{why}已釋放輸入，稍後自動重新啟動（第 {attempt} 次，最多 {} 次）。", crate::restart::RestartBudget::LIMIT)}),
+        Instant::now(),
+    );
+    std::thread::spawn(move || {
+        std::thread::sleep(crate::restart::RestartBudget::DELAY);
+        // A stop pressed during the wait wins.
+        if stop.lock().unwrap().is_some() {
+            return;
+        }
+        if let Err(e) = launch(clipboard_only) {
+            *STATE.get().unwrap().report.lock().unwrap() = (
+                json!({"state_label":"接收程序已停止","details":format!("自動重新啟動失敗：{e}")}),
+                Instant::now(),
+            );
+        }
+    });
+}
+fn launch(clipboard_only: bool) -> Result<(), String> {
     if STATE.get().unwrap().outgoing.lock().unwrap().busy() {
         return Err("請先停止主控連線".into());
     }
@@ -159,34 +196,46 @@ fn start(clipboard_only: bool) -> Result<(), String> {
     });
     let watched = process.clone();
     let deadline = stopped.clone();
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(250));
-        let mut child = watched.lock().unwrap();
-        match child.try_wait() {
-            Ok(Some(exit)) => {
-                let mut state = progress.lock().unwrap();
-                state.0 = if state.0["fatal"] == true {
-                    state.0.clone()
-                } else if exit.success() {
-                    json!({"state_label":"已停止","details":"Windows 本機可正常操作；要共享時再次啟動。"})
+    std::thread::spawn(move || {
+        // Set when the worker stopped on its own; the restart runs after the process lock is released.
+        let mut failure: Option<&str> = None;
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            let mut child = watched.lock().unwrap();
+            let requested = *deadline.lock().unwrap();
+            match child.try_wait() {
+                Ok(Some(exit)) => {
+                    let mut state = progress.lock().unwrap();
+                    // A fatal error keeps its own report and is not restarted.
+                    if state.0["fatal"] != true {
+                        if exit.success() || requested.is_some() {
+                            state.0 = json!({"state_label":"已停止","details":"Windows 本機可正常操作；要共享時再次啟動。"});
+                        } else {
+                            failure = Some("接收程序意外停止。");
+                        }
+                    }
+                    break;
+                }
+                Err(_) => break,
+                _ => {}
+            }
+            let stale = progress.lock().unwrap().1.elapsed() > Duration::from_secs(6);
+            if stale || requested.is_some_and(|t| t.elapsed() > Duration::from_secs(5)) {
+                let _ = child.kill();
+                let _ = child.wait();
+                if requested.is_none() {
+                    failure = Some("接收程序失去回應，已停止。");
                 } else {
-                    json!({"state_label":"接收程序已停止","details":"輸入監視程序會清理按鍵。請解鎖 Windows 後重新啟動；若仍失敗，檢查連接與已配對身分。"})
-                };
+                    *progress.lock().unwrap() = (
+                        json!({"state_label":"已停止失去回應的接收程序","details":"獨立輸入監視程序持續釋放按鍵，解鎖 Windows 後才能完成。"}),
+                        Instant::now(),
+                    );
+                }
                 break;
             }
-            Err(_) => break,
-            _ => {}
         }
-        let requested = *deadline.lock().unwrap();
-        let stale = progress.lock().unwrap().1.elapsed() > Duration::from_secs(6);
-        if stale || requested.is_some_and(|t| t.elapsed() > Duration::from_secs(5)) {
-            let _ = child.kill();
-            let _ = child.wait();
-            *progress.lock().unwrap() = (
-                json!({"state_label":"已停止失去回應的接收程序","details":"獨立輸入監視程序持續釋放按鍵，解鎖 Windows 後才能完成。"}),
-                Instant::now(),
-            );
-            break;
+        if let Some(why) = failure {
+            restart_after_failure(clipboard_only, deadline, why);
         }
     });
     *slot = Some(Worker {
@@ -796,7 +845,7 @@ pub fn run(directory: PathBuf, background: bool) -> Result<(), String> {
         .cloned()
         .collect::<Vec<_>>()
         .join("、");
-    STATE.set(State{outgoing:Mutex::default(),worker:Mutex::new(None),pairing:Mutex::new(None),report:Arc::new(Mutex::new((json!({"state_label":"尚未開始共享","details":format!("本機位址：{addresses}\n首次請顯示一次性配對碼，在主控端輸入後於此視窗允許。啟動後自動使用可用的 Wi-Fi／有線私人網路。")}),Instant::now()))),directory,identity}).map_err(|_|"controller already initialized")?;
+    STATE.set(State{outgoing:Mutex::default(),restarts:Mutex::default(),worker:Mutex::new(None),pairing:Mutex::new(None),report:Arc::new(Mutex::new((json!({"state_label":"尚未開始共享","details":format!("本機位址：{addresses}\n首次請顯示一次性配對碼，在主控端輸入後於此視窗允許。啟動後自動使用可用的 Wi-Fi／有線私人網路。")}),Instant::now()))),directory,identity}).map_err(|_|"controller already initialized")?;
     if background {
         let mode = std::fs::read(STATE.get().unwrap().directory.join("sharing-mode"));
         let clipboard_only = match mode {
