@@ -112,3 +112,15 @@ final class EdgeCrossingTests: XCTestCase {
         XCTAssertFalse(AppState.pointerLockMessage(locked: false, remote: true, peer: "Windows").contains("鎖定在"))
     }
 }
+
+final class ForegroundTakeoverTests: XCTestCase {
+    func testOnlyANewFrontAppPausesControl() {
+        // ShareScreen stayed in the background (automatic resume): the app in front at the crossing is fine.
+        XCTAssertFalse(RemoteInputController.foregroundTookOver(atEntry: 10, now: 10, own: 1))
+        XCTAssertFalse(RemoteInputController.foregroundTookOver(atEntry: 10, now: 1, own: 1))
+        XCTAssertFalse(RemoteInputController.foregroundTookOver(atEntry: 1, now: nil, own: 1))
+        // Something else came forward on the Mac.
+        XCTAssertTrue(RemoteInputController.foregroundTookOver(atEntry: 1, now: 20, own: 1))
+        XCTAssertTrue(RemoteInputController.foregroundTookOver(atEntry: 10, now: 20, own: 1))
+    }
+}
