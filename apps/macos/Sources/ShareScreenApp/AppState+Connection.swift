@@ -3,6 +3,11 @@ import SwiftUI
 
 /// 連線：開啟／輪詢／中斷 session、探索、路徑檢查與有界復原。
 extension AppState {
+    /// Opening reads this Mac's pairing identity from the keychain. After an update macOS can ask
+    /// the person to allow that; the session waits until they answer.
+    static func keychainWaitMessage(openingFor seconds: TimeInterval) -> String? {
+        seconds >= 3 ? "正在等待 macOS 允許讀取配對身分。如果看到鑰匙圈對話框，請輸入 Mac 登入密碼並按「永遠允許」" : nil
+    }
     func connect() {
         guard !remoteAddress.trimmingCharacters(in: .whitespaces).isEmpty else {
             connectionMessage = "請先尋找裝置，或輸入對方顯示的區網位址"
@@ -12,7 +17,9 @@ extension AppState {
         connectionRetries = 2
         if expectedFingerprint.count == 64 { routeFingerprint = expectedFingerprint }
         openConnection(address: remoteAddress.trimmingCharacters(in: .whitespaces))
-        if automaticConnection { findWindows() }
+        // A remembered address can be stale (a cable that is unplugged, a new Wi-Fi lease). Look for
+        // the same paired device meanwhile so a failed attempt can move to where it is now.
+        if automaticConnection || routeFingerprint != nil { findWindows() }
     }
     private func openConnection(address: String) {
         attemptedAddress = address
@@ -50,7 +57,15 @@ extension AppState {
         }
         pollLinkProbe()
         if recoveryActive && connectionState == "reconnecting" { return }
-        if session.isOpening { return }
+        if session.isOpening {
+            if let since = session.openingSince,
+                let wait = Self.keychainWaitMessage(openingFor: Date().timeIntervalSince(since)),
+                connectionMessage != wait
+            {
+                connectionMessage = wait
+            }
+            return
+        }
         guard let snapshot = session.status() else {
             disconnect()
             connectionState = "error"
@@ -196,8 +211,9 @@ extension AppState {
                         adapter: NetworkAdapter(
                             id: "remembered", name: WorkspaceUI.pairedDevices, kind: "other", up: true, addresses: [],
                             link_speed_bps: nil))
+                    // The identity is pinned, so a discovered address can only reach the paired device.
                     let alternatives =
-                        automaticConnection && routeFingerprint != nil
+                        routeFingerprint != nil
                         ? discoveredWindows.filter { $0.fingerprint == routeFingerprint }.flatMap {
                             $0.preferredAddresses(local: localNetwork)
                         }.filter { $0 != attemptedAddress && deniedUntil[$0, default: .distantPast] < Date() }.map {
