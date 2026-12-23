@@ -235,7 +235,7 @@ struct ArrangementCard: View {
             } else {
                 ScreenMapPreview(app: app)
             }
-            Hint(app.demoMode ? "離線預覽，對方螢幕為示範；連線後會載入實際螢幕。" : "綠色邊線是游標可以跨越的位置。")
+            Hint(app.demoMode ? "離線預覽，對方螢幕為示範；連線後會載入實際螢幕。" : "綠色邊線是游標可以跨越的位置；同一條邊上沒有綠線的部分，游標會停在邊緣。")
             if !app.nearGaps.isEmpty {
                 Label("螢幕之間有小縫隙，游標無法跨越。請到「調整排列」按「貼齊此邊」。", systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange)
