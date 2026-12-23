@@ -38,6 +38,7 @@ final class RemoteInputController {
     private var monitors: [String: RemoteMonitor] = [:]
     private var point = CGPoint.zero
     private var remote = false
+    private var foreground = ForegroundWatch()
     private var nativeSurfaceID: String?
     private var handoffBarrier = PointerHandoffBarrier()
     private(set) var routingStats = PointerRoutingStats()
@@ -318,8 +319,16 @@ final class RemoteInputController {
             stop(reason: "Mac 螢幕配置已變更，已恢復本機操作")
             return
         }
-        if remote && !NSRunningApplication.current.isActive {
-            stop(reason: "Mac 前景操作已接管；連線保留，可重新啟用鍵鼠控制", disposition: .pause)
+        if remote,
+            let lost = foreground.check(
+                now: DispatchTime.now().uptimeNanoseconds, active: NSRunningApplication.current.isActive)
+        {
+            ConnectionLog.logger.notice("foreground \(lost == .lost ? "lost" : "never gained", privacy: .public)")
+            stop(
+                reason: lost == .lost
+                    ? "Mac 前景操作已接管；連線保留，可重新啟用鍵鼠控制"
+                    : "macOS 沒有讓 ShareScreen 取得前景；連線保留，請重新啟用鍵鼠控制",
+                disposition: .pause)
             return
         }
         if IsSecureEventInputEnabled() {
@@ -626,6 +635,7 @@ final class RemoteInputController {
         }
         releaseLocalHeldInputs()
         remote = true
+        foreground.start(now: DispatchTime.now().uptimeNanoseconds, active: NSRunningApplication.current.isActive)
         motionScale.reset()
         routingStats.windowsEntries &+= 1
         inputMethodGesture.reset(flags: flags)
@@ -980,5 +990,31 @@ extension RemoteInputController {
             return
         }
         point = saved.position
+    }
+}
+
+/// Activation is asynchronous: right after the handoff asks for the foreground, the app can
+/// still read as inactive for a few hundred milliseconds. Hardware run 2026-12-23: the next
+/// availability check (every 0.2 s) took that for a takeover, paused control and handed the
+/// foreground back. Only a loss after the foreground was held, or no foreground within the
+/// grace period, pauses control.
+struct ForegroundWatch {
+    enum Loss { case lost, neverGained }
+    static let grace: UInt64 = 1_500_000_000
+    private var since: UInt64?
+    private var held = false
+
+    mutating func start(now: UInt64, active: Bool) {
+        since = now
+        held = active
+    }
+    mutating func check(now: UInt64, active: Bool) -> Loss? {
+        guard let since else { return active ? nil : .lost }
+        if active {
+            held = true
+            return nil
+        }
+        if held { return .lost }
+        return now &- since > Self.grace ? .neverGained : nil
     }
 }

@@ -158,3 +158,24 @@ final class OpenFailureTests: XCTestCase {
         XCTAssertEqual(WorkspaceIssue.explain("trust-unavailable")?.title, "無法讀取已配對電腦清單")
     }
 }
+
+final class ForegroundWatchTests: XCTestCase {
+    func testActivationThatIsStillArrivingIsNotATakeover() {
+        var watch = ForegroundWatch()
+        watch.start(now: 0, active: false)
+        XCTAssertNil(watch.check(now: 200_000_000, active: false))
+        XCTAssertNil(watch.check(now: 400_000_000, active: true))
+        XCTAssertEqual(watch.check(now: 600_000_000, active: false), .lost)
+    }
+    func testNoForegroundWithinTheGracePeriodPauses() {
+        var watch = ForegroundWatch()
+        watch.start(now: 0, active: false)
+        XCTAssertNil(watch.check(now: 1_400_000_000, active: false))
+        XCTAssertEqual(watch.check(now: 1_600_000_000, active: false), .neverGained)
+    }
+    func testAForegroundHeldAtTheHandoffIsLostAtOnce() {
+        var watch = ForegroundWatch()
+        watch.start(now: 0, active: true)
+        XCTAssertEqual(watch.check(now: 200_000_000, active: false), .lost)
+    }
+}
