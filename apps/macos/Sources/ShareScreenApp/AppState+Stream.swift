@@ -38,6 +38,7 @@ extension AppState {
         preferredMode = "mac"
         saveConnectionSettings()
         resumeAvailable = false
+        resumeAfterDrop = false
         refreshPermissions()
         if let monitor = remoteMonitors.first(where: { $0.id == receiverMonitor }), let stable = monitor.stable_id,
             remoteMonitors.filter({ $0.stable_id == stable }).count == 1

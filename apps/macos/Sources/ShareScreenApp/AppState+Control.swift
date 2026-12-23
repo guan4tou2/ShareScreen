@@ -12,6 +12,7 @@ extension AppState {
     func startControl(activate: Bool = true) {
         guard !clipboardOnly, sessionRoles?.send_input != false else { return }
         resumeAvailable = false
+        resumeAfterDrop = false
         refreshPermissions()
         guard connectionState == "connected", !remoteMonitors.isEmpty, layout.working == layout.baseline,
             ["off", "error", "active"].contains(videoPhase)

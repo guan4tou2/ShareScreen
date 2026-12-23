@@ -33,4 +33,18 @@ final class ResumePolicyTests: XCTestCase {
         app.disconnect()
         XCTAssertFalse(app.resumeAfterDrop)
     }
+
+    /// Hardware run 2026-12-23: a drop stopped control first, then the reconnect recorded
+    /// "nothing was running", so the chosen resume never happened.
+    func testAReconnectKeepsWhatWasRunningAtTheDrop() {
+        let directory = NSTemporaryDirectory() + UUID().uuidString
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let app = AppState(store: ConfigStore(directory: directory), demoProvider: { "{}" })
+        app.resumeAfterDrop = true
+        XCTAssertFalse(app.controlling)
+        app.scheduleReconnect([], automatic: true)
+        XCTAssertTrue(app.resumeAfterDrop)
+        app.startControl()
+        XCTAssertFalse(app.resumeAfterDrop)
+    }
 }

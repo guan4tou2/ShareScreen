@@ -440,8 +440,10 @@ extension AppState {
         scheduleReconnect(
             [verifiedCandidate] + linkCandidates.filter { $0.address != candidate.address }, automatic: automaticProbe)
     }
-    private func scheduleReconnect(_ candidates: [LinkCandidate], automatic: Bool) {
-        resumeAfterDrop = controlling || videoPhase == "active"
+    func scheduleReconnect(_ candidates: [LinkCandidate], automatic: Bool) {
+        // A drop has already stopped control by the time it gets here and recorded what was
+        // running, so keep that record; a link change while connected records it now.
+        resumeAfterDrop = resumeAfterDrop || controlling || videoPhase == "active"
         probe = nil
         probeCandidate = nil
         checkingLink = false
