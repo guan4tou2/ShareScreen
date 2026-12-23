@@ -57,14 +57,29 @@ struct WorkspaceIssue: Equatable {
         {
             return Self(title: "與對方的連線中斷", detail: "輸入已釋放。請確認兩台電腦與線路就緒，再重試；已開啟自動連線時會尋找原本的電腦。", action: .retryConnection)
         }
+        // The peer dropped the socket (TLS without close_notify, a reset): it stopped sharing,
+        // restarted, or gave up waiting. Seen on hardware after a long keychain wait on the Mac.
+        if RecoveryPolicy.peerClosed(value) {
+            return Self(
+                title: "對方關閉了連線",
+                detail: "對方可能已停止共享、重新啟動 ShareScreen，或等待逾時。請確認對方仍在共享，再重試。",
+                action: .retryConnection)
+        }
         // A code with no explanation above: say what to do and keep the code for a report.
         if !value.isEmpty, !value.unicodeScalars.contains(where: { (0x4E00...0x9FFF).contains($0.value) }) {
             return Self(
                 title: "連線發生未預期的錯誤",
-                detail: "請重試。若持續發生，請到「\(WorkspaceUI.diagnostics)」頁複製診斷摘要回報。錯誤代碼：\(value.prefix(120))",
+                detail: "請重試。若持續發生，請到「\(WorkspaceUI.diagnostics)」頁複製診斷摘要回報。錯誤代碼：\(Self.code(value))",
                 action: .retryConnection)
         }
         return nil
+    }
+    /// An error code fit for the card: library help links dropped, at most 120 characters.
+    static func code(_ value: String) -> String {
+        let words = value.split(separator: " ").filter { !$0.hasPrefix("http://") && !$0.hasPrefix("https://") }
+        var text = words.joined(separator: " ")
+        while text.hasSuffix(":") || text.hasSuffix(" ") { text.removeLast() }
+        return String(text.prefix(120))
     }
 }
 
@@ -103,6 +118,12 @@ struct AppRelease: Equatable, Comparable {
 }
 
 enum RecoveryPolicy {
+    /// The other side closed the socket rather than refusing us.
+    static func peerClosed(_ value: String) -> Bool {
+        let value = value.lowercased()
+        return ["peer closed connection", "close_notify", "connection reset", "broken pipe"].contains(
+            where: value.contains)
+    }
     static func retryable(_ error: String?) -> Bool {
         guard let error else { return true }
         let value = error.lowercased()
@@ -115,7 +136,7 @@ enum RecoveryPolicy {
             "heartbeat", "tcp connect:", "transport:", "write-failed", "handshake-timeout", "connect-timeout",
             "peer-closed",
         ]
-        .contains(where: value.contains)
+        .contains(where: value.contains) || peerClosed(value)
     }
 }
 

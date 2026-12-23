@@ -119,3 +119,23 @@ final class KeychainWaitTests: XCTestCase {
         XCTAssertTrue(AppState.keychainWaitMessage(openingFor: 3)?.contains("永遠允許") == true)
     }
 }
+
+final class PeerClosedTests: XCTestCase {
+    /// The exact message from a 2026-12-23 hardware run.
+    private let observed =
+        "malformed frame: io: peer closed connection without sending tls close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof"
+
+    func testAClosedSocketIsExplainedAndRetried() {
+        let issue = WorkspaceIssue.explain(observed)
+        XCTAssertEqual(issue?.title, "對方關閉了連線")
+        XCTAssertEqual(issue?.action, .retryConnection)
+        XCTAssertTrue(RecoveryPolicy.retryable(observed))
+    }
+
+    func testAnUnknownCodeDropsLibraryLinks() {
+        let issue = WorkspaceIssue.explain("weird: thing happened: https://example.invalid/x")
+        XCTAssertEqual(issue?.title, "連線發生未預期的錯誤")
+        XCTAssertFalse(issue?.detail.contains("https://") ?? true)
+        XCTAssertTrue(issue?.detail.hasSuffix("weird: thing happened") ?? false)
+    }
+}
