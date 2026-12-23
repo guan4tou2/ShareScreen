@@ -42,7 +42,7 @@ struct ConnectionStatusView: View {
                         )
                         Text(app.peerVersionMessage)
                         if let roles = app.sessionRoles { Text(roles.summary) }
-                        DisclosureGroup("原始狀態與錯誤代碼") {
+                        FormDisclosure(title: "原始狀態與錯誤代碼") {
                             Text(app.connectionMessage).textSelection(.enabled)
                             Text(app.videoMessage).textSelection(.enabled)
                         }
@@ -204,7 +204,7 @@ struct ConnectionStatusView: View {
                             let groups = app.groupedLinkCandidates
                             ForEach(groups.likely) { candidate in candidateRow(candidate) }
                             if !groups.other.isEmpty {
-                                DisclosureGroup("其他位址（這台 Mac 可能連不到）：\(groups.other.count) 個") {
+                                FormDisclosure(title: "其他位址（這台 Mac 可能連不到）：\(groups.other.count) 個") {
                                     Text("通常是\(app.peerName)的虛擬網卡（例如 Hyper-V、VMware）或不同網段。自動重新連線會最後才嘗試它們。")
                                         .font(.caption).foregroundStyle(.secondary)
                                     ForEach(groups.other) { candidate in candidateRow(candidate) }
@@ -277,4 +277,34 @@ private struct DiagnosticsWindow: NSViewRepresentable {
         return view
     }
     func updateNSView(_ nsView: Probe, context: Context) {}
+}
+
+/// A disclosure row for a grouped Form. Inside such a Form, DisclosureGroup's triangle exposes no
+/// accessibility action, so VoiceOver and automation could not open it. The title here is a
+/// button that reports whether the content is shown.
+struct FormDisclosure<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: () -> Content
+    @State private var expanded = false
+
+    var body: some View {
+        Button {
+            expanded.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text(title)
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(expanded ? "已展開" : "已收合")
+        if expanded {
+            content().padding(.leading, 20)
+        }
+    }
 }
