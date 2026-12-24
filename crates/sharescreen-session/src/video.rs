@@ -941,8 +941,13 @@ async fn send_video(inner: Arc<SessionInner>, id: u64, token: String) -> Result<
     let mut latest = inner.video.latest.subscribe();
     let initial = latest.borrow_and_update().clone();
     if let Some(packet) = initial {
+        // Measured like every later frame, or a stream whose only frame is this one never
+        // reports a queueing delay.
+        inner.diagnostics.record_send(id, packet.id);
+        let started = std::time::Instant::now();
         write_packet(&mut tls, id, Some(&packet)).await?;
         inner.diagnostics.record_video(packet.data.len());
+        inner.diagnostics.record_video_write(started.elapsed());
     }
     let mut heartbeat = tokio::time::interval(Duration::from_secs(1));
     loop {
