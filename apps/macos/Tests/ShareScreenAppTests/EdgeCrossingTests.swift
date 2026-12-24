@@ -203,3 +203,13 @@ final class PeerRejectedTests: XCTestCase {
         XCTAssertFalse(RecoveryPolicy.retryable(raw))
     }
 }
+
+@MainActor
+final class SymmetricPairingTests: XCTestCase {
+    func testEitherComputerCanShowOrEnterTheCode() {
+        XCTAssertEqual(WorkspaceUI.showCode, "顯示配對碼")
+        XCTAssertEqual(WorkspaceUI.enterCode, "輸入對方的配對碼")
+        XCTAssertFalse(WorkspaceUI.receiverCodeHint.contains("主控"))
+        XCTAssertFalse(WorkspaceUI.receiverApproveHint.contains("主控"))
+    }
+}

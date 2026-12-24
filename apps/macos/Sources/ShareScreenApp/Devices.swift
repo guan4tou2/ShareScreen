@@ -126,25 +126,51 @@ extension AppState {
 
 struct DevicesTab: View {
     @ObservedObject var app: AppState
+    @ObservedObject var host: ReceiverState
     let pair: () -> Void
+    @State private var forgetting: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             PageTitle(WorkspaceUI.devices) {
-                Button("配對新的裝置", action: pair).buttonStyle(.borderedProminent).disabled(!available)
+                HStack {
+                    Button(WorkspaceUI.showCode) {
+                        host.prepare(app)
+                        host.begin(app, pair: true)
+                    }.disabled(!available || host.phase != "idle")
+                    Button(WorkspaceUI.enterCode, action: pair).buttonStyle(.borderedProminent)
+                        .disabled(!available || host.phase != "idle")
+                }
+            }
+            Hint("任一台電腦都可以顯示配對碼，在另一台輸入。配對後兩台互相信任，連線時再選擇由哪一台控制。")
+            if host.phase == "offering" {
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("這台 Mac 的配對碼").font(.headline)
+                            Spacer()
+                            Button(WorkspaceUI.cancelPairing) { host.stop() }
+                        }
+                        Text("本機位址  " + host.address).textSelection(.enabled)
+                        PairingCodeView(host: host)
+                        if !host.message.isEmpty { Text(host.message) }
+                    }.padding(8)
+                }
+            } else if host.phase == "idle" && !host.message.isEmpty {
+                Hint(host.message)
             }
             Text("已配對的電腦").font(.headline)
-            if !available { Hint("請先停止共享、中斷連線並套用或取消排列，再切換裝置。") }
-            if ids.isEmpty { Hint("還沒有配對裝置。請先在對方電腦開啟共享。") }
+            if !available { Hint("請先停止共享、中斷連線並套用或取消排列，再配對或切換裝置。") }
+            if ids.isEmpty { Hint("還沒有配對裝置。按「顯示配對碼」或「輸入對方的配對碼」開始。") }
             ForEach(ids, id: \.self) { id in
                 let current = id == app.expectedFingerprint
                 let profile = current ? app.currentProfile : app.deviceProfiles[id]
                 if let profile {
                     GroupBox {
                         HStack {
-                            Image(systemName: "desktopcomputer").font(.title2)
+                            Image(systemName: "desktopcomputer").font(.title2).accessibilityHidden(true)
                             VStack(alignment: .leading) {
-                                Text(profile.name.isEmpty ? "電腦 " + String(id.prefix(8)) : profile.name).bold()
-                                Text(profile.address + "，" + profile.stream.label).foregroundStyle(.secondary)
+                                Text(name(profile, id)).bold()
+                                Text(details(profile)).foregroundStyle(.secondary)
                             }
                             Spacer()
                             if current {
@@ -152,12 +178,33 @@ struct DevicesTab: View {
                             } else {
                                 Button("選取") { app.selectProfile(id) }.disabled(!available)
                             }
+                            Button(WorkspaceUI.removeDevice, role: .destructive) { forgetting = id }
+                                .disabled(host.phase != "idle")
+                                .accessibilityLabel(WorkspaceUI.removeDevice + " " + name(profile, id))
                         }.padding(8)
                     }
                 }
             }
             Hint("每次連線一台。選取後回首頁連線，將以配對身分檢查對方。")
         }
+        .confirmationDialog(
+            "移除這台電腦？", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button(WorkspaceUI.removeDevice, role: .destructive) {
+                if let id = forgetting { app.forgetDevice(id) }
+                forgetting = nil
+            }
+            Button("取消", role: .cancel) { forgetting = nil }
+        } message: {
+            Text("這台 Mac 會立即停止信任它；若正連線到它，會先中斷連線。之後需要重新配對才能連線。")
+        }
+    }
+    private func name(_ profile: DeviceProfile, _ id: String) -> String {
+        profile.name.isEmpty ? "電腦 " + String(id.prefix(8)) : profile.name
+    }
+    private func details(_ profile: DeviceProfile) -> String {
+        (profile.address.isEmpty ? "位址由自動尋找決定" : profile.address) + "，" + profile.stream.label
     }
     private var available: Bool {
         !app.receiverVisible && app.connectionState == "disconnected" && app.layout.working == app.layout.baseline

@@ -60,6 +60,8 @@ enum WorkspaceUI {
     static let tabHeight: CGFloat = 32
     static let gutter: CGFloat = 12
     static let showCode = "顯示配對碼"
+    static let enterCode = "輸入對方的配對碼"
+    static let removeDevice = "移除"
     static let findDevice = "尋找裝置"
     static let pairDevice = "配對此裝置"
     static let allowDevice = "允許此裝置"
@@ -76,8 +78,8 @@ enum WorkspaceUI {
     static let pairStepCodeHint = "輸入對方畫面上的六位數字，輸入完成即開始配對"
     static let pairStepApprove = "到對方電腦按允許"
     static let pairStepApproveHint = "核對裝置名稱後，在對方電腦按「允許此裝置」"
-    static let receiverCodeHint = "在主控電腦輸入這六位數字，兩分鐘內有效"
-    static let receiverApproveHint = "確認這是你剛剛在主控電腦發起的要求，再按「允許此裝置」"
+    static let receiverCodeHint = "在另一台電腦輸入這六位數字，兩分鐘內有效"
+    static let receiverApproveHint = "確認這是你剛剛在另一台電腦發起的要求，再按「允許此裝置」"
     static let workspaceTitle = "ShareScreen 工作區"
     static let stopDualInput = "停止雙向鍵鼠"
     static let startDualInput = "開啟雙向鍵鼠"
@@ -190,7 +192,7 @@ enum WorkspaceUI {
             case .controlConnected: return "選擇顯示模式"
             case .controlActive: return "正在控制對方"
             case .receiveIdle: return "讓其他電腦控制這台電腦"
-            case .receiveCode: return "在主控電腦輸入這六位數字"
+            case .receiveCode: return "在另一台電腦輸入這六位數字"
             case .receiveRequest: return "有裝置要求配對"
             case .receiveActive: return "對方正在控制這台電腦"
             case .searching: return "正在尋找裝置"

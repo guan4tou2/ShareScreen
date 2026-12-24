@@ -350,7 +350,8 @@ extension AppState {
     }
 
     func findWindows() {
-        guard !receiverVisible else { return }
+        // Not while this Mac accepts control or shows a pairing code: connecting would end that.
+        guard !receiverVisible, hostReceiver.phase == "idle" else { return }
         refreshNetwork()
         discovery.start()
         guard discoveryTimer == nil else { return }
@@ -359,7 +360,7 @@ extension AppState {
             if self.checkingLink && self.probeFromDiscovery {
                 self.pollLinkProbe()
             } else if self.automaticConnection && !self.recoveryBlocked && !self.recoveryActive && !self.checkingLink
-                && ["disconnected", "error"].contains(self.connectionState)
+                && self.hostReceiver.phase == "idle" && ["disconnected", "error"].contains(self.connectionState)
                 && Date().timeIntervalSince(self.lastProbe) > 5
             {
                 self.tryDiscoveredRecovery()

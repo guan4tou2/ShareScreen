@@ -59,6 +59,8 @@ inline constexpr auto cardHeight = 72;
 inline constexpr auto tabHeight = 32;
 inline constexpr auto gutter = 12;
 inline constexpr auto showCode = L"顯示配對碼";
+inline constexpr auto enterCode = L"輸入對方的配對碼";
+inline constexpr auto removeDevice = L"移除";
 inline constexpr auto findDevice = L"尋找裝置";
 inline constexpr auto pairDevice = L"配對此裝置";
 inline constexpr auto allowDevice = L"允許此裝置";
@@ -75,8 +77,8 @@ inline constexpr auto pairStepCode = L"輸入配對碼";
 inline constexpr auto pairStepCodeHint = L"輸入對方畫面上的六位數字，輸入完成即開始配對";
 inline constexpr auto pairStepApprove = L"到對方電腦按允許";
 inline constexpr auto pairStepApproveHint = L"核對裝置名稱後，在對方電腦按「允許此裝置」";
-inline constexpr auto receiverCodeHint = L"在主控電腦輸入這六位數字，兩分鐘內有效";
-inline constexpr auto receiverApproveHint = L"確認這是你剛剛在主控電腦發起的要求，再按「允許此裝置」";
+inline constexpr auto receiverCodeHint = L"在另一台電腦輸入這六位數字，兩分鐘內有效";
+inline constexpr auto receiverApproveHint = L"確認這是你剛剛在另一台電腦發起的要求，再按「允許此裝置」";
 inline constexpr auto workspaceTitle = L"ShareScreen 工作區";
 inline constexpr auto stopDualInput = L"停止雙向鍵鼠";
 inline constexpr auto startDualInput = L"開啟雙向鍵鼠";
@@ -174,7 +176,7 @@ inline constexpr StateCopy states[] = {
     {"controlConnected", L"選擇顯示模式", startControl},
     {"controlActive", L"正在控制對方", stopControl},
     {"receiveIdle", L"讓其他電腦控制這台電腦", showCode},
-    {"receiveCode", L"在主控電腦輸入這六位數字", cancelPairing},
+    {"receiveCode", L"在另一台電腦輸入這六位數字", cancelPairing},
     {"receiveRequest", L"有裝置要求配對", allowDevice},
     {"receiveActive", L"對方正在控制這台電腦", stopSharing},
     {"searching", L"正在尋找裝置", nullptr},
@@ -230,6 +232,8 @@ inline constexpr auto refresh = "重新整理";
 inline constexpr auto reportTitle = "診斷摘要";
 inline constexpr auto reportHint = "摘要含裝置資訊與 IP。分享前請先確認內容。";
 inline constexpr auto showCode = "顯示配對碼";
+inline constexpr auto enterCode = "輸入對方的配對碼";
+inline constexpr auto removeDevice = "移除";
 inline constexpr auto findDevice = "尋找裝置";
 inline constexpr auto pairDevice = "配對此裝置";
 inline constexpr auto allowDevice = "允許此裝置";
@@ -246,8 +250,8 @@ inline constexpr auto pairStepCode = "輸入配對碼";
 inline constexpr auto pairStepCodeHint = "輸入對方畫面上的六位數字，輸入完成即開始配對";
 inline constexpr auto pairStepApprove = "到對方電腦按允許";
 inline constexpr auto pairStepApproveHint = "核對裝置名稱後，在對方電腦按「允許此裝置」";
-inline constexpr auto receiverCodeHint = "在主控電腦輸入這六位數字，兩分鐘內有效";
-inline constexpr auto receiverApproveHint = "確認這是你剛剛在主控電腦發起的要求，再按「允許此裝置」";
+inline constexpr auto receiverCodeHint = "在另一台電腦輸入這六位數字，兩分鐘內有效";
+inline constexpr auto receiverApproveHint = "確認這是你剛剛在另一台電腦發起的要求，再按「允許此裝置」";
 inline constexpr auto workspaceTitle = "ShareScreen 工作區";
 inline constexpr auto stopDualInput = "停止雙向鍵鼠";
 inline constexpr auto startDualInput = "開啟雙向鍵鼠";

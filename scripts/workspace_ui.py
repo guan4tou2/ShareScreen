@@ -18,14 +18,14 @@ items = dict(home="首頁", displays="螢幕", devices="裝置", settings="設�
              rtt="往返延遲", sent="送出畫面", received="接收畫面", painted="提交呈現", inspectDebug="查看除錯資料", refreshNetwork="重新偵測本機介面", refresh="重新整理",
              reportTitle="診斷摘要", reportHint="摘要含裝置資訊與 IP。分享前請先確認內容。", cardHeight=72, tabHeight=32, gutter=12)
 # Shared action names and pairing guidance: both apps show the same words for the same step.
-items.update(showCode="顯示配對碼", findDevice="尋找裝置", pairDevice="配對此裝置", allowDevice="允許此裝置",
+items.update(showCode="顯示配對碼", enterCode="輸入對方的配對碼", removeDevice="移除", findDevice="尋找裝置", pairDevice="配對此裝置", allowDevice="允許此裝置",
              denyDevice="拒絕", startSharing="開始共享", stopSharing="停止共享", connectDevice="連線到裝置",
              disconnect="中斷連線", startControl="開始鍵鼠控制", stopControl="停止控制",
              pairStepChoose="選擇裝置", pairStepChooseHint="對方按「顯示配對碼」後，這裡會自動找到它",
              pairStepCode="輸入配對碼", pairStepCodeHint="輸入對方畫面上的六位數字，輸入完成即開始配對",
              pairStepApprove="到對方電腦按允許", pairStepApproveHint="核對裝置名稱後，在對方電腦按「允許此裝置」",
-             receiverCodeHint="在主控電腦輸入這六位數字，兩分鐘內有效",
-             receiverApproveHint="確認這是你剛剛在主控電腦發起的要求，再按「允許此裝置」")
+             receiverCodeHint="在另一台電腦輸入這六位數字，兩分鐘內有效",
+             receiverApproveHint="確認這是你剛剛在另一台電腦發起的要求，再按「允許此裝置」")
 # Status words and labels both apps show in the same places.
 items.update(workspaceTitle="ShareScreen 工作區", stopDualInput="停止雙向鍵鼠", startDualInput="開啟雙向鍵鼠", clipboardOnly="僅剪貼簿", sixDigitCode="六位配對碼", peerAddress="對方 IPv4 位址", manualAddress="找不到電腦？手動輸入對方位址", pairedDevices="已配對裝置", pairAnother="配對其他裝置", checkUpdates="檢查更新…", quitApp="結束 ShareScreen", arrangeTitle="螢幕排列", adjustArrangement="調整排列", chooseFile="選擇檔案", phaseDisconnected="已中斷", phaseSwitching="切換中", phasePairing="配對中", phaseConnected="已連線", phaseControlling="控制中", phaseConnecting="連線中", phaseWaiting="等待連線", phaseUnpaired="未配對", notConnectedToDevice="尚未連線到裝置", readyToControl="已連線，可以開始控制", connectingDevice="正在連線到裝置", switchingMode="正在切換顯示模式", macModeActive="延伸桌面使用中", metricsWaiting="等待接收端回報目前的延伸畫面。", metricsIdle="開啟延伸桌面後即可量測畫面。", allowPeerModes="允許對方切換模式與提議螢幕排列")
 # Connection diagram on Home: the same words on the line between the two computers.
@@ -70,7 +70,7 @@ states = [
     ("controlConnected", "選擇顯示模式", "startControl"),
     ("controlActive", "正在控制對方", "stopControl"),
     ("receiveIdle", "讓其他電腦控制這台電腦", "showCode"),
-    ("receiveCode", "在主控電腦輸入這六位數字", "cancelPairing"),
+    ("receiveCode", "在另一台電腦輸入這六位數字", "cancelPairing"),
     ("receiveRequest", "有裝置要求配對", "allowDevice"),
     ("receiveActive", "對方正在控制這台電腦", "stopSharing"),
     ("searching", "正在尋找裝置", ""),
