@@ -43,6 +43,8 @@ extension AppState {
         }
         input.onOwnership = { [weak self] remote in
             self?.remoteOwnership = remote
+            // Windows types locally only while the pointer is there: tell it now.
+            self?.announceSharedPointer()
             self?.cursorOverlay?.setSuspended(remote)
         }
         do {

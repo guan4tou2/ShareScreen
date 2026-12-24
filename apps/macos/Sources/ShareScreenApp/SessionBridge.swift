@@ -159,6 +159,11 @@ final class SessionBridge {
         guard let handle else { return false }
         return ss_session_shared_pointer(handle, active ? 1 : 0, onPeer ? 1 : 0) == 1
     }
+    /// Points the session at the pipe it writes to when Windows's input arrives; -1 stops.
+    func sharedNotify(fd: Int32) {
+        guard let handle else { return }
+        ss_session_shared_notify(handle, fd)
+    }
     /// Input from Windows's own devices since the last call, `[kind, a, b]` (shared.rs).
     func sharedEvents() -> [[Int]] {
         guard let handle, let pointer = ss_session_shared_events(handle) else { return [] }

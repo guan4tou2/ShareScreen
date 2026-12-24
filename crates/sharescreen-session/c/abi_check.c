@@ -11,6 +11,7 @@ const void* const ss_abi_check_symbols[] = {
     (const void*)&ss_receive_events,
     (const void*)&ss_session_shared_pointer,
     (const void*)&ss_session_shared_events,
+    (const void*)&ss_session_shared_notify,
     (const void*)&ss_session_connect_mode,
     (const void*)&ss_session_connect,
     (const void*)&ss_session_status,

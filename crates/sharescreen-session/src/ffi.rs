@@ -291,6 +291,20 @@ pub unsafe extern "C" fn ss_session_shared_pointer(
     )
 }
 
+/// Writes one byte to `fd` (a pipe the app owns and keeps open) when the agent's input arrives,
+/// so the app reads it at once instead of polling. -1 stops.
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_shared_notify(handle: *mut SessionInner, fd: i32) {
+    guard(
+        || (),
+        || {
+            if !handle.is_null() {
+                inner_of(handle).shared.set_notify(fd);
+            }
+        },
+    )
+}
+
 /// Input the agent's own devices sent since the last call, as JSON `[[kind, a, b], ...]`
 /// (shared.rs), or null when there is none.
 #[no_mangle]

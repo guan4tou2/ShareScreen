@@ -56,3 +56,15 @@ final class WindowsModifierTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(InputOptions.self, from: saved).modifierMode, .shared)
     }
 }
+
+final class SharedAccelerationTests: XCTestCase {
+    func testSlowIsFineAndFastIsFarButBounded() {
+        XCTAssertEqual(RemoteInputController.sharedAcceleration(dx: 1, dy: 0), 0.65, accuracy: 1e-9)
+        XCTAssertEqual(RemoteInputController.sharedAcceleration(dx: 0, dy: 0), 0.6, accuracy: 1e-9)
+        XCTAssertEqual(RemoteInputController.sharedAcceleration(dx: 30, dy: 40), 2.5, accuracy: 1e-9)
+        XCTAssertEqual(RemoteInputController.sharedAcceleration(dx: 300, dy: 0), 2.5, accuracy: 1e-9)
+        XCTAssertLessThan(
+            RemoteInputController.sharedAcceleration(dx: 4, dy: 0),
+            RemoteInputController.sharedAcceleration(dx: 8, dy: 0))
+    }
+}

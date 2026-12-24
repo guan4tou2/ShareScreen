@@ -191,7 +191,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
     if info.flags & LLMHF_INJECTED != 0 {
         return next();
     }
-    let Some((session, _)) = shared() else {
+    let Some((session, on_windows)) = shared() else {
         return next();
     };
     let message = wparam as u32;
@@ -220,7 +220,11 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
         }
         WM_MOUSEWHEEL => SharedInput::Scroll { dx: 0, dy: wheel },
         WM_MOUSEHWHEEL => SharedInput::Scroll { dx: wheel, dy: 0 },
-        // Other buttons are not supported on the Mac side; they do nothing while shared.
+        // The middle and side buttons act on Windows while the pointer is there (Windows's own
+        // cursor is where the Mac put it); on the Mac they do nothing. A release always passes:
+        // one without its press does nothing on Windows.
+        WM_MBUTTONUP | WM_XBUTTONUP => return next(),
+        WM_MBUTTONDOWN | WM_XBUTTONDOWN if on_windows => return next(),
         _ => return 1,
     };
     flush(&session);

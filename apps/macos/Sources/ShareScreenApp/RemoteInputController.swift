@@ -1105,7 +1105,8 @@ extension RemoteInputController {
 
     private func sharedMove(dx: Int, dy: Int) {
         let here = CGEvent(source: nil)?.location ?? point
-        let gain = max(0.2, tuning.pointer)
+        let accelerated = Self.sharedAcceleration(dx: dx, dy: dy)
+        let gain = max(0.2, tuning.pointer) * accelerated
         var target = CGPoint(x: here.x + CGFloat(dx) * gain, y: here.y + CGFloat(dy) * gain)
         // Like a real mouse, the pointer stops at the edge of the Mac's screens; the routing
         // still sees the push in the motion fields and crosses to Windows where the layout allows.
@@ -1126,9 +1127,17 @@ extension RemoteInputController {
         let event = CGEvent(
             mouseEventSource: nil, mouseType: type, mouseCursorPosition: target,
             mouseButton: type == .rightMouseDragged ? .right : .left)
-        event?.setIntegerValueField(.mouseEventDeltaX, value: Int64(dx))
-        event?.setIntegerValueField(.mouseEventDeltaY, value: Int64(dy))
+        // The routing applies the speed setting itself; it gets the accelerated motion.
+        event?.setIntegerValueField(.mouseEventDeltaX, value: Int64((Double(dx) * accelerated).rounded()))
+        event?.setIntegerValueField(.mouseEventDeltaY, value: Int64((Double(dy) * accelerated).rounded()))
         deliver(type, event)
+    }
+
+    /// Raw mouse counts arrive about every 4 ms. Slow motion is scaled down for precision and
+    /// fast motion up, like Windows's "enhance pointer precision": 0.6 at rest to 2.5 at speed.
+    static func sharedAcceleration(dx: Int, dy: Int) -> Double {
+        let speed = (Double(dx * dx + dy * dy)).squareRoot()
+        return min(2.5, 0.6 + speed * 0.05)
     }
 
     private func sharedButton(right: Bool, down: Bool) {

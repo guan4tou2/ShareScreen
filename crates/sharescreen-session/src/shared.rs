@@ -15,7 +15,6 @@ use std::{
 pub const STALE: Duration = Duration::from_secs(3);
 const INBOX_LIMIT: usize = 512;
 
-#[derive(Default)]
 pub struct Shared {
     /// Controller: the agent advertised `shared_input`.
     pub peer_supported: AtomicBool,
@@ -26,9 +25,41 @@ pub struct Shared {
     inbox: Mutex<Vec<[i64; 3]>>,
     /// Agent: the last SharedPointer and when it came.
     pointer: Mutex<Option<(bool, bool, Instant)>>,
+    /// Controller: a pipe the app reads to learn that input arrived, or -1. The app keeps the
+    /// pipe open for its whole life; the lock keeps a write from outliving a change.
+    notify: Mutex<i32>,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            peer_supported: AtomicBool::new(false),
+            sent_active: AtomicBool::new(false),
+            inbox: Mutex::default(),
+            pointer: Mutex::default(),
+            notify: Mutex::new(-1),
+        }
+    }
 }
 
 impl Shared {
+    /// Controller: write one byte to `fd` whenever input arrives into an empty inbox; -1 stops.
+    pub fn set_notify(&self, fd: i32) {
+        *self.notify.lock().unwrap() = fd;
+    }
+    #[cfg(unix)]
+    fn wake(&self) {
+        use std::io::Write;
+        use std::os::fd::FromRawFd;
+        let fd = self.notify.lock().unwrap();
+        if *fd >= 0 {
+            // Borrowed, never closed here. A full pipe already holds a wake-up.
+            let mut pipe = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(*fd) });
+            let _ = pipe.write(&[1]);
+        }
+    }
+    #[cfg(not(unix))]
+    fn wake(&self) {}
     /// Agent: where the shared pointer is, while the controller keeps sharing it fresh:
     /// `Some(true)` on this computer, `Some(false)` on the controller, `None` when not shared.
     pub fn pointer(&self) -> Option<bool> {
@@ -75,6 +106,7 @@ impl Shared {
             return Ok(());
         }
         let mut inbox = self.inbox.lock().unwrap();
+        let was_empty = inbox.is_empty();
         let mut push = |event: [i64; 3]| {
             if event[0] == 1 {
                 if let Some(last) = inbox.last_mut().filter(|e| e[0] == 1) {
@@ -89,7 +121,7 @@ impl Shared {
             inbox.push(event);
             Ok(())
         };
-        match input {
+        let result = match input {
             SharedInput::Move { dx, dy } => push([1, dx.into(), dy.into()]),
             SharedInput::Button { button, down } => {
                 push([2, (button == MouseButton::Right) as i64, down as i64])
@@ -109,7 +141,13 @@ impl Shared {
                 }
                 Ok(())
             }
+        };
+        let woke = was_empty && !inbox.is_empty();
+        drop(inbox);
+        if woke {
+            self.wake();
         }
+        result
     }
     /// Controller: everything received since the last call.
     pub fn drain(&self) -> Vec<[i64; 3]> {
@@ -151,6 +189,31 @@ mod tests {
                 down: true
             })
             .is_err());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn the_first_input_into_an_empty_inbox_wakes_the_app_once() {
+        use std::io::Read;
+        use std::os::fd::{AsRawFd, FromRawFd};
+        let mut fds = [0; 2];
+        assert_eq!(unsafe { libc_pipe(fds.as_mut_ptr()) }, 0);
+        let mut read = unsafe { std::fs::File::from_raw_fd(fds[0]) };
+        let write = unsafe { std::fs::File::from_raw_fd(fds[1]) };
+        let shared = Shared::default();
+        shared.sent_active.store(true, Ordering::SeqCst);
+        shared.set_notify(write.as_raw_fd());
+        shared.on_input(SharedInput::Move { dx: 1, dy: 0 }).unwrap();
+        shared.on_input(SharedInput::Move { dx: 1, dy: 0 }).unwrap();
+        shared.set_notify(-1);
+        drop(write);
+        let mut bytes = Vec::new();
+        read.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, [1]);
+    }
+    #[cfg(unix)]
+    extern "C" {
+        #[link_name = "pipe"]
+        fn libc_pipe(fds: *mut i32) -> i32;
     }
     #[test]
     fn the_agent_shares_only_while_the_controller_keeps_saying_so() {

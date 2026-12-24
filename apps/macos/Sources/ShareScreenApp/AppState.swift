@@ -125,6 +125,9 @@ final class AppState: ObservableObject {
     /// Windows's own mouse and keyboard drive the pointer while this Mac controls (SharedPointer.swift).
     @Published var sharedPeerInput = true
     var sharedTimer: Timer?
+    /// Wakes the main queue when Windows's input arrives. Made once and never closed, so a session
+    /// still writing to it can never reach a reused descriptor.
+    var sharedWake: (write: Int32, source: DispatchSourceRead)?
     var sharedAnnounced: (onPeer: Bool, at: Date)?
     /// Edge rules that keep the pointer on the Mac (corners, full screen, a held key).
     @Published var edgeCrossing = EdgeCrossingGuard.Settings()
