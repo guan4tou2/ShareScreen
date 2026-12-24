@@ -114,6 +114,9 @@ final class AppState: ObservableObject {
     @Published var peerAppVersion: String?
     /// Updating the Windows app from this Mac, while connected.
     @Published var peerUpdate: PeerUpdate?
+    /// Windows is locked; control resumes on unlock when it was on before.
+    @Published var peerLocked = false
+    var resumeAfterUnlock = false
     /// Peer OS reported in Hello; nil before connecting or for older peers.
     @Published var peerPlatform: String?
     @Published var resumeAvailable = false

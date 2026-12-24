@@ -165,10 +165,14 @@ pub struct SessionInner {
     pub peer_app_version: RwLock<Option<String>>,
     pub update: crate::peer_update::Update,
     pub shared: crate::shared::Shared,
+    /// Agent: the controller handles AgentLocked, so a lock pauses the session instead of ending it.
+    pub peer_lock_aware: AtomicBool,
+    /// Agent: this computer is locked. Controller: the agent said it is locked.
+    pub agent_locked: AtomicBool,
     /// Peer OS from Hello ("macos" / "windows"); None for older peers.
     pub peer_platform: RwLock<Option<&'static str>>,
     pub guard: Mutex<InputGuard>,
-    input_lock: Mutex<()>,
+    pub(crate) input_lock: Mutex<()>,
     pub seq: AtomicU64,
     pub inbound_seq: Mutex<Seq>,
     pub session_locked: AtomicBool,
@@ -233,6 +237,8 @@ impl SessionInner {
             peer_app_version: RwLock::new(None),
             update: Default::default(),
             shared: Default::default(),
+            peer_lock_aware: AtomicBool::new(false),
+            agent_locked: AtomicBool::new(false),
             peer_platform: RwLock::new(None),
             guard: Mutex::new(InputGuard::new(Vec::new())),
             input_lock: Mutex::new(()),
@@ -328,6 +334,7 @@ impl SessionInner {
             "peer_fingerprint": self.peer_fingerprint.read().unwrap().clone(),
             "peer_app_version": self.peer_app_version.read().unwrap().clone(),
             "update": self.update.status_json(),
+            "peer_locked": self.agent_locked.load(Ordering::SeqCst),
             "peer_platform": *self.peer_platform.read().unwrap(),
             "monitors": self.monitors.read().unwrap().clone(),
             "network": self.diagnostics.snapshot(),
@@ -655,6 +662,10 @@ fn apply_payload(
             if !inner.roles.get().is_some_and(|r| r.receive_input) {
                 return Err("input-role-disabled".into());
             }
+            // Input sent before the controller heard of the lock does nothing.
+            if !role_client && inner.agent_locked.load(Ordering::SeqCst) {
+                return Ok(());
+            }
             handle_inbound_input(inner, event)
         }
         ControlMsg::ReleaseAll {
@@ -752,6 +763,13 @@ fn apply_payload(
                 return Err("unexpected-update-offer".into());
             }
             inner.update.on_offer(inner, version, build, size, sha256)
+        }
+        ControlMsg::AgentLocked { locked } => {
+            if !role_client {
+                return Err("unexpected-agent-locked".into());
+            }
+            inner.agent_locked.store(locked, Ordering::SeqCst);
+            Ok(())
         }
         ControlMsg::SharedPointer { active, on_peer } => {
             if role_client {

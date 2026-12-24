@@ -19,6 +19,7 @@ fn hello_env(seq: u64) -> Envelope {
             public_id: "fp-secret".into(),
             app_version: "0.1.0".into(),
             platform: None,
+            features: Vec::new(),
         },
     }
 }
@@ -154,6 +155,7 @@ fn all_documented_types_serialize() {
             public_id: "a".into(),
             app_version: "b".into(),
             platform: None,
+            features: Vec::new(),
         },
         ControlMsg::Capabilities(Capabilities {
             network_diagnostics: false,

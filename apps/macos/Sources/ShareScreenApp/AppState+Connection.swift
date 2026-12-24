@@ -109,6 +109,24 @@ extension AppState {
         }
         let roles = snapshot.state == "connected" ? snapshot.roles : nil
         if sessionRoles != roles { sessionRoles = roles }
+        let locked = snapshot.state == "connected" && snapshot.peer_locked == true
+        if locked != peerLocked {
+            peerLocked = locked
+            if locked {
+                resumeAfterUnlock = controlling || videoPhase == "active"
+                if videoPhase == "active" { stopMacMode(resumeControl: false) }
+                if controlling { stopControl() }
+                connectionMessage = "\(peerName)已鎖定：鍵鼠與畫面暫停，剪貼簿照常。" + (resumeAfterUnlock ? "解鎖後自動恢復鍵鼠控制。" : "")
+            } else if snapshot.state == "connected" {
+                connectionMessage = "\(peerName)已解鎖"
+                if resumeAfterUnlock {
+                    resumeAfterUnlock = false
+                    DispatchQueue.main.async { [weak self] in self?.startControl() }
+                }
+            } else {
+                resumeAfterUnlock = false
+            }
+        }
         if connectionState != snapshot.state { connectionState = snapshot.state }
         if videoSupported != (snapshot.video_supported ?? false) { videoSupported = snapshot.video_supported ?? false }
         updateVideo(

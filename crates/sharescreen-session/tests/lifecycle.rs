@@ -149,6 +149,12 @@ async fn heartbeat_and_environment_revoke_held_inputs() {
             limits.clone(),
         )
         .await;
+        // The lock is the Windows computer's; the Mac's own check stays off.
+        limits.environment_check = None;
+        if locked {
+            // The session must outlive the lock; the agent's own heartbeats are slower.
+            limits.heartbeat_timeout = Duration::from_secs(3);
+        }
         limits.disable_heartbeat = !locked;
         limits.heartbeat_interval = Duration::from_millis(100);
         let session = connect_client(&mac, &win.fp_hex, &addr, limits).unwrap();
@@ -158,10 +164,32 @@ async fn heartbeat_and_environment_revoke_held_inputs() {
         assert!(wait_for_event(&backend, "key vk=65 down", Duration::from_secs(2)).await);
         let releases = release_count(&backend);
         if locked {
+            // This Mac handles locks: the session stays, held input is released, input
+            // sent while locked is not applied, and input works again after unlock.
             trigger.store(true, Ordering::SeqCst);
+            assert!(wait_release_after(&backend, releases, Duration::from_secs(2)).await);
+            let status =
+                || -> serde_json::Value { serde_json::from_str(&session.status_json()).unwrap() };
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+            while status()["peer_locked"] != true && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert_eq!(status()["peer_locked"], true, "{}", status());
+            assert_eq!(status()["state"], "connected");
+            send_json(&session, json!({"kind":"key","vk":66,"down":true})).unwrap();
+            assert!(!wait_for_event(&backend, "key vk=66 down", Duration::from_millis(400)).await);
+            trigger.store(false, Ordering::SeqCst);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+            while status()["peer_locked"] != false && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert_eq!(status()["peer_locked"], false);
+            send_json(&session, json!({"kind":"key","vk":67,"down":true})).unwrap();
+            assert!(wait_for_event(&backend, "key vk=67 down", Duration::from_secs(2)).await);
+        } else {
+            stopped(&session).await;
+            assert!(wait_release_after(&backend, releases, Duration::from_secs(2)).await);
         }
-        stopped(&session).await;
-        assert!(wait_release_after(&backend, releases, Duration::from_secs(2)).await);
         shutdown.send(true).unwrap();
         server.await.unwrap().unwrap();
         cleanup(&[&mac, &win]);
@@ -230,6 +258,7 @@ async fn hostile_frames_close_without_injecting() {
                     public_id: mac.fp_hex.clone(),
                     app_version: "test".into(),
                     platform: None,
+                    features: Vec::new(),
                 }
             }
             _ => unreachable!(),

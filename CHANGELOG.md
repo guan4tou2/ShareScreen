@@ -6,6 +6,10 @@
 
 ## 未發佈
 
+- Windows 鎖定時不再中斷連線：Windows 照常接受連線，告訴 Mac 已鎖定並放開按住的按鍵，鎖定期間收到的輸入不注入。Mac 停止鍵鼠控制與延伸桌面，連線圖顯示「對方已鎖定」，剪貼簿與程式內更新照常；解鎖後若原本在控制就自動恢復鍵鼠控制。Windows 共享也不再等解鎖才開始。舊版 Mac 不在 Hello 宣告支援，仍維持鎖定即斷線。
+- Mac「設定 → 安裝與版本」、診斷摘要與 Windows 詳細資訊顯示建置的 commit 與日期。
+- build_all 遇到已通過 verify.sh 的同一個乾淨 commit 時略過測試；`SHARESCREEN_FORCE_VERIFY=1` 強制重跑。
+- Windows 安裝程式重新開啟 ShareScreen 時脫離安裝程式所在的 job，`Start-Process -Wait` 會在安裝完成時返回。
 - 共用游標：Mac 鍵鼠控制期間，Windows 的實體滑鼠與鍵盤也能操作同一個游標。動哪一台的滑鼠或觸控板就由哪一台接手，游標依螢幕排列在兩台之間移動。Windows 滑鼠一律交給 Mac 判斷位置；Windows 鍵盤在游標位於 Mac 時輸入到 Mac，位於 Windows 時直接在本機輸入。Windows 以低階 hook 攔下實體輸入，以 raw input 讀取移動量，只在 Mac 宣告共用時安裝 hook；Mac 每秒重申一次，Windows 3 秒沒收到就把輸入還給本機。Mac「設定 → 鍵鼠」可關閉；「Windows 修飾鍵」設為對調或共用時，Windows 的 Ctrl 在 Mac 上當 Command。兩台都要更新到支援的版本；尚未實機驗收。
 - Windows 可在程式內更新：已配對的 Mac 連上較舊的 Windows 版本時，把 App 內附的 Windows 安裝程式提供給對方。Windows 首頁顯示「立即更新」；「設定 → 一般」可開啟「有新版本時自動從已配對的 Mac 更新」。安裝程式經加密連線以 8 KiB 分段傳送，Windows 核對大小與 SHA-256 後存在 `%LOCALAPPDATA%\ShareScreen\identity\updates`，再以 `--update` 安裝並恢復共享；下次啟動刪除該資料夾的舊檔。Mac 首頁顯示「Windows 可以更新」卡片與傳送進度；兩端版本不同時，這次連線只用來傳送更新，不啟用控制、畫面與剪貼簿。build_all 以 commit 時間與雜湊產生建置識別（有未提交變更時加上建置時間），兩端用它判斷新舊；未設定時不提供程式內更新。需先手動安裝一次含此功能的 Windows 版本。
 - 所有 C ABI 匯出函式（Rust core、session、macos，以及 Windows 給 C++／Win32 的回呼）攔截 Rust panic，回傳既有錯誤值，不再讓整個程式中止。測試逐一檢查每個匯出函式都有攔截。

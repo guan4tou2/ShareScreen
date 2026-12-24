@@ -45,6 +45,9 @@ pub struct Envelope {
     pub payload: ControlMsg,
 }
 
+/// A controller that handles `ControlMsg::AgentLocked` instead of a disconnect.
+pub const FEATURE_AGENT_LOCKED: &str = "agent-locked";
+
 /// 控制訊息本體。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "kebab-case")]
@@ -91,6 +94,9 @@ pub enum ControlMsg {
         /// before 0.14.11; the UI then names the peer without assuming its OS.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         platform: Option<String>,
+        /// Optional messages the sender understands, such as `FEATURE_AGENT_LOCKED`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<String>,
     },
     /// Hello 回覆：提供能力集。
     Capabilities(Capabilities),
@@ -264,6 +270,12 @@ pub enum ControlMsg {
     },
     /// Agent → controller: physical input of the agent computer, for the shared pointer.
     SharedInput(SharedInput),
+    /// Agent → controller, only to a controller whose Hello lists `FEATURE_AGENT_LOCKED`: the
+    /// agent computer was locked or unlocked. While locked the agent ignores input and the
+    /// controller stops control and screens; the clipboard and updates keep working.
+    AgentLocked {
+        locked: bool,
+    },
     /// 錯誤報告。
     Error {
         /// 英文 token（限制含機密）。

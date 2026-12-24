@@ -147,6 +147,7 @@ async fn connect_flow(
         public_id: inner.fingerprint_hex.clone(),
         app_version: env!("SHARESCREEN_APP_VERSION").to_string(),
         platform: Some(sharescreen_protocol::frames::local_platform().into()),
+        features: vec![sharescreen_protocol::frames::FEATURE_AGENT_LOCKED.into()],
     })?;
     framing::write_all_with_timeout(&mut tls, &hello, inner.limits.write_timeout)
         .await

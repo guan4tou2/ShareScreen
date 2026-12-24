@@ -96,7 +96,7 @@ struct WorkspaceView: View {
         return .controller(
             peerName: app.peerDisplayName, peerPlatform: app.peerPlatform, paired: !app.expectedFingerprint.isEmpty,
             pairing: ["connecting", "waiting_approval"].contains(app.pairingPhase), connection: app.connectionState,
-            controlling: app.controlling, address: app.remoteAddress, rtt: rtt)
+            controlling: app.controlling, address: app.remoteAddress, rtt: rtt, peerLocked: app.peerLocked)
     }
 
     private var stages: [(String, StageProgress.Mark)] {

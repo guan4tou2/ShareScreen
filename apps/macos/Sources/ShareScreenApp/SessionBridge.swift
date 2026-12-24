@@ -80,6 +80,8 @@ struct SessionSnapshot: Decodable {
     var video_supported: Bool? = nil
     var peer_app_version: String? = nil
     var update: PeerUpdate? = nil
+    /// Windows is locked: control and screens pause, the connection stays.
+    var peer_locked: Bool? = nil
     /// "macos" or "windows" from 0.14.11 peers; nil for older peers.
     var peer_platform: String? = nil
     /// The agent can share plain-text clipboard content. Absent from older session libraries.

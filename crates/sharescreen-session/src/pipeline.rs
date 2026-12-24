@@ -1,7 +1,7 @@
 //! 讀／寫／watchdog 共用任務（client 與 server 端管線）。
 
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{atomic::Ordering, Arc};
 use std::time::Duration;
 
 use tokio::sync::mpsc;
@@ -167,7 +167,16 @@ pub async fn watchdog_loop(inner: Arc<SessionInner>) {
                     break;
                 }
                 if let Some(check) = &inner.limits.environment_check {
-                    if let Some(issue) = check() {
+                    let issue = check();
+                    if inner.peer_lock_aware.load(Ordering::SeqCst)
+                        && matches!(issue, None | Some(EnvironmentIssue::WorkstationLocked))
+                    {
+                        // A controller that knows about locks keeps the session: it pauses
+                        // control while this computer is locked.
+                        if set_locked(&inner, issue.is_some()).is_err() {
+                            break;
+                        }
+                    } else if let Some(issue) = issue {
                         inner.teardown(Phase::Disconnected {
                             reason: Some(environment_token(issue)),
                         });
@@ -177,6 +186,22 @@ pub async fn watchdog_loop(inner: Arc<SessionInner>) {
             }
         }
     }
+}
+
+/// Tells the controller when this computer is locked or unlocked, releasing held input first.
+fn set_locked(inner: &SessionInner, locked: bool) -> Result<(), ()> {
+    if inner.agent_locked.swap(locked, Ordering::SeqCst) == locked {
+        return Ok(());
+    }
+    if locked {
+        let _input = inner.input_lock.lock().unwrap();
+        if let Some(backend) = inner.backend.as_ref() {
+            let _ = backend.release_all();
+        }
+    }
+    inner
+        .try_enqueue(sharescreen_protocol::ControlMsg::AgentLocked { locked })
+        .map_err(|_| ())
 }
 
 fn environment_token(issue: EnvironmentIssue) -> String {

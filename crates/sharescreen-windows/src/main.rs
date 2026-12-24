@@ -242,16 +242,18 @@ mod runtime {
             mark("loop:guardian");
             broker.request(Command::Pulse)?;
             mark("loop:network");
-            let (binds, monitors, unlocked) = pulsing(&broker, || {
+            // A locked Windows still listens: a Mac that knows about locks stays connected
+            // for the clipboard and updates and pauses control until Windows is unlocked.
+            let (binds, monitors) = pulsing(&broker, || {
                 let info = sharescreen_windows::network::inventory(&[]);
                 let binds = sharescreen_windows::network::automatic_addresses(&info, 53001);
-                (binds, inventory().unwrap_or_default(), desktop_available())
+                (binds, inventory().unwrap_or_default())
             })
             .await?;
-            if binds.is_empty() || monitors.is_empty() || monitors.len() > 7 || !unlocked {
+            if binds.is_empty() || monitors.is_empty() || monitors.len() > 7 {
                 println!(
                     "{}",
-                    serde_json::json!({"state_label":"等待網路、螢幕或 Windows 解鎖","details":"請確認有 1～7 個活動 Windows 螢幕、私人 Wi-Fi／有線網路，且 Windows 已解鎖。介面與 IP 變更會自動重新偵測。"})
+                    serde_json::json!({"state_label":"等待網路或螢幕","details":"請確認有 1～7 個活動 Windows 螢幕與私人 Wi-Fi／有線網路。介面與 IP 變更會自動重新偵測。"})
                 );
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 continue;
