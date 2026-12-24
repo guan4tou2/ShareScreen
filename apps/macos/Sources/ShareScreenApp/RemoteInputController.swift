@@ -214,8 +214,8 @@ final class RemoteInputController {
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             guard let self else { return }
-            if IsSecureEventInputEnabled() || !AXIsProcessTrusted() {
-                self.stop(reason: "安全輸入已啟用或控制權限已撤銷，已恢復本機操作")
+            if let blocked = EnvironmentStop.current() {
+                self.stop(reason: blocked.reason, disposition: blocked.disposition)
                 return
             }
             self.nativeSurfaceID = nil
@@ -332,7 +332,7 @@ final class RemoteInputController {
             return
         }
         if IsSecureEventInputEnabled() {
-            stop(reason: "安全輸入已啟用，已恢復本機操作")
+            stop(reason: EnvironmentStop.secureInput.reason, disposition: .pause)
             return
         }
         if !CGEvent.tapIsEnabled(tap: tap) {
@@ -423,7 +423,7 @@ final class RemoteInputController {
         }
         if event.getIntegerValueField(.eventSourceUserData) == injectionTag { return pass }
         if IsSecureEventInputEnabled() {
-            stop(reason: "安全輸入已啟用，已恢復本機操作")
+            stop(reason: EnvironmentStop.secureInput.reason, disposition: .pause)
             return pass
         }
         if deskActive
@@ -521,8 +521,8 @@ final class RemoteInputController {
     // MARK: - Tap lifecycle
 
     private func handleTapDisabled(_ type: CGEventType) {
-        if IsSecureEventInputEnabled() || !AXIsProcessTrusted() {
-            stop(reason: "安全輸入已啟用或控制權限已撤銷，已恢復本機操作")
+        if let blocked = EnvironmentStop.current() {
+            stop(reason: blocked.reason, disposition: blocked.disposition)
             return
         }
         if type == .tapDisabledByUserInput {
@@ -773,7 +773,7 @@ final class RemoteInputController {
             return
         }
         if IsSecureEventInputEnabled() {
-            stop(reason: "安全輸入已啟用，已恢復本機操作")
+            stop(reason: EnvironmentStop.secureInput.reason, disposition: .pause)
             return
         }
         let delta = scrollDelivery.drain(
@@ -1017,4 +1017,24 @@ struct ForegroundWatch {
         if held { return .lost }
         return now &- since > Self.grace ? .neverGained : nil
     }
+}
+
+/// Why control must stop because of the Mac's input environment.
+/// Secure input (a password field, or a terminal's secure keyboard entry, which some terminals
+/// turn on by themselves for a moment) hides keys from the event tap. Stopping control removes
+/// the tap and releases Windows, so the connection can stay: control pauses. Revoked
+/// accessibility permission still ends the connection.
+struct EnvironmentStop: Equatable {
+    let reason: String
+    let disposition: InputStopDisposition
+
+    static let secureInput = Self(
+        reason: "Mac 啟用了安全輸入（密碼欄位或終端機的安全鍵盤輸入）；連線保留，可重新啟用鍵鼠控制", disposition: .pause)
+    static let permissionRevoked = Self(reason: "鍵鼠控制權限已撤銷，已恢復本機操作", disposition: .disconnect)
+
+    static func evaluate(trusted: Bool, secure: Bool) -> Self? {
+        if !trusted { return permissionRevoked }
+        return secure ? secureInput : nil
+    }
+    static func current() -> Self? { evaluate(trusted: AXIsProcessTrusted(), secure: IsSecureEventInputEnabled()) }
 }
