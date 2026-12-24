@@ -212,4 +212,10 @@ final class SymmetricPairingTests: XCTestCase {
         XCTAssertFalse(WorkspaceUI.receiverCodeHint.contains("主控"))
         XCTAssertFalse(WorkspaceUI.receiverApproveHint.contains("主控"))
     }
+
+    func testSavedDeviceKeepsTheNameWithoutTheRequestAddress() {
+        XCTAssertEqual(ReceiverState.deviceName("24DHJR3-2022Q4（169.254.27.166）"), "24DHJR3-2022Q4")
+        XCTAssertEqual(ReceiverState.deviceName("書房電腦"), "書房電腦")
+        XCTAssertEqual(ReceiverState.deviceName("（10.0.0.2）"), "（10.0.0.2）")
+    }
 }
