@@ -166,6 +166,8 @@ fn all_documented_types_serialize() {
             screen_recording_granted: false,
             monitors: Vec::new(),
             clipboard_text: true,
+            build: "1766563200-0123456789ab".into(),
+            update_receiver: true,
         }),
         ControlMsg::PrepareMode(PrepareMode {
             width: 1920,
@@ -385,6 +387,40 @@ fn clipboard_messages_roundtrip_and_old_agents_announce_no_clipboard() {
     )
     .unwrap();
     assert!(!old.clipboard_text);
+}
+
+#[test]
+fn update_messages_keep_their_wire_form_and_a_chunk_fits_one_frame() {
+    // A newer controller updates an older agent with these, so their JSON must not change.
+    let offer = control_env(ControlMsg::UpdateOffer {
+        version: "0.14.10".into(),
+        build: "1766563200-0123456789ab".into(),
+        size: 8_500_000,
+        sha256: "ab".repeat(32),
+    });
+    let text = serde_json::to_string(&offer.payload).unwrap();
+    assert!(
+        text.starts_with(r#"{"type":"update-offer","body":{"version":"0.14.10","build":"#),
+        "{text}"
+    );
+    assert_eq!(
+        serde_json::to_string(&ControlMsg::UpdateRequest { build: "b".into() }).unwrap(),
+        r#"{"type":"update-request","body":{"build":"b"}}"#
+    );
+    let chunk = control_env(ControlMsg::UpdateChunk {
+        index: u32::MAX - 1,
+        count: u32::MAX,
+        data: vec![0xff; 8 * 1024],
+    });
+    let frame = encode(&chunk).unwrap();
+    assert!(frame.len() <= MAX_FRAME + 4, "{}", frame.len());
+    assert_eq!(decode_wire(&frame).unwrap().payload, chunk.payload);
+    // Capabilities from an agent older than in-app updates.
+    let old: Capabilities = serde_json::from_str(
+        r#"{"max_protocol":[0,1],"codecs":[],"fullscreen_receiver":false,"virtual_display":false,"accessibility_granted":false,"screen_recording_granted":false}"#,
+    )
+    .unwrap();
+    assert!(!old.update_receiver && old.build.is_empty());
 }
 
 #[test]

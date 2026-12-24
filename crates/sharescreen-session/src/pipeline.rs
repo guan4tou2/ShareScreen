@@ -69,6 +69,10 @@ pub async fn writer_loop<W>(
                 }
                 pending_clipboard.pop_front().expect("pending clipboard chunk")
             }
+            // An installer for an older agent, one piece per pass like attachments.
+            _=std::future::ready(()),if inner.update.sending()=>{
+                match inner.update.next_chunk(){Some(msg)=>msg,None=>continue}
+            }
             _=transfer_tick.tick(),if attachment.is_none()=>{
                 attachment_epoch=inner.clipboard.send_epoch();
                 if inner.clipboard.active(agent)&&crate::clipboard::modern(&inner){

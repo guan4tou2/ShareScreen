@@ -89,6 +89,16 @@ extension AppState {
     }
     func updateConnection(_ snapshot: SessionSnapshot) {
         let previousState = connectionState
+        if peerUpdate != snapshot.update { peerUpdate = snapshot.update }
+        if snapshot.state == "connected", VersionPolicy.mismatch(peer: snapshot.peer_app_version) != nil,
+            let update = snapshot.update, update.phase != "failed"
+        {
+            // Windows runs an older release and takes this Mac's installer: the link stays up for
+            // that alone. Control, screens and the clipboard wait until both run the same release.
+            if connectionState != "updating" { connectionState = "updating" }
+            if let message = update.message, connectionMessage != message { connectionMessage = message }
+            return
+        }
         if snapshot.state == "connected", let expected = routeFingerprint, snapshot.peer_fingerprint != expected {
             disconnect()
             recoveryBlocked = true

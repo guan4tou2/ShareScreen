@@ -299,6 +299,12 @@ unsafe fn connect_mode(
     }
     let mut limits = SessionLimits {
         clipboard_only,
+        // The Mac app offers the Windows installer it carries to an older Windows build.
+        update_source: if cfg!(target_os = "macos") {
+            crate::peer_update::UpdateSource::bundled().map(Arc::new)
+        } else {
+            None
+        },
         ..Default::default()
     };
     let mut pins = pins;

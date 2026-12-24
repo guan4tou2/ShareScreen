@@ -38,7 +38,7 @@ enum DiagnosticSummary {
             [
                 "connected": "已建立加密連線", "connecting": WorkspaceUI.phaseConnecting, "reconnecting": "重新連線中",
                 "disconnected": "尚未連線",
-                "error": "連線失敗",
+                "error": "連線失敗", "updating": "只用來更新 Windows",
             ][app.connectionState] ?? "未知狀態"
         let mode =
             [

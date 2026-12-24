@@ -233,6 +233,27 @@ pub enum ControlMsg {
         #[serde(with = "serde_bytes_base64")]
         data: Vec<u8>,
     },
+    /// Controller → agent, only to an agent whose Capabilities set `update_receiver`: the
+    /// controller carries a newer agent installer. These three messages keep their shape in
+    /// every later release, because a newer controller updates an older agent with them.
+    UpdateOffer {
+        version: String,
+        build: String,
+        size: u64,
+        /// Lower-case hex SHA-256 of the installer.
+        sha256: String,
+    },
+    /// Agent → controller: send the offered installer.
+    UpdateRequest {
+        build: String,
+    },
+    /// Controller → agent: one piece of the installer, in order.
+    UpdateChunk {
+        index: u32,
+        count: u32,
+        #[serde(with = "serde_bytes_base64")]
+        data: Vec<u8>,
+    },
     /// 錯誤報告。
     Error {
         /// 英文 token（限制含機密）。
@@ -331,6 +352,12 @@ pub struct Capabilities {
     /// The agent can share plain-text clipboard content (0.9.1). Absent from older agents.
     #[serde(default)]
     pub clipboard_text: bool,
+    /// The agent's build identifier, `<commit time>-<commit>`; empty when unknown.
+    #[serde(default)]
+    pub build: String,
+    /// The agent installs updates a controller offers (UpdateOffer). Absent from older agents.
+    #[serde(default)]
+    pub update_receiver: bool,
 }
 
 /// Operating system of this build, sent in Hello so each side can name its peer.

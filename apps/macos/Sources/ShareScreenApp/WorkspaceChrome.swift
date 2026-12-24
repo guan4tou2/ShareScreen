@@ -45,6 +45,11 @@ struct ConnectionModel: Equatable {
                 peer: name, peerSystem: system, link: .waiting, label: WorkspaceUI.linkConnecting,
                 hint: WorkspaceUI.linkConnectingHint)
         }
+        if connection == "updating" {
+            return .init(
+                peer: name, peerSystem: system, link: .waiting, label: "正在更新 Windows",
+                hint: "這次連線只用來傳送更新；兩台版本相同後才能控制。")
+        }
         return .init(
             peer: name, peerSystem: system, link: .none, label: WorkspaceUI.linkNone,
             hint: name == nil ? WorkspaceUI.linkNoneHint : WorkspaceUI.linkIdleHint)

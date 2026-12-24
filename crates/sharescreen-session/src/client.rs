@@ -236,6 +236,7 @@ async fn connect_flow(
                 if caps.network.as_ref().is_some_and(|n| !n.valid()) {
                     return Err(Error::Protocol("invalid-network-inventory".into()));
                 }
+                inner.update.set_peer(&caps.build, caps.update_receiver);
                 inner
                     .diagnostics
                     .configure(caps.network_diagnostics, caps.network);
@@ -260,6 +261,7 @@ async fn connect_flow(
     }
     let (read, write) = tokio::io::split(tls);
     pipeline::start(inner.clone(), read, write, true);
+    inner.update.offer_if_newer(inner);
     Ok(())
 }
 
