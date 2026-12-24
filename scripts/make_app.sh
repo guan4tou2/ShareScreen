@@ -74,6 +74,10 @@ path = Path(sys.argv[1])
 info = plistlib.loads(path.read_bytes())
 info['CFBundleShortVersionString'] = version
 info['CFBundleVersion'] = version if os.environ.get('SHARESCREEN_STABLE') == '1' else version + '-dev'
+# Which commit this is, for the app's settings and diagnostics (BuildLabel.swift).
+build = os.environ.get('SHARESCREEN_BUILD_ID', '')
+if re.fullmatch(r'[0-9A-Za-z-]{1,64}', build):
+    info['ShareScreenBuild'] = build
 path.write_bytes(plistlib.dumps(info))
 PY
 

@@ -46,7 +46,8 @@ enum DiagnosticSummary {
                 "error": "延伸失敗，已恢復\(WorkspaceUI.windowsMode)",
             ][app.videoPhase] ?? "顯示模式切換中"
         var lines = [
-            "ShareScreen 診斷摘要", "版本：\(version)", "macOS：\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)",
+            "ShareScreen 診斷摘要", "版本：\(version)", "建置：\(BuildLabel.text(BuildLabel.current) ?? "未記錄")",
+            "macOS：\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)",
             "配對：\(app.expectedFingerprint.isEmpty ? WorkspaceUI.phaseUnpaired : "已記住 Windows")", "連線：\(connection)",
             "鍵鼠控制：\(app.controlling ? "開啟" : "停止")", "目前輸入：\(app.remoteOwnership ? "Windows" : "Mac")",
             "鍵鼠權限：\(app.accessibilityGranted ? "已允許" : "未允許")", "畫面擷取權限：\(app.screenCaptureGranted ? "已允許" : "未允許")",

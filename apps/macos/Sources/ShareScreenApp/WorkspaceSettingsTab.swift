@@ -176,8 +176,13 @@ struct SettingsTab: View {
             HStack {
                 Text("安裝與版本").font(.headline)
                 Spacer()
-                Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "開發版")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text(
+                    [
+                        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "開發版",
+                        BuildLabel.text(BuildLabel.current),
+                    ].compactMap { $0 }.joined(separator: "，")
+                )
+                .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             }
             Label(
                 InstallationContext.fixedLocation ? "已安裝在固定位置" : "目前從開發／暫存位置執行",

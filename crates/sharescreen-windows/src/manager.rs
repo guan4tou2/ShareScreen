@@ -75,6 +75,21 @@ fn send_worker(line: &Value) -> Result<(), String> {
     pipe.write_all(format!("{line}\n").as_bytes())
         .map_err(|e| e.to_string())
 }
+/// "，建置 9116e4f" for a build_all build; empty for a build without an identifier.
+fn build_label(build: &str) -> String {
+    let mut parts = build.split('-');
+    match (parts.next(), parts.next()) {
+        (Some(_), Some(commit)) if commit.len() >= 7 => {
+            let dirty = if parts.next().is_some_and(|p| p.starts_with('d')) {
+                "，含未提交變更"
+            } else {
+                ""
+            };
+            format!("，建置 {}{dirty}", &commit[..7])
+        }
+        _ => String::new(),
+    }
+}
 fn auto_update(directory: &std::path::Path) -> bool {
     std::fs::read(directory.join("auto-update")).is_ok_and(|v| v == b"1")
 }
@@ -555,8 +570,9 @@ fn action(value: Value) -> Result<Value, String> {
             output["update_text"] = json!(update_text);
             output["update_button"] = json!(update_button);
             output["details"] = json!(format!(
-                "版本：{}\n{}",
+                "版本：{}{}\n{}",
                 env!("SHARESCREEN_APP_VERSION"),
+                build_label(sharescreen_session::peer_update::BUILD),
                 output["details"].as_str().unwrap_or("")
             ));
             if let Some(host) = state.pairing.lock().unwrap().as_ref() {
