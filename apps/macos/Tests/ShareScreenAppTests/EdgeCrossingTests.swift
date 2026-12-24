@@ -179,3 +179,16 @@ final class ForegroundWatchTests: XCTestCase {
         XCTAssertEqual(watch.check(now: 200_000_000, active: false), .lost)
     }
 }
+
+final class EnvironmentStopTests: XCTestCase {
+    /// Hardware run 2026-12-24: a terminal turned secure input on by itself for about a second,
+    /// and control ended the whole connection.
+    func testSecureInputPausesAndKeepsTheConnection() {
+        XCTAssertEqual(EnvironmentStop.evaluate(trusted: true, secure: true)?.disposition, .pause)
+        XCTAssertNil(EnvironmentStop.evaluate(trusted: true, secure: false))
+    }
+    func testRevokedPermissionStillDisconnects() {
+        XCTAssertEqual(EnvironmentStop.evaluate(trusted: false, secure: true)?.disposition, .disconnect)
+        XCTAssertEqual(EnvironmentStop.evaluate(trusted: false, secure: false)?.disposition, .disconnect)
+    }
+}
