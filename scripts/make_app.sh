@@ -32,6 +32,8 @@ APP=../../dist/ShareScreen.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/ShareScreenApp"
+# Generated from assets/brand by scripts/make_icons.sh.
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 if [[ -f ../../dist/ShareScreenSetup-Windows-x64.exe ]]; then
   mkdir -p "$APP/Contents/Resources/Windows"
   cp ../../dist/ShareScreenSetup-Windows-x64.exe "$APP/Contents/Resources/Windows/"
@@ -52,6 +54,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleName</key>                <string>ShareScreen</string>
     <key>CFBundleExecutable</key>          <string>ShareScreenApp</string>
     <key>CFBundlePackageType</key>         <string>APPL</string>
+    <key>CFBundleIconFile</key>            <string>AppIcon</string>
     <key>LSMinimumSystemVersion</key>      <string>13.0</string>
     <key>LSUIElement</key>                 <true/><!-- menu bar app -->
     <key>NSLocalNetworkUsageDescription</key><string>尋找並安全連線到已配對的 Windows 電腦，以共享鍵鼠與延伸桌面。</string>
