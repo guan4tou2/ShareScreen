@@ -190,9 +190,14 @@ async fn presentation_commit_stop_and_hidden_input_guard() {
     })
     .await
     .unwrap();
-    // The receiver returns the frame's arrival time; with one frame there is no queue yet.
+    // The receiver returns the frame's arrival time and the sender turns it into a queueing
+    // delay, also for a stream's first frame. Its size depends on scheduling, so only its
+    // presence is checked.
     tokio::time::timeout(Duration::from_secs(5), async {
-        while session.diagnostics.snapshot()["video_queue_ms"].as_f64() != Some(0.0) {
+        while !session.diagnostics.snapshot()["video_queue_ms"]
+            .as_f64()
+            .is_some_and(|ms| ms >= 0.0)
+        {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
