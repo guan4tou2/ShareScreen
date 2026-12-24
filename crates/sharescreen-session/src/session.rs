@@ -75,6 +75,8 @@ pub struct SessionLimits {
     pub update_source: Option<Arc<crate::peer_update::UpdateSource>>,
     /// Agent: the directory a received installer is saved in. None: updates are not accepted.
     pub update_sink: Option<Arc<crate::peer_update::UpdateSink>>,
+    /// Agent: its own mouse and keyboard may drive the controller's pointer (shared.rs).
+    pub shared_input: bool,
 }
 
 impl std::fmt::Debug for SessionLimits {
@@ -113,6 +115,7 @@ impl Default for SessionLimits {
             status_observer: None,
             update_source: None,
             update_sink: None,
+            shared_input: false,
         }
     }
 }
@@ -161,6 +164,7 @@ pub struct SessionInner {
     pub peer_fingerprint: RwLock<Option<String>>,
     pub peer_app_version: RwLock<Option<String>>,
     pub update: crate::peer_update::Update,
+    pub shared: crate::shared::Shared,
     /// Peer OS from Hello ("macos" / "windows"); None for older peers.
     pub peer_platform: RwLock<Option<&'static str>>,
     pub guard: Mutex<InputGuard>,
@@ -228,6 +232,7 @@ impl SessionInner {
             peer_fingerprint: RwLock::new(None),
             peer_app_version: RwLock::new(None),
             update: Default::default(),
+            shared: Default::default(),
             peer_platform: RwLock::new(None),
             guard: Mutex::new(InputGuard::new(Vec::new())),
             input_lock: Mutex::new(()),
@@ -747,6 +752,21 @@ fn apply_payload(
                 return Err("unexpected-update-offer".into());
             }
             inner.update.on_offer(inner, version, build, size, sha256)
+        }
+        ControlMsg::SharedPointer { active, on_peer } => {
+            if role_client {
+                return Err("unexpected-shared-pointer".into());
+            }
+            if inner.limits.shared_input {
+                inner.shared.on_pointer(active, on_peer);
+            }
+            Ok(())
+        }
+        ControlMsg::SharedInput(input) => {
+            if !role_client {
+                return Err("unexpected-shared-input".into());
+            }
+            inner.shared.on_input(input)
         }
         ControlMsg::UpdateRequest { build } => {
             if !role_client {

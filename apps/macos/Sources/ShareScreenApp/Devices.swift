@@ -33,6 +33,18 @@ struct InputOptions: Codable, Equatable {
         default: return code
         }
     }
+    /// A key of Windows's own keyboard typing on this Mac (shared pointer): when Command does
+    /// Ctrl's work on Windows, Windows's Ctrl does Command's work here, and Windows's Win key Control's.
+    func macKey(fromWindows code: UInt16) -> UInt16 {
+        guard modifierMode != .standard else { return code }
+        switch code {
+        case 59: return 55
+        case 62: return 54
+        case 55: return 59
+        case 54: return 62
+        default: return code
+        }
+    }
     // Multiple physical modifiers can own one virtual key. Only the first press
     // and final release should reach Windows.
     func modifierChange(_ code: UInt16, flags: CGEventFlags, held: inout Set<UInt16>) -> (vk: UInt32, down: Bool)? {

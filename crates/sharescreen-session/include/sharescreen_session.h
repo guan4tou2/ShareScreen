@@ -70,6 +70,9 @@ int32_t ss_desk_command(ss_session_handle_t* handle, int32_t action, const char*
 int32_t ss_desk_read(ss_session_handle_t* handle, int32_t* out, int32_t words);
 char* ss_desk_events(ss_session_handle_t* handle);
 char* ss_receive_events(ss_session_handle_t* handle);
+/* Shared pointer: the agent's own mouse and keyboard drive this Mac's pointer. */
+int32_t ss_session_shared_pointer(ss_session_handle_t* handle, int32_t active, int32_t on_peer);
+char* ss_session_shared_events(ss_session_handle_t* handle);
 ss_session_handle_t* ss_session_connect_mode(const char* directory, const char* address, int clipboard_only);
 /* Why the last open on this thread returned NULL, or NULL. Free with ss_session_string_free. */
 char *ss_session_open_error(void);

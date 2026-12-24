@@ -6,6 +6,7 @@
 
 ## 未發佈
 
+- 共用游標：Mac 鍵鼠控制期間，Windows 的實體滑鼠與鍵盤也能操作同一個游標。動哪一台的滑鼠或觸控板就由哪一台接手，游標依螢幕排列在兩台之間移動。Windows 滑鼠一律交給 Mac 判斷位置；Windows 鍵盤在游標位於 Mac 時輸入到 Mac，位於 Windows 時直接在本機輸入。Windows 以低階 hook 攔下實體輸入，以 raw input 讀取移動量，只在 Mac 宣告共用時安裝 hook；Mac 每秒重申一次，Windows 3 秒沒收到就把輸入還給本機。Mac「設定 → 鍵鼠」可關閉；「Windows 修飾鍵」設為對調或共用時，Windows 的 Ctrl 在 Mac 上當 Command。兩台都要更新到支援的版本；尚未實機驗收。
 - Windows 可在程式內更新：已配對的 Mac 連上較舊的 Windows 版本時，把 App 內附的 Windows 安裝程式提供給對方。Windows 首頁顯示「立即更新」；「設定 → 一般」可開啟「有新版本時自動從已配對的 Mac 更新」。安裝程式經加密連線以 8 KiB 分段傳送，Windows 核對大小與 SHA-256 後存在 `%LOCALAPPDATA%\ShareScreen\identity\updates`，再以 `--update` 安裝並恢復共享；下次啟動刪除該資料夾的舊檔。Mac 首頁顯示「Windows 可以更新」卡片與傳送進度；兩端版本不同時，這次連線只用來傳送更新，不啟用控制、畫面與剪貼簿。build_all 以 commit 時間與雜湊產生建置識別（有未提交變更時加上建置時間），兩端用它判斷新舊；未設定時不提供程式內更新。需先手動安裝一次含此功能的 Windows 版本。
 - 所有 C ABI 匯出函式（Rust core、session、macos，以及 Windows 給 C++／Win32 的回呼）攔截 Rust panic，回傳既有錯誤值，不再讓整個程式中止。測試逐一檢查每個匯出函式都有攔截。
 - Hello 新增可選的 platform 欄位，探索 TXT 新增 os 提示。Mac 介面依對方實際回報的系統稱呼對方，舊版對端顯示「對方電腦」。裝置清單標示 Mac 或 Windows。

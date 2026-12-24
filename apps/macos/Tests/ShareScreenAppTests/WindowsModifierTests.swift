@@ -16,6 +16,17 @@ final class WindowsModifierTests: XCTestCase {
         XCTAssertTrue(KeyMapping.isEmergency(code: 53, flags: [.maskControl, .maskAlternate]))
     }
 
+    /// Windows's own keyboard on the Mac: Ctrl+C copies when Command does Ctrl's work on Windows.
+    func testWindowsKeyboardOnTheMac() {
+        let ctrl = ReverseInput.key(162)!
+        let win = ReverseInput.key(91)!
+        XCTAssertEqual(options.macKey(fromWindows: ctrl), 55)
+        XCTAssertEqual(options.macKey(fromWindows: win), 59)
+        XCTAssertEqual(InputOptions(swap: true).macKey(fromWindows: ctrl), 55)
+        XCTAssertEqual(InputOptions().macKey(fromWindows: ctrl), 59)
+        XCTAssertEqual(options.macKey(fromWindows: ReverseInput.key(0x43)!), 8)
+    }
+
     func testBothPressAndReleaseOrders() {
         for (cmd, ctrl) in [(UInt16(54), UInt16(62)), (55, 59)] {
             for first in [cmd, ctrl] {

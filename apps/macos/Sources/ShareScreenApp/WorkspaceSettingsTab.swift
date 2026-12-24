@@ -117,6 +117,9 @@ struct SettingsTab: View {
                 Hint("在 Windows 可用 ⌘C 或 Ctrl+C 複製，左 Option 是 Alt。回到 Mac 後維持原本快捷鍵。")
             }
             if app.controlling { Hint("請先停止鍵鼠控制再變更修飾鍵。") }
+            Toggle("Windows 的滑鼠和鍵盤也能操作這個游標", isOn: $app.sharedPeerInput)
+                .onChange(of: app.sharedPeerInput) { _ in app.saveConnectionSettings() }
+            Hint("鍵鼠控制期間，兩台電腦共用一個游標：動哪一台的滑鼠或觸控板，就由哪一台接手，可移到任一螢幕。Windows 鍵盤在游標位於 Mac 時輸入到 Mac。需要兩台都更新到支援的版本。")
             Divider()
             Toggle("游標在螢幕角落時不跨到對方", isOn: $app.edgeCrossing.corners)
             Toggle("Mac 上有全螢幕 App 時不跨到對方", isOn: $app.edgeCrossing.fullScreen)

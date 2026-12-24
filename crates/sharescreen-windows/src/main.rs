@@ -139,6 +139,8 @@ mod runtime {
         let workspace = Arc::new(std::sync::Mutex::new(std::sync::Weak::<
             sharescreen_session::session::SessionInner,
         >::new()));
+        // The Mac may let this computer's own mouse and keyboard drive its pointer.
+        sharescreen_windows::shared_input::start(workspace.clone());
         if supervised {
             let control = workspace.clone();
             let commands = board.clone();
@@ -280,6 +282,7 @@ mod runtime {
                     dir.join("updates"),
                 )
                 .map(Arc::new),
+                shared_input: true,
                 ..Default::default()
             };
             mark("loop:identity");

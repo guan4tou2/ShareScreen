@@ -397,6 +397,7 @@ async fn handshake(
             .map(|s| s.build.clone())
             .unwrap_or_else(|| crate::peer_update::BUILD.into()),
         update_receiver: inner.limits.update_sink.is_some(),
+        shared_input: inner.limits.shared_input,
     };
     for msg in [
         ControlMsg::Hello {

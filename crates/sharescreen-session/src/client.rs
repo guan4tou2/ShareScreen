@@ -238,6 +238,10 @@ async fn connect_flow(
                 }
                 inner.update.set_peer(&caps.build, caps.update_receiver);
                 inner
+                    .shared
+                    .peer_supported
+                    .store(caps.shared_input, std::sync::atomic::Ordering::SeqCst);
+                inner
                     .diagnostics
                     .configure(caps.network_diagnostics, caps.network);
                 if let Some((w, h)) = target {

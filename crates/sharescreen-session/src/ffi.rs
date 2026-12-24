@@ -271,6 +271,42 @@ pub unsafe extern "C" fn ss_receive_events(handle: *mut SessionInner) -> *mut c_
     })
 }
 
+/// Tells the agent whether its own mouse and keyboard drive this Mac's pointer, and whether
+/// the pointer is on the agent. Returns 1 when sent, 0 when the agent cannot take part.
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_shared_pointer(
+    handle: *mut SessionInner,
+    active: i32,
+    on_peer: i32,
+) -> i32 {
+    guard(
+        || 0,
+        || {
+            if handle.is_null() {
+                return 0;
+            }
+            let inner = inner_of(handle);
+            inner.shared.announce(&inner, active != 0, on_peer != 0) as i32
+        },
+    )
+}
+
+/// Input the agent's own devices sent since the last call, as JSON `[[kind, a, b], ...]`
+/// (shared.rs), or null when there is none.
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_shared_events(handle: *mut SessionInner) -> *mut c_char {
+    guard(std::ptr::null_mut, || {
+        if handle.is_null() {
+            return std::ptr::null_mut();
+        }
+        let events = inner_of(handle).shared.drain();
+        if events.is_empty() {
+            return std::ptr::null_mut();
+        }
+        to_c(serde_json::to_string(&events).unwrap())
+    })
+}
+
 unsafe fn connect_mode(
     directory: *const c_char,
     address: *const c_char,

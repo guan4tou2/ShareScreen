@@ -34,6 +34,7 @@ extension AppState {
     }
     func pollConnection() {
         input.validateAvailability()
+        updateSharedPointer()
         if recoveryActive && Date() > recoveryDeadline {
             ConnectionLog.logger.notice("recovery deadline passed")
             disconnect()

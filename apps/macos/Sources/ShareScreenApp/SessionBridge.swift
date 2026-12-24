@@ -152,6 +152,16 @@ final class SessionBridge {
             return Int(ss_desk_read(handle, base, Int32(words.count)))
         }
     }
+    /// Tells Windows whether its own mouse and keyboard drive this Mac's pointer; false when it cannot.
+    func sharedPointer(active: Bool, onPeer: Bool) -> Bool {
+        guard let handle else { return false }
+        return ss_session_shared_pointer(handle, active ? 1 : 0, onPeer ? 1 : 0) == 1
+    }
+    /// Input from Windows's own devices since the last call, `[kind, a, b]` (shared.rs).
+    func sharedEvents() -> [[Int]] {
+        guard let handle, let pointer = ss_session_shared_events(handle) else { return [] }
+        return (try? JSONDecoder().decode([[Int]].self, from: Data(string(pointer).utf8))) ?? []
+    }
     func receivedEvents() -> [[Int]] {
         guard let handle, let pointer = ss_receive_events(handle) else { return [] }
         return (try? JSONDecoder().decode([[Int]].self, from: Data(string(pointer).utf8))) ?? []

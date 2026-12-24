@@ -168,6 +168,7 @@ fn all_documented_types_serialize() {
             clipboard_text: true,
             build: "1766563200-0123456789ab".into(),
             update_receiver: true,
+            shared_input: true,
         }),
         ControlMsg::PrepareMode(PrepareMode {
             width: 1920,
@@ -421,6 +422,7 @@ fn update_messages_keep_their_wire_form_and_a_chunk_fits_one_frame() {
     )
     .unwrap();
     assert!(!old.update_receiver && old.build.is_empty());
+    assert!(!old.shared_input);
 }
 
 #[test]
@@ -440,4 +442,36 @@ fn hello_platform_is_optional_and_only_known_names_are_accepted() {
     assert_eq!(known_platform(Some("windows")), Some("windows"));
     assert_eq!(known_platform(Some("<script>")), None);
     assert_eq!(known_platform(None), None);
+}
+
+#[test]
+fn shared_pointer_messages_keep_their_wire_form() {
+    use sharescreen_protocol::SharedInput;
+    assert_eq!(
+        serde_json::to_string(&ControlMsg::SharedPointer {
+            active: true,
+            on_peer: false
+        })
+        .unwrap(),
+        r#"{"type":"shared-pointer","body":{"active":true,"on_peer":false}}"#
+    );
+    assert_eq!(
+        serde_json::to_string(&ControlMsg::SharedInput(SharedInput::Move {
+            dx: -3,
+            dy: 4
+        }))
+        .unwrap(),
+        r#"{"type":"shared-input","body":{"kind":"move","dx":-3,"dy":4}}"#
+    );
+    let key: ControlMsg = serde_json::from_str(
+        r#"{"type":"shared-input","body":{"kind":"key","vk":162,"down":true}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        key,
+        ControlMsg::SharedInput(SharedInput::Key {
+            vk: 162,
+            down: true
+        })
+    );
 }

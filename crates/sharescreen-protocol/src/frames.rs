@@ -254,6 +254,16 @@ pub enum ControlMsg {
         #[serde(with = "serde_bytes_base64")]
         data: Vec<u8>,
     },
+    /// Controller → agent, only to an agent whose Capabilities set `shared_input`: whether the
+    /// agent's own mouse and keyboard drive the controller's pointer, and whether that pointer
+    /// is on the agent now. Repeated at least once a second while active; an agent that hears
+    /// nothing for three seconds gives its input back to itself.
+    SharedPointer {
+        active: bool,
+        on_peer: bool,
+    },
+    /// Agent → controller: physical input of the agent computer, for the shared pointer.
+    SharedInput(SharedInput),
     /// 錯誤報告。
     Error {
         /// 英文 token（限制含機密）。
@@ -358,6 +368,9 @@ pub struct Capabilities {
     /// The agent installs updates a controller offers (UpdateOffer). Absent from older agents.
     #[serde(default)]
     pub update_receiver: bool,
+    /// The agent can hand its own mouse and keyboard to the controller (SharedPointer).
+    #[serde(default)]
+    pub shared_input: bool,
 }
 
 /// Operating system of this build, sent in Hello so each side can name its peer.
@@ -503,6 +516,30 @@ pub enum MouseButton {
     Left,
     /// 右鍵。
     Right,
+}
+
+/// Input from the agent computer's own devices, while it shares the controller's pointer.
+/// Moves and scrolls are relative: raw device counts and wheel units (120 a notch).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum SharedInput {
+    Move {
+        dx: i32,
+        dy: i32,
+    },
+    Button {
+        button: MouseButton,
+        down: bool,
+    },
+    Scroll {
+        dx: i32,
+        dy: i32,
+    },
+    /// A Windows virtual-key code, left and right modifiers kept apart.
+    Key {
+        vk: u32,
+        down: bool,
+    },
 }
 
 /// 視訊訊息。
