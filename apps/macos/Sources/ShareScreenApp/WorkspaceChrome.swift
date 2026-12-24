@@ -20,7 +20,7 @@ struct ConnectionModel: Equatable {
     /// This Mac controls another computer.
     static func controller(
         peerName: String, peerPlatform: String?, paired: Bool, pairing: Bool, connection: String,
-        controlling: Bool, address: String, rtt: Double?
+        controlling: Bool, address: String, rtt: Double?, peerLocked: Bool = false
     ) -> ConnectionModel {
         let system = peerPlatform.map(PeerName.platformName) ?? ""
         let name = peerName.isEmpty ? (paired ? WorkspaceUI.pairedDevice : nil) : peerName
@@ -29,6 +29,11 @@ struct ConnectionModel: Equatable {
         if controlling {
             return .init(
                 peer: name, peerSystem: system, link: .active, label: route + delay, hint: WorkspaceUI.linkActiveHint)
+        }
+        if connection == "connected" && peerLocked {
+            return .init(
+                peer: name, peerSystem: system, link: .connected, label: "對方已鎖定",
+                hint: "解鎖後即可控制；剪貼簿照常同步。")
         }
         if connection == "connected" {
             return .init(
@@ -44,6 +49,11 @@ struct ConnectionModel: Equatable {
             return .init(
                 peer: name, peerSystem: system, link: .waiting, label: WorkspaceUI.linkConnecting,
                 hint: WorkspaceUI.linkConnectingHint)
+        }
+        if connection == "updating" {
+            return .init(
+                peer: name, peerSystem: system, link: .waiting, label: "正在更新 Windows",
+                hint: "這次連線只用來傳送更新；兩台版本相同後才能控制。")
         }
         return .init(
             peer: name, peerSystem: system, link: .none, label: WorkspaceUI.linkNone,

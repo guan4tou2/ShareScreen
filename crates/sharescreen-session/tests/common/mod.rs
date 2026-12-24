@@ -179,6 +179,7 @@ pub async fn raw_tls_handshaken(
             public_id: mac.fp_hex.clone(),
             app_version: "test".into(),
             platform: None,
+            features: Vec::new(),
         },
     };
     let bytes = proto_codec::encode(&env).map_err(|e| e.to_string())?;

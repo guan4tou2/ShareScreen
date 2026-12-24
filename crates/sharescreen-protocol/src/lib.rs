@@ -10,8 +10,8 @@ pub use codec::{decode, encode, encode_with_limit, LEN_PREFIX, MAX_FRAME};
 pub use error::ProtocolError;
 pub use frames::{
     Capabilities, CodecConfig, CommitMode, ControlMsg, Envelope, InputEvent, InputKind, InputStats,
-    MonitorInfo, MouseButton, PrepareMode, ProtoVersion, VideoArrivals, VideoFrame, VideoMsg,
-    VideoStats, PROTOCOL_CURRENT,
+    MonitorInfo, MouseButton, PrepareMode, ProtoVersion, SharedInput, VideoArrivals, VideoFrame,
+    VideoMsg, VideoStats, PROTOCOL_CURRENT,
 };
 pub use seq::Seq;
 

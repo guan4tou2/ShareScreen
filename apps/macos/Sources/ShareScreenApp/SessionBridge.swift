@@ -40,6 +40,33 @@ struct LayoutProposal: Decodable {
     let revision: UInt32
     let positions: [[Int64]]
 }
+/// An update of the Windows app with the installer this Mac carries (peer_update.rs).
+struct PeerUpdate: Decodable, Equatable {
+    let phase: String
+    let version: String
+    let build: String
+    let size: Int
+    let done: Int
+    var error: String? = nil
+
+    /// What the Mac says about it, or nil once there is nothing to say.
+    var message: String? {
+        let short = build.split(separator: "-").dropFirst().first.map { String($0.prefix(7)) } ?? build
+        switch phase {
+        case "offered":
+            return "Windows 的 ShareScreen 比這台 Mac 舊（可更新到 \(version)，\(short)）。在 Windows 首頁按「立即更新」，或在 Windows「設定」開啟自動更新。"
+        case "sending":
+            return "正在把更新傳到 Windows：\(done * 100 / max(size, 1))%"
+        case "sent":
+            return "更新已傳到 Windows。Windows 安裝後會自動重新開啟，這台 Mac 會自動重新連線。"
+        case "failed":
+            return "Windows 更新未完成：\(error ?? "原因不明")"
+        default:
+            return nil
+        }
+    }
+}
+
 struct SessionSnapshot: Decodable {
     var workspace_edit: LayoutProposal? = nil
     var workspace_request: Int? = nil
@@ -52,6 +79,9 @@ struct SessionSnapshot: Decodable {
     var video: VideoSnapshot? = nil
     var video_supported: Bool? = nil
     var peer_app_version: String? = nil
+    var update: PeerUpdate? = nil
+    /// Windows is locked: control and screens pause, the connection stays.
+    var peer_locked: Bool? = nil
     /// "macos" or "windows" from 0.14.11 peers; nil for older peers.
     var peer_platform: String? = nil
     /// The agent can share plain-text clipboard content. Absent from older session libraries.
@@ -123,6 +153,21 @@ final class SessionBridge {
             guard let base = words.baseAddress else { return -1 }
             return Int(ss_desk_read(handle, base, Int32(words.count)))
         }
+    }
+    /// Tells Windows whether its own mouse and keyboard drive this Mac's pointer; false when it cannot.
+    func sharedPointer(active: Bool, onPeer: Bool) -> Bool {
+        guard let handle else { return false }
+        return ss_session_shared_pointer(handle, active ? 1 : 0, onPeer ? 1 : 0) == 1
+    }
+    /// Points the session at the pipe it writes to when Windows's input arrives; -1 stops.
+    func sharedNotify(fd: Int32) {
+        guard let handle else { return }
+        ss_session_shared_notify(handle, fd)
+    }
+    /// Input from Windows's own devices since the last call, `[kind, a, b]` (shared.rs).
+    func sharedEvents() -> [[Int]] {
+        guard let handle, let pointer = ss_session_shared_events(handle) else { return [] }
+        return (try? JSONDecoder().decode([[Int]].self, from: Data(string(pointer).utf8))) ?? []
     }
     func receivedEvents() -> [[Int]] {
         guard let handle, let pointer = ss_receive_events(handle) else { return [] }

@@ -72,8 +72,27 @@ if not workspace or workspace.group(1) != version:
 PY
 }
 run_stage "建置環境檢查" preflight
+# One build identifier for the Mac app and the Windows installer it carries, so the Mac can
+# tell an older Windows build apart and offer its installer (crates/sharescreen-session/src/peer_update.rs).
+# Builds of uncommitted changes add their build time.
+if [[ -z "${SHARESCREEN_BUILD_ID:-}" ]] && git rev-parse --verify -q HEAD >/dev/null; then
+  SHARESCREEN_BUILD_ID="$(git log -1 --format=%ct)-$(git rev-parse --short=12 HEAD)"
+  git diff --quiet HEAD -- || SHARESCREEN_BUILD_ID+="-d$(date +%s)"
+fi
+export SHARESCREEN_BUILD_ID="${SHARESCREEN_BUILD_ID:-}"
+echo "建置識別：${SHARESCREEN_BUILD_ID:-（未設定，不提供程式內更新）}"
 run_stage "封裝流程測試" python3 scripts/test_build_all.py
-run_stage "程式測試" bash scripts/verify.sh
+# verify.sh records the clean tree it passed; the same tree is not tested twice.
+verified_already() {
+  [[ -z "$(git status --porcelain 2>/dev/null)" ]] || return 1
+  local tree; tree="$(git rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null)" || return 1
+  [[ -f target/verified-tree && "$(cat target/verified-tree)" == "$tree" ]]
+}
+if [[ "${SHARESCREEN_FORCE_VERIFY:-0}" != 1 ]] && verified_already; then
+  echo "ShareScreen：程式測試（這個 commit 已通過 verify.sh，略過；SHARESCREEN_FORCE_VERIFY=1 可強制重跑）"
+else
+  run_stage "程式測試" bash scripts/verify.sh
+fi
 run_stage "畫面比例檢查" bash scripts/check_receiver_geometry.sh
 run_stage "Windows 安裝包" bash scripts/make_windows.sh
 run_stage "Mac App" bash scripts/make_app.sh

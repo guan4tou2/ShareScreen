@@ -14,6 +14,18 @@ fn main() {
     );
     println!("cargo:rerun-if-changed={}", version_file.display());
     println!("cargo:rustc-env=SHARESCREEN_APP_VERSION={version}");
+    // Set by scripts/build_all.sh for the Mac app and the Windows installer it carries, so
+    // both report the same build; see peer_update.rs.
+    println!("cargo:rerun-if-env-changed=SHARESCREEN_BUILD_ID");
+    let build = std::env::var("SHARESCREEN_BUILD_ID").unwrap_or_default();
+    assert!(
+        build.len() <= 64
+            && build
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-'),
+        "invalid SHARESCREEN_BUILD_ID"
+    );
+    println!("cargo:rustc-env=SHARESCREEN_BUILD_ID={build}");
     cc::Build::new()
         .file("c/abi_check.c")
         .include("include")

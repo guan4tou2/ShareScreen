@@ -112,11 +112,23 @@ final class AppState: ObservableObject {
     @Published var hardwareReport = HardwareReport()
     @Published var checkingHardware = false
     @Published var peerAppVersion: String?
+    /// Updating the Windows app from this Mac, while connected.
+    @Published var peerUpdate: PeerUpdate?
+    /// Windows is locked; control resumes on unlock when it was on before.
+    @Published var peerLocked = false
+    var resumeAfterUnlock = false
     /// Peer OS reported in Hello; nil before connecting or for older peers.
     @Published var peerPlatform: String?
     @Published var resumeAvailable = false
     /// The person chose to resume control by itself after an automatic reconnect.
     @Published var resumeControlAutomatically = false
+    /// Windows's own mouse and keyboard drive the pointer while this Mac controls (SharedPointer.swift).
+    @Published var sharedPeerInput = true
+    var sharedTimer: Timer?
+    /// Wakes the main queue when Windows's input arrives. Made once and never closed, so a session
+    /// still writing to it can never reach a reused descriptor.
+    var sharedWake: (write: Int32, source: DispatchSourceRead)?
+    var sharedAnnounced: (onPeer: Bool, at: Date)?
     /// Edge rules that keep the pointer on the Mac (corners, full screen, a held key).
     @Published var edgeCrossing = EdgeCrossingGuard.Settings()
     /// Control or the extended desktop was running when the connection dropped.
@@ -304,6 +316,7 @@ final class AppState: ObservableObject {
             remoteAddress = config.lastAddress ?? ""
             automaticConnection = config.automaticConnection ?? false
             resumeControlAutomatically = config.resumeControlAutomatically ?? false
+            sharedPeerInput = config.sharedPeerInput ?? true
             edgeCrossing = config.edgeCrossing ?? EdgeCrossingGuard.Settings()
             input.crossingSettings = edgeCrossing
             inputMethodShortcut = InputMethodShortcut(rawValue: config.inputMethodShortcut ?? "") ?? .shift

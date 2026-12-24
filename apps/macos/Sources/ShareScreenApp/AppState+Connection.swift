@@ -34,6 +34,7 @@ extension AppState {
     }
     func pollConnection() {
         input.validateAvailability()
+        updateSharedPointer()
         if recoveryActive && Date() > recoveryDeadline {
             ConnectionLog.logger.notice("recovery deadline passed")
             disconnect()
@@ -89,6 +90,16 @@ extension AppState {
     }
     func updateConnection(_ snapshot: SessionSnapshot) {
         let previousState = connectionState
+        if peerUpdate != snapshot.update { peerUpdate = snapshot.update }
+        if snapshot.state == "connected", VersionPolicy.mismatch(peer: snapshot.peer_app_version) != nil,
+            let update = snapshot.update, update.phase != "failed"
+        {
+            // Windows runs an older release and takes this Mac's installer: the link stays up for
+            // that alone. Control, screens and the clipboard wait until both run the same release.
+            if connectionState != "updating" { connectionState = "updating" }
+            if let message = update.message, connectionMessage != message { connectionMessage = message }
+            return
+        }
         if snapshot.state == "connected", let expected = routeFingerprint, snapshot.peer_fingerprint != expected {
             disconnect()
             recoveryBlocked = true
@@ -98,6 +109,24 @@ extension AppState {
         }
         let roles = snapshot.state == "connected" ? snapshot.roles : nil
         if sessionRoles != roles { sessionRoles = roles }
+        let locked = snapshot.state == "connected" && snapshot.peer_locked == true
+        if locked != peerLocked {
+            peerLocked = locked
+            if locked {
+                resumeAfterUnlock = controlling || videoPhase == "active"
+                if videoPhase == "active" { stopMacMode(resumeControl: false) }
+                if controlling { stopControl() }
+                connectionMessage = "\(peerName)已鎖定：鍵鼠與畫面暫停，剪貼簿照常。" + (resumeAfterUnlock ? "解鎖後自動恢復鍵鼠控制。" : "")
+            } else if snapshot.state == "connected" {
+                connectionMessage = "\(peerName)已解鎖"
+                if resumeAfterUnlock {
+                    resumeAfterUnlock = false
+                    DispatchQueue.main.async { [weak self] in self?.startControl() }
+                }
+            } else {
+                resumeAfterUnlock = false
+            }
+        }
         if connectionState != snapshot.state { connectionState = snapshot.state }
         if videoSupported != (snapshot.video_supported ?? false) { videoSupported = snapshot.video_supported ?? false }
         updateVideo(

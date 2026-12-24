@@ -19,6 +19,7 @@ fn hello_env(seq: u64) -> Envelope {
             public_id: "fp-secret".into(),
             app_version: "0.1.0".into(),
             platform: None,
+            features: Vec::new(),
         },
     }
 }
@@ -154,6 +155,7 @@ fn all_documented_types_serialize() {
             public_id: "a".into(),
             app_version: "b".into(),
             platform: None,
+            features: Vec::new(),
         },
         ControlMsg::Capabilities(Capabilities {
             network_diagnostics: false,
@@ -166,6 +168,9 @@ fn all_documented_types_serialize() {
             screen_recording_granted: false,
             monitors: Vec::new(),
             clipboard_text: true,
+            build: "1766563200-0123456789ab".into(),
+            update_receiver: true,
+            shared_input: true,
         }),
         ControlMsg::PrepareMode(PrepareMode {
             width: 1920,
@@ -388,6 +393,41 @@ fn clipboard_messages_roundtrip_and_old_agents_announce_no_clipboard() {
 }
 
 #[test]
+fn update_messages_keep_their_wire_form_and_a_chunk_fits_one_frame() {
+    // A newer controller updates an older agent with these, so their JSON must not change.
+    let offer = control_env(ControlMsg::UpdateOffer {
+        version: "0.14.10".into(),
+        build: "1766563200-0123456789ab".into(),
+        size: 8_500_000,
+        sha256: "ab".repeat(32),
+    });
+    let text = serde_json::to_string(&offer.payload).unwrap();
+    assert!(
+        text.starts_with(r#"{"type":"update-offer","body":{"version":"0.14.10","build":"#),
+        "{text}"
+    );
+    assert_eq!(
+        serde_json::to_string(&ControlMsg::UpdateRequest { build: "b".into() }).unwrap(),
+        r#"{"type":"update-request","body":{"build":"b"}}"#
+    );
+    let chunk = control_env(ControlMsg::UpdateChunk {
+        index: u32::MAX - 1,
+        count: u32::MAX,
+        data: vec![0xff; 8 * 1024],
+    });
+    let frame = encode(&chunk).unwrap();
+    assert!(frame.len() <= MAX_FRAME + 4, "{}", frame.len());
+    assert_eq!(decode_wire(&frame).unwrap().payload, chunk.payload);
+    // Capabilities from an agent older than in-app updates.
+    let old: Capabilities = serde_json::from_str(
+        r#"{"max_protocol":[0,1],"codecs":[],"fullscreen_receiver":false,"virtual_display":false,"accessibility_granted":false,"screen_recording_granted":false}"#,
+    )
+    .unwrap();
+    assert!(!old.update_receiver && old.build.is_empty());
+    assert!(!old.shared_input);
+}
+
+#[test]
 fn hello_platform_is_optional_and_only_known_names_are_accepted() {
     use sharescreen_protocol::frames::known_platform;
     let old = br#"{"protocol":[0,1],"session_id":1,"generation":1,"seq":1,"type":"hello","body":{"public_id":"peer","app_version":"0.14.9"}}"#;
@@ -404,4 +444,36 @@ fn hello_platform_is_optional_and_only_known_names_are_accepted() {
     assert_eq!(known_platform(Some("windows")), Some("windows"));
     assert_eq!(known_platform(Some("<script>")), None);
     assert_eq!(known_platform(None), None);
+}
+
+#[test]
+fn shared_pointer_messages_keep_their_wire_form() {
+    use sharescreen_protocol::SharedInput;
+    assert_eq!(
+        serde_json::to_string(&ControlMsg::SharedPointer {
+            active: true,
+            on_peer: false
+        })
+        .unwrap(),
+        r#"{"type":"shared-pointer","body":{"active":true,"on_peer":false}}"#
+    );
+    assert_eq!(
+        serde_json::to_string(&ControlMsg::SharedInput(SharedInput::Move {
+            dx: -3,
+            dy: 4
+        }))
+        .unwrap(),
+        r#"{"type":"shared-input","body":{"kind":"move","dx":-3,"dy":4}}"#
+    );
+    let key: ControlMsg = serde_json::from_str(
+        r#"{"type":"shared-input","body":{"kind":"key","vk":162,"down":true}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        key,
+        ControlMsg::SharedInput(SharedInput::Key {
+            vk: 162,
+            down: true
+        })
+    );
 }

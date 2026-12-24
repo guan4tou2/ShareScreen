@@ -44,4 +44,10 @@ fi
 echo "== sim demo =="
 cargo run -q -p sharescreen-sim -- demo
 
+# Remember which source passed, so build_all.sh need not test the same commit again.
+# Only a clean tree counts: uncommitted or untracked files are not part of the commit.
+if [[ -z "$(git status --porcelain 2>/dev/null)" ]] && tree="$(git rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null)"; then
+  mkdir -p target && printf '%s\n' "$tree" > target/verified-tree
+fi
+
 echo "== 結論：全部PASS =="

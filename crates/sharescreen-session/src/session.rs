@@ -71,6 +71,12 @@ pub struct SessionLimits {
     pub status_observer: Option<Arc<dyn Fn(String) + Send + Sync>>,
     pub network_inventory:
         Option<Arc<dyn Fn() -> sharescreen_protocol::NetworkInventory + Send + Sync>>,
+    /// Controller: the agent installer this app carries, offered to older agents.
+    pub update_source: Option<Arc<crate::peer_update::UpdateSource>>,
+    /// Agent: the directory a received installer is saved in. None: updates are not accepted.
+    pub update_sink: Option<Arc<crate::peer_update::UpdateSink>>,
+    /// Agent: its own mouse and keyboard may drive the controller's pointer (shared.rs).
+    pub shared_input: bool,
 }
 
 impl std::fmt::Debug for SessionLimits {
@@ -107,6 +113,9 @@ impl Default for SessionLimits {
             environment_check: None,
             network_inventory: None,
             status_observer: None,
+            update_source: None,
+            update_sink: None,
+            shared_input: false,
         }
     }
 }
@@ -154,10 +163,16 @@ pub struct SessionInner {
     pub monitors: RwLock<Vec<MonitorInfo>>,
     pub peer_fingerprint: RwLock<Option<String>>,
     pub peer_app_version: RwLock<Option<String>>,
+    pub update: crate::peer_update::Update,
+    pub shared: crate::shared::Shared,
+    /// Agent: the controller handles AgentLocked, so a lock pauses the session instead of ending it.
+    pub peer_lock_aware: AtomicBool,
+    /// Agent: this computer is locked. Controller: the agent said it is locked.
+    pub agent_locked: AtomicBool,
     /// Peer OS from Hello ("macos" / "windows"); None for older peers.
     pub peer_platform: RwLock<Option<&'static str>>,
     pub guard: Mutex<InputGuard>,
-    input_lock: Mutex<()>,
+    pub(crate) input_lock: Mutex<()>,
     pub seq: AtomicU64,
     pub inbound_seq: Mutex<Seq>,
     pub session_locked: AtomicBool,
@@ -220,6 +235,10 @@ impl SessionInner {
             monitors: RwLock::new(monitors),
             peer_fingerprint: RwLock::new(None),
             peer_app_version: RwLock::new(None),
+            update: Default::default(),
+            shared: Default::default(),
+            peer_lock_aware: AtomicBool::new(false),
+            agent_locked: AtomicBool::new(false),
             peer_platform: RwLock::new(None),
             guard: Mutex::new(InputGuard::new(Vec::new())),
             input_lock: Mutex::new(()),
@@ -314,6 +333,8 @@ impl SessionInner {
             "error": error,
             "peer_fingerprint": self.peer_fingerprint.read().unwrap().clone(),
             "peer_app_version": self.peer_app_version.read().unwrap().clone(),
+            "update": self.update.status_json(),
+            "peer_locked": self.agent_locked.load(Ordering::SeqCst),
             "peer_platform": *self.peer_platform.read().unwrap(),
             "monitors": self.monitors.read().unwrap().clone(),
             "network": self.diagnostics.snapshot(),
@@ -641,6 +662,10 @@ fn apply_payload(
             if !inner.roles.get().is_some_and(|r| r.receive_input) {
                 return Err("input-role-disabled".into());
             }
+            // Input sent before the controller heard of the lock does nothing.
+            if !role_client && inner.agent_locked.load(Ordering::SeqCst) {
+                return Ok(());
+            }
             handle_inbound_input(inner, event)
         }
         ControlMsg::ReleaseAll {
@@ -725,6 +750,53 @@ fn apply_payload(
                     .map_err(|e| e.to_string())?;
             }
             Ok(())
+        }
+        // In-app update (peer_update.rs): offers and pieces go to an agent, requests to a
+        // controller. Either end refuses one in the wrong direction.
+        ControlMsg::UpdateOffer {
+            version,
+            build,
+            size,
+            sha256,
+        } => {
+            if role_client {
+                return Err("unexpected-update-offer".into());
+            }
+            inner.update.on_offer(inner, version, build, size, sha256)
+        }
+        ControlMsg::AgentLocked { locked } => {
+            if !role_client {
+                return Err("unexpected-agent-locked".into());
+            }
+            inner.agent_locked.store(locked, Ordering::SeqCst);
+            Ok(())
+        }
+        ControlMsg::SharedPointer { active, on_peer } => {
+            if role_client {
+                return Err("unexpected-shared-pointer".into());
+            }
+            if inner.limits.shared_input {
+                inner.shared.on_pointer(active, on_peer);
+            }
+            Ok(())
+        }
+        ControlMsg::SharedInput(input) => {
+            if !role_client {
+                return Err("unexpected-shared-input".into());
+            }
+            inner.shared.on_input(input)
+        }
+        ControlMsg::UpdateRequest { build } => {
+            if !role_client {
+                return Err("unexpected-update-request".into());
+            }
+            inner.update.on_request(inner, &build)
+        }
+        ControlMsg::UpdateChunk { index, count, data } => {
+            if role_client {
+                return Err("unexpected-update-chunk".into());
+            }
+            inner.update.on_chunk(inner, index, count, data)
         }
         ControlMsg::AttachmentChunk {
             transfer,

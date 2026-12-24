@@ -296,6 +296,7 @@ async fn handshake(
         network_diagnostics,
         app_version,
         platform,
+        features,
     } = env.payload
     else {
         return Err(Error::Protocol("hello expected".into()));
@@ -318,6 +319,12 @@ async fn handshake(
         sharescreen_protocol::frames::known_platform(platform.as_deref());
     *inner.nonce.write().unwrap() = env.session_id;
     inner.session_locked.store(true, Ordering::SeqCst);
+    inner.peer_lock_aware.store(
+        features
+            .iter()
+            .any(|f| f == sharescreen_protocol::frames::FEATURE_AGENT_LOCKED),
+        Ordering::SeqCst,
+    );
     inner.hello_seen.store(true, Ordering::SeqCst);
     inner.mark_inbound();
     *inner.state.lock().unwrap() = Phase::Connected {
@@ -390,6 +397,14 @@ async fn handshake(
             Vec::new()
         },
         clipboard_text: resolved.text,
+        build: inner
+            .limits
+            .update_sink
+            .as_ref()
+            .map(|s| s.build.clone())
+            .unwrap_or_else(|| crate::peer_update::BUILD.into()),
+        update_receiver: inner.limits.update_sink.is_some(),
+        shared_input: inner.limits.shared_input,
     };
     for msg in [
         ControlMsg::Hello {
@@ -399,6 +414,7 @@ async fn handshake(
             public_id: inner.fingerprint_hex.clone(),
             app_version: env!("SHARESCREEN_APP_VERSION").into(),
             platform: Some(sharescreen_protocol::frames::local_platform().into()),
+            features: Vec::new(),
         },
         ControlMsg::Capabilities(caps),
     ] {

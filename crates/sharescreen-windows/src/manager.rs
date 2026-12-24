@@ -46,6 +46,8 @@ struct State {
     pairing: Mutex<Option<PairHost>>,
     outgoing: Mutex<crate::controller::Outgoing>,
     restarts: Mutex<crate::restart::RestartBudget>,
+    /// The update build already asked for, and the one whose installer was started.
+    update_steps: Mutex<(String, String)>,
 }
 struct PairHost {
     server: sharescreen_session::pairing::PairingServer,
@@ -62,6 +64,106 @@ impl Drop for PairHost {
 static STATE: OnceLock<State> = OnceLock::new();
 fn report() -> Value {
     STATE.get().unwrap().report.lock().unwrap().0.clone()
+}
+/// Sends one JSON command line to the sharing worker.
+fn send_worker(line: &Value) -> Result<(), String> {
+    let state = STATE.get().unwrap();
+    let worker = state.worker.lock().map_err(|_| "controller lock failed")?;
+    let worker = worker.as_ref().ok_or("請先開始共享並連上 Mac")?;
+    let mut child = worker.process.lock().map_err(|_| "process lock failed")?;
+    let pipe = child.stdin.as_mut().ok_or("共享程序無法接收指令")?;
+    pipe.write_all(format!("{line}\n").as_bytes())
+        .map_err(|e| e.to_string())
+}
+/// "，建置 9116e4f" for a build_all build; empty for a build without an identifier.
+fn build_label(build: &str) -> String {
+    let mut parts = build.split('-');
+    match (parts.next(), parts.next()) {
+        (Some(_), Some(commit)) if commit.len() >= 7 => {
+            let dirty = if parts.next().is_some_and(|p| p.starts_with('d')) {
+                "，含未提交變更"
+            } else {
+                ""
+            };
+            format!("，建置 {}{dirty}", &commit[..7])
+        }
+        _ => String::new(),
+    }
+}
+fn auto_update(directory: &std::path::Path) -> bool {
+    std::fs::read(directory.join("auto-update")).is_ok_and(|v| v == b"1")
+}
+/// What the home page says about an update from the Mac, and whether it offers the button.
+fn update_view(update: &Value, automatic: bool) -> (String, bool) {
+    let version = update["version"].as_str().unwrap_or("");
+    let build = update["build"].as_str().unwrap_or("");
+    let short = build
+        .split('-')
+        .nth(1)
+        .map(|h| &h[..h.len().min(7)])
+        .unwrap_or("");
+    match update["phase"].as_str() {
+        Some("offered") if automatic => (format!("正在準備自動更新到 {version}（{short}）。"), false),
+        Some("offered") => (
+            format!("已配對的 Mac 有較新的 ShareScreen（{version}，{short}）。更新時連線會中斷約十幾秒，之後自動恢復。"),
+            true,
+        ),
+        Some("fetching") => {
+            let size = update["size"].as_u64().unwrap_or(0).max(1);
+            let done = update["done"].as_u64().unwrap_or(0);
+            (format!("正在從 Mac 下載更新：{}%", done * 100 / size), false)
+        }
+        Some("ready") => (
+            "更新已下載並核對，正在安裝；ShareScreen 會自動重新開啟並恢復共享。".into(),
+            false,
+        ),
+        Some("failed") => (
+            format!("更新未完成：{}", update["error"].as_str().unwrap_or("原因不明")),
+            true,
+        ),
+        _ => (String::new(), false),
+    }
+}
+/// Runs the update steps nobody has to click: asking for an offered build when automatic
+/// updates are on, and starting a downloaded, verified installer. Each happens once per build.
+fn update_step(update: &Value) {
+    let Some(state) = STATE.get() else { return };
+    let build = update["build"].as_str().unwrap_or("").to_owned();
+    if build.is_empty() {
+        return;
+    }
+    match update["phase"].as_str() {
+        Some("offered") if auto_update(&state.directory) => {
+            let mut steps = state.update_steps.lock().unwrap();
+            if steps.0 != build && send_worker(&json!({"op":"update_fetch"})).is_ok() {
+                steps.0 = build;
+            }
+        }
+        Some("ready") => {
+            let mut steps = state.update_steps.lock().unwrap();
+            if steps.1 == build {
+                return;
+            }
+            // Only a file the worker saved in this app's update folder is run.
+            let folder = state.directory.join("updates");
+            let Some(path) = update["path"].as_str().map(PathBuf::from) else {
+                return;
+            };
+            let named = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("ShareScreenSetup-") && n.ends_with(".exe"));
+            if !named || path.parent() != Some(folder.as_path()) || !path.is_file() {
+                return;
+            }
+            steps.1 = build;
+            let _ = Command::new(&path)
+                .arg("--update")
+                .current_dir(&folder)
+                .spawn();
+        }
+        _ => {}
+    }
 }
 fn stop() -> Result<(), String> {
     let state = STATE.get().unwrap();
@@ -183,6 +285,7 @@ fn launch(clipboard_only: bool) -> Result<(), String> {
                 break;
             }
             if let Ok(mut value) = serde_json::from_slice::<Value>(&line) {
+                update_step(&value["update"]);
                 if value["file_notice"].is_string() {
                     notice = value["file_notice"].clone();
                     continue;
@@ -461,9 +564,15 @@ fn action(value: Value) -> Result<Value, String> {
                 output["send_error"] = json!(out.video_error());
                 output["out_peer"] = json!(out.selected);
             }
+            let automatic = auto_update(&state.directory);
+            let (update_text, update_button) = update_view(&output["update"], automatic);
+            output["auto_update"] = json!(automatic);
+            output["update_text"] = json!(update_text);
+            output["update_button"] = json!(update_button);
             output["details"] = json!(format!(
-                "版本：{}\n{}",
+                "版本：{}{}\n{}",
                 env!("SHARESCREEN_APP_VERSION"),
+                build_label(sharescreen_session::peer_update::BUILD),
                 output["details"].as_str().unwrap_or("")
             ));
             if let Some(host) = state.pairing.lock().unwrap().as_ref() {
@@ -471,7 +580,7 @@ fn action(value: Value) -> Result<Value, String> {
                 output["pair_code"] = json!(snapshot.code);
                 output["pair_phase"] = json!(snapshot.phase);
                 output["pair_status"] = json!(match snapshot.phase.as_str() {
-                    "offering" => "等待主控端 輸入配對碼",
+                    "offering" => "等待另一台電腦輸入配對碼",
                     "pending" => "等待你允許此裝置",
                     "approving" => "正在完成配對",
                     "complete" => "配對完成",
@@ -490,7 +599,7 @@ fn action(value: Value) -> Result<Value, String> {
                     }
                 }
             } else {
-                output["pair_status"] = json!("先顯示配對碼，再到主控端配對");
+                output["pair_status"] = json!("先顯示配對碼，再到另一台電腦輸入");
                 output["pair_detail"] = json!("只需配對一次；之後不用交換憑證或輸入指紋。");
             }
             output["fingerprint"] = json!(state.identity.fingerprint_hex);
@@ -654,6 +763,27 @@ fn action(value: Value) -> Result<Value, String> {
             start(text("op")? == "start_text")?;
             Ok(json!({"message":"正在啟動，請等待狀態更新。"}))
         }
+        "update_exit" => {
+            // Sharing that is running and not already stopping resumes after the update.
+            let sharing = state
+                .worker
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|w| w.stop.lock().unwrap().is_none());
+            let marker = state.directory.join(crate::installer::RESUME_MARKER);
+            if sharing {
+                std::fs::write(&marker, b"1").map_err(|e| e.to_string())?;
+            } else {
+                let _ = std::fs::remove_file(&marker);
+            }
+            state.outgoing.lock().unwrap().stop();
+            if let Some(host) = state.pairing.lock().unwrap().as_ref() {
+                host.server.cancel();
+            }
+            stop()?;
+            Ok(json!({"message":"為更新而結束"}))
+        }
         "stop" => {
             state.outgoing.lock().unwrap().stop();
             if let Some(host) = state.pairing.lock().unwrap().as_ref() {
@@ -779,6 +909,31 @@ fn action(value: Value) -> Result<Value, String> {
                 .map_err(|e| e.to_string())?;
             Ok(json!({"message":"已撤銷信任；既有連線會停止。"}))
         }
+        "update_now" => {
+            send_worker(&json!({"op":"update_fetch"}))?;
+            Ok(json!({"message":"正在從 Mac 下載更新。"}))
+        }
+        "auto_update" => {
+            let enabled = value["enabled"]
+                .as_bool()
+                .ok_or("介面內部錯誤（缺少 enabled），請關閉並重新開啟 ShareScreen。")?;
+            let file = state.directory.join("auto-update");
+            if enabled {
+                std::fs::write(&file, b"1")
+            } else {
+                std::fs::remove_file(&file).or_else(|e| {
+                    if e.kind() == std::io::ErrorKind::NotFound {
+                        Ok(())
+                    } else {
+                        Err(e)
+                    }
+                })
+            }
+            .map_err(|e| format!("無法儲存自動更新設定：{e}"))?;
+            Ok(
+                json!({"message":if enabled{"已開啟自動更新：連上有較新版本的已配對 Mac 時會自動下載並安裝。"}else{"已關閉自動更新；有新版本時會在首頁顯示「立即更新」。"}}),
+            )
+        }
         "startup" => {
             let enabled = value["enabled"]
                 .as_bool()
@@ -845,7 +1000,13 @@ pub fn run(directory: PathBuf, background: bool) -> Result<(), String> {
         .cloned()
         .collect::<Vec<_>>()
         .join("、");
-    STATE.set(State{outgoing:Mutex::default(),restarts:Mutex::default(),worker:Mutex::new(None),pairing:Mutex::new(None),report:Arc::new(Mutex::new((json!({"state_label":"尚未開始共享","details":format!("本機位址：{addresses}\n首次請顯示一次性配對碼，在主控端輸入後於此視窗允許。啟動後自動使用可用的 Wi-Fi／有線私人網路。")}),Instant::now()))),directory,identity}).map_err(|_|"controller already initialized")?;
+    STATE.set(State{outgoing:Mutex::default(),restarts:Mutex::default(),update_steps:Mutex::default(),worker:Mutex::new(None),pairing:Mutex::new(None),report:Arc::new(Mutex::new((json!({"state_label":"尚未開始共享","details":format!("本機位址：{addresses}\n首次請顯示一次性配對碼，在另一台電腦輸入後於此視窗允許。啟動後自動使用可用的 Wi-Fi／有線私人網路。")}),Instant::now()))),directory,identity}).map_err(|_|"controller already initialized")?;
+    // Installers from earlier in-app updates have done their work.
+    if let Ok(entries) = std::fs::read_dir(STATE.get().unwrap().directory.join("updates")) {
+        for entry in entries.flatten() {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
     if background {
         let mode = std::fs::read(STATE.get().unwrap().directory.join("sharing-mode"));
         let clipboard_only = match mode {

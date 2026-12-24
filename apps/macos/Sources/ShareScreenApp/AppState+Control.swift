@@ -11,6 +11,10 @@ extension AppState {
     /// after a mode change pass false: the person may be working on the other computer.
     func startControl(activate: Bool = true) {
         guard !clipboardOnly, sessionRoles?.send_input != false else { return }
+        guard !peerLocked else {
+            connectionMessage = "\(peerName)已鎖定，解鎖後才能控制"
+            return
+        }
         resumeAvailable = false
         resumeAfterDrop = false
         refreshPermissions()
@@ -39,6 +43,8 @@ extension AppState {
         }
         input.onOwnership = { [weak self] remote in
             self?.remoteOwnership = remote
+            // Windows types locally only while the pointer is there: tell it now.
+            self?.announceSharedPointer()
             self?.cursorOverlay?.setSuspended(remote)
         }
         do {

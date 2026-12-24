@@ -147,6 +147,7 @@ async fn connect_flow(
         public_id: inner.fingerprint_hex.clone(),
         app_version: env!("SHARESCREEN_APP_VERSION").to_string(),
         platform: Some(sharescreen_protocol::frames::local_platform().into()),
+        features: vec![sharescreen_protocol::frames::FEATURE_AGENT_LOCKED.into()],
     })?;
     framing::write_all_with_timeout(&mut tls, &hello, inner.limits.write_timeout)
         .await
@@ -236,6 +237,11 @@ async fn connect_flow(
                 if caps.network.as_ref().is_some_and(|n| !n.valid()) {
                     return Err(Error::Protocol("invalid-network-inventory".into()));
                 }
+                inner.update.set_peer(&caps.build, caps.update_receiver);
+                inner
+                    .shared
+                    .peer_supported
+                    .store(caps.shared_input, std::sync::atomic::Ordering::SeqCst);
                 inner
                     .diagnostics
                     .configure(caps.network_diagnostics, caps.network);
@@ -260,6 +266,7 @@ async fn connect_flow(
     }
     let (read, write) = tokio::io::split(tls);
     pipeline::start(inner.clone(), read, write, true);
+    inner.update.offer_if_newer(inner);
     Ok(())
 }
 

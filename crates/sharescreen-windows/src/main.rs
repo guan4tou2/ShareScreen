@@ -139,6 +139,8 @@ mod runtime {
         let workspace = Arc::new(std::sync::Mutex::new(std::sync::Weak::<
             sharescreen_session::session::SessionInner,
         >::new()));
+        // The Mac may let this computer's own mouse and keyboard drive its pointer.
+        sharescreen_windows::shared_input::start(workspace.clone());
         if supervised {
             let control = workspace.clone();
             let commands = board.clone();
@@ -150,6 +152,14 @@ mod runtime {
                         break;
                     }
                     if let Ok(request) = serde_json::from_str::<serde_json::Value>(&line) {
+                        if request["op"] == "update_fetch" {
+                            // The manager asks for the installer the Mac offered; progress and
+                            // errors show in the update status of the next report.
+                            if let Some(s) = control.lock().unwrap().upgrade() {
+                                let _ = s.update.request(&s);
+                            }
+                            continue;
+                        }
                         if request["op"] == "workspace" {
                             let active = control.lock().unwrap().upgrade();
                             if let (Some(s), Some(action @ 1..=5)) =
@@ -232,16 +242,18 @@ mod runtime {
             mark("loop:guardian");
             broker.request(Command::Pulse)?;
             mark("loop:network");
-            let (binds, monitors, unlocked) = pulsing(&broker, || {
+            // A locked Windows still listens: a Mac that knows about locks stays connected
+            // for the clipboard and updates and pauses control until Windows is unlocked.
+            let (binds, monitors) = pulsing(&broker, || {
                 let info = sharescreen_windows::network::inventory(&[]);
                 let binds = sharescreen_windows::network::automatic_addresses(&info, 53001);
-                (binds, inventory().unwrap_or_default(), desktop_available())
+                (binds, inventory().unwrap_or_default())
             })
             .await?;
-            if binds.is_empty() || monitors.is_empty() || monitors.len() > 7 || !unlocked {
+            if binds.is_empty() || monitors.is_empty() || monitors.len() > 7 {
                 println!(
                     "{}",
-                    serde_json::json!({"state_label":"等待網路、螢幕或 Windows 解鎖","details":"請確認有 1～7 個活動 Windows 螢幕、私人 Wi-Fi／有線網路，且 Windows 已解鎖。介面與 IP 變更會自動重新偵測。"})
+                    serde_json::json!({"state_label":"等待網路或螢幕","details":"請確認有 1～7 個活動 Windows 螢幕與私人 Wi-Fi／有線網路。介面與 IP 變更會自動重新偵測。"})
                 );
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 continue;
@@ -268,6 +280,11 @@ mod runtime {
                 })),
                 environment_check: Some(Arc::new(move || environment_inventory(&watched))),
                 clipboard: Some(board.clone()),
+                update_sink: sharescreen_session::peer_update::UpdateSink::current(
+                    dir.join("updates"),
+                )
+                .map(Arc::new),
+                shared_input: true,
                 ..Default::default()
             };
             mark("loop:identity");
@@ -439,7 +456,7 @@ mod runtime {
                             format!("接收畫面  {:.1} fps     提交呈現  {:.1} fps     解碼  {:.1} ms     {}×{}",
                             v.received_fps_milli as f64 / 1000., v.painted_fps_milli as f64 / 1000.,
                             v.decode_us as f64 / 1000., v.width, v.height)})),
-                            "layout":current.as_ref().and_then(|s|s.workspace_layout.lock().unwrap().clone()),"workspace_token":token,"mode_access":access,"can_request":can_request,"changing":changing,"input_active":status.as_ref().is_some_and(|s|s["input_active"]==true),"desk_epoch":epoch,"mac_mode":mac_mode,"dual":desk,"session":session,"receipt":receipt,"png":png,"transfer":paired && status.as_ref().is_some_and(|s|s["clipboard_active"]==true && s["peer_app_version"].as_str().is_some_and(|v|v.starts_with("0.14."))),"state":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode,clipboard_only).code(),"state_label":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode,clipboard_only).label(desk),"details":format!("可用位址：{}\nWindows 螢幕：{}\n{}",next.iter().map(ToString::to_string).collect::<Vec<_>>().join("、"),monitor_snapshot.iter().map(|m|format!("{} {}×{}，{}",m.name,m.width,m.height,m.connector.as_deref().unwrap_or("連接類型未確認"))).collect::<Vec<_>>().join("、"),if paired && reverse{"請在控制視窗按一下開始，Esc 暫停，關閉視窗結束。"}else if paired && text_only{"本次僅啟用剪貼簿模式，鍵鼠和畫面接收已停用。"}else if desk{"雙向鍵鼠已啟用。移到藍邊或點一下進入 Mac，Esc 結束。"}else if paired && access{"可從這裡切換顯示模式。雙向鍵鼠需要在 Mac 確認。"}else if paired{"請在主控端允許本次切換模式。"}else{"在主控端尋找本機，或使用上面的位址連線。"})})
+                            "update":status.as_ref().map(|s|s["update"].clone()),"layout":current.as_ref().and_then(|s|s.workspace_layout.lock().unwrap().clone()),"workspace_token":token,"mode_access":access,"can_request":can_request,"changing":changing,"input_active":status.as_ref().is_some_and(|s|s["input_active"]==true),"desk_epoch":epoch,"mac_mode":mac_mode,"dual":desk,"session":session,"receipt":receipt,"png":png,"transfer":paired && status.as_ref().is_some_and(|s|s["clipboard_active"]==true && s["peer_app_version"].as_str().is_some_and(|v|v.starts_with("0.14."))),"state":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode,clipboard_only).code(),"state_label":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode,clipboard_only).label(desk),"details":format!("可用位址：{}\nWindows 螢幕：{}\n{}",next.iter().map(ToString::to_string).collect::<Vec<_>>().join("、"),monitor_snapshot.iter().map(|m|format!("{} {}×{}，{}",m.name,m.width,m.height,m.connector.as_deref().unwrap_or("連接類型未確認"))).collect::<Vec<_>>().join("、"),if paired && reverse{"請在控制視窗按一下開始，Esc 暫停，關閉視窗結束。"}else if paired && text_only{"本次僅啟用剪貼簿模式，鍵鼠和畫面接收已停用。"}else if desk{"雙向鍵鼠已啟用。移到藍邊或點一下進入 Mac，Esc 結束。"}else if paired && access{"可從這裡切換顯示模式。雙向鍵鼠需要在 Mac 確認。"}else if paired{"請在主控端允許本次切換模式。"}else{"在主控端尋找本機，或使用上面的位址連線。"})})
                     );
                 }
             });

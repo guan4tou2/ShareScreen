@@ -16,6 +16,17 @@ final class WindowsModifierTests: XCTestCase {
         XCTAssertTrue(KeyMapping.isEmergency(code: 53, flags: [.maskControl, .maskAlternate]))
     }
 
+    /// Windows's own keyboard on the Mac: Ctrl+C copies when Command does Ctrl's work on Windows.
+    func testWindowsKeyboardOnTheMac() {
+        let ctrl = ReverseInput.key(162)!
+        let win = ReverseInput.key(91)!
+        XCTAssertEqual(options.macKey(fromWindows: ctrl), 55)
+        XCTAssertEqual(options.macKey(fromWindows: win), 59)
+        XCTAssertEqual(InputOptions(swap: true).macKey(fromWindows: ctrl), 55)
+        XCTAssertEqual(InputOptions().macKey(fromWindows: ctrl), 59)
+        XCTAssertEqual(options.macKey(fromWindows: ReverseInput.key(0x43)!), 8)
+    }
+
     func testBothPressAndReleaseOrders() {
         for (cmd, ctrl) in [(UInt16(54), UInt16(62)), (55, 59)] {
             for first in [cmd, ctrl] {
@@ -43,5 +54,17 @@ final class WindowsModifierTests: XCTestCase {
         XCTAssertEqual(InputOptions().mapped(55), 55)
         let saved = try JSONEncoder().encode(options)
         XCTAssertEqual(try JSONDecoder().decode(InputOptions.self, from: saved).modifierMode, .shared)
+    }
+}
+
+final class SharedAccelerationTests: XCTestCase {
+    func testSlowIsFineAndFastIsFarButBounded() {
+        XCTAssertEqual(RemoteInputController.sharedAcceleration(dx: 1, dy: 0), 0.65, accuracy: 1e-9)
+        XCTAssertEqual(RemoteInputController.sharedAcceleration(dx: 0, dy: 0), 0.6, accuracy: 1e-9)
+        XCTAssertEqual(RemoteInputController.sharedAcceleration(dx: 30, dy: 40), 2.5, accuracy: 1e-9)
+        XCTAssertEqual(RemoteInputController.sharedAcceleration(dx: 300, dy: 0), 2.5, accuracy: 1e-9)
+        XCTAssertLessThan(
+            RemoteInputController.sharedAcceleration(dx: 4, dy: 0),
+            RemoteInputController.sharedAcceleration(dx: 8, dy: 0))
     }
 }

@@ -5,6 +5,8 @@ pub mod clipboard;
 #[cfg(windows)]
 pub mod controller;
 pub mod diagnostics;
+#[cfg(windows)]
+pub mod shared_input;
 pub mod stall;
 pub mod state;
 

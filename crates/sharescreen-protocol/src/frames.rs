@@ -45,6 +45,9 @@ pub struct Envelope {
     pub payload: ControlMsg,
 }
 
+/// A controller that handles `ControlMsg::AgentLocked` instead of a disconnect.
+pub const FEATURE_AGENT_LOCKED: &str = "agent-locked";
+
 /// 控制訊息本體。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "kebab-case")]
@@ -91,6 +94,9 @@ pub enum ControlMsg {
         /// before 0.14.11; the UI then names the peer without assuming its OS.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         platform: Option<String>,
+        /// Optional messages the sender understands, such as `FEATURE_AGENT_LOCKED`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<String>,
     },
     /// Hello 回覆：提供能力集。
     Capabilities(Capabilities),
@@ -233,6 +239,43 @@ pub enum ControlMsg {
         #[serde(with = "serde_bytes_base64")]
         data: Vec<u8>,
     },
+    /// Controller → agent, only to an agent whose Capabilities set `update_receiver`: the
+    /// controller carries a newer agent installer. These three messages keep their shape in
+    /// every later release, because a newer controller updates an older agent with them.
+    UpdateOffer {
+        version: String,
+        build: String,
+        size: u64,
+        /// Lower-case hex SHA-256 of the installer.
+        sha256: String,
+    },
+    /// Agent → controller: send the offered installer.
+    UpdateRequest {
+        build: String,
+    },
+    /// Controller → agent: one piece of the installer, in order.
+    UpdateChunk {
+        index: u32,
+        count: u32,
+        #[serde(with = "serde_bytes_base64")]
+        data: Vec<u8>,
+    },
+    /// Controller → agent, only to an agent whose Capabilities set `shared_input`: whether the
+    /// agent's own mouse and keyboard drive the controller's pointer, and whether that pointer
+    /// is on the agent now. Repeated at least once a second while active; an agent that hears
+    /// nothing for three seconds gives its input back to itself.
+    SharedPointer {
+        active: bool,
+        on_peer: bool,
+    },
+    /// Agent → controller: physical input of the agent computer, for the shared pointer.
+    SharedInput(SharedInput),
+    /// Agent → controller, only to a controller whose Hello lists `FEATURE_AGENT_LOCKED`: the
+    /// agent computer was locked or unlocked. While locked the agent ignores input and the
+    /// controller stops control and screens; the clipboard and updates keep working.
+    AgentLocked {
+        locked: bool,
+    },
     /// 錯誤報告。
     Error {
         /// 英文 token（限制含機密）。
@@ -331,6 +374,15 @@ pub struct Capabilities {
     /// The agent can share plain-text clipboard content (0.9.1). Absent from older agents.
     #[serde(default)]
     pub clipboard_text: bool,
+    /// The agent's build identifier, `<commit time>-<commit>`; empty when unknown.
+    #[serde(default)]
+    pub build: String,
+    /// The agent installs updates a controller offers (UpdateOffer). Absent from older agents.
+    #[serde(default)]
+    pub update_receiver: bool,
+    /// The agent can hand its own mouse and keyboard to the controller (SharedPointer).
+    #[serde(default)]
+    pub shared_input: bool,
 }
 
 /// Operating system of this build, sent in Hello so each side can name its peer.
@@ -476,6 +528,30 @@ pub enum MouseButton {
     Left,
     /// 右鍵。
     Right,
+}
+
+/// Input from the agent computer's own devices, while it shares the controller's pointer.
+/// Moves and scrolls are relative: raw device counts and wheel units (120 a notch).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum SharedInput {
+    Move {
+        dx: i32,
+        dy: i32,
+    },
+    Button {
+        button: MouseButton,
+        down: bool,
+    },
+    Scroll {
+        dx: i32,
+        dy: i32,
+    },
+    /// A Windows virtual-key code, left and right modifiers kept apart.
+    Key {
+        vk: u32,
+        down: bool,
+    },
 }
 
 /// 視訊訊息。

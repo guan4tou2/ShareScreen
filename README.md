@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/brand/sharescreen-app-mac.svg" width="128" height="128" alt="ShareScreen 圖示：兩塊藍色區域，游標跨過中間的縫"></p>
+
 # ShareScreen
 
 ShareScreen 讓 Mac 與 Windows 11 電腦共用鍵鼠。兩台電腦可使用相同或不同的作業系統。由 Mac 主控 Windows 時，還能把一個 Windows 螢幕變成 Mac 的延伸桌面。它不限定筆電／桌機品牌或螢幕型號。

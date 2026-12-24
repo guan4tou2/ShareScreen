@@ -23,6 +23,8 @@ public struct StoredConfigV1: Codable, Equatable {
     public var automaticConnection: Bool?
     /// Resume control or the extended desktop after an automatic reconnect. Off unless chosen.
     public var resumeControlAutomatically: Bool?
+    /// The Windows computer's own mouse and keyboard drive this Mac's pointer. Missing means on.
+    public var sharedPeerInput: Bool?
     /// Rules that keep the pointer on the Mac at an edge to the other computer. Missing means defaults.
     var edgeCrossing: EdgeCrossingGuard.Settings?
     public var inputMethodShortcut: String?
@@ -48,6 +50,7 @@ public struct StoredConfigV1: Codable, Equatable {
         case lastAddress = "last_address"
         case automaticConnection = "automatic_connection"
         case resumeControlAutomatically = "resume_control_automatically"
+        case sharedPeerInput = "shared_peer_input"
         case edgeCrossing = "edge_crossing"
         case inputMethodShortcut = "input_method_shortcut"
         case extensionPointerGain = "extension_pointer_gain"

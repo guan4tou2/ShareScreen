@@ -18,6 +18,7 @@ extension AppState {
         config.lastAddress = remoteAddress
         config.automaticConnection = automaticConnection
         config.resumeControlAutomatically = resumeControlAutomatically
+        config.sharedPeerInput = sharedPeerInput
         config.edgeCrossing = edgeCrossing
         config.inputMethodShortcut = inputMethodShortcut.rawValue
         config.pointerGain = pointerGain

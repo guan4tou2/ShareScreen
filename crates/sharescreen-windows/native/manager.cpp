@@ -67,6 +67,8 @@ static HFONT font,head,big,title; // 一般／小標（粗體）／配對碼大�
 struct Placed{HWND c;int x,y,w,h,bottom,zone;};static std::vector<Placed> placements;static int S(int v){return MulDiv(v,(int)dpi,96);}
 // page_title names the open page, like the Mac header; state_label below it says what the connection is doing.
 static HWND page_title,state_label,next_label,summary_label,btn_start,btn_text,btn_stop,btn_refresh,startup,notice,hint_label,pair_title;
+// An update offered by the paired Mac: one line and a button above the footer, on every page.
+static HWND update_label,btn_update,auto_update;
 static HWND fingerprint,certificate,path_edit,peer_edit,confirmed,btn_trust,peers,btn_copy,btn_export,btn_choose,btn_revoke;
 static HWND pair_code_edit,btn_pair_show,btn_pair_enter,btn_pair_cancel,pair_peer_label,pair_status_label,pair_detail_label,pair_allow,pair_deny,view_toggle,diag_edit;
 static HWND details,btn_install,btn_uninstall,btn_close,btn_launch;
@@ -200,7 +202,7 @@ static HWND roles[2],home_pair,screen_hint,detail_button;
 static HWND badge,heroView,displayNote;
 // Settings is one page of four cards, the same as the Mac app. Positions are 96-DPI units from
 // the top of the page, before scrolling.
-enum{SET_GENERAL=104,SET_INPUT=266,SET_DISPLAY=643,SET_FILES=805,SET_END=1003};
+enum{SET_GENERAL=104,SET_INPUT=300,SET_DISPLAY=677,SET_FILES=839,SET_END=1037};
 static int settingsScroll=0;
 static std::vector<HWND> clippedControls;
 static HWND lastFocus=nullptr;
@@ -352,7 +354,8 @@ static bool settingsSlot(HWND c,int& x,int& y,int& w,int& h){
     if(c==sectionTitle)return at(SET_GENERAL+17,36,686,24);
     if(c==startup)return at(SET_GENERAL+56,36,460,26);
     if(c==check_update)return at(SET_GENERAL+52,540,175,34);
-    if(c==sectionNote)return at(SET_GENERAL+96,36,680,44);
+    if(c==auto_update)return at(SET_GENERAL+90,36,460,26);
+    if(c==sectionNote)return at(SET_GENERAL+130,36,680,44);
     if(c==sectionInput)return at(SET_INPUT+17,36,686,24);
     if(id>=76&&id<=79)return at(SET_INPUT+47,-1,-1,29);
     if(id==86)return at(SET_INPUT+51,-1,-1,24);
@@ -560,7 +563,7 @@ static void apply_view(){
     show(home_help,page==0&&!workspace_live);
     show(diag_edit,diag);
     for(int id=50;id<=52;++id)show(GetDlgItem(window,id),settings);
-    show(startup,settings);show(clipboard_note,settings);show(settings_help,settings);show(check_update,settings);
+    show(startup,settings);show(auto_update,settings);show(clipboard_note,settings);show(settings_help,settings);show(check_update,settings);
     const bool files=settings||(page==0&&canTransfer);
     show(transfer_state,files);
     show(GetDlgItem(window,30),files);show(GetDlgItem(window,31),files);
@@ -733,6 +736,16 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     // 進階：完整指紋與憑證路徑（唯讀輸出，不覆寫任何使用者正在編輯的輸入欄位）
     set(fingerprint,field(status,"fingerprint"));set(certificate,field(status,"certificate"));
     SendMessageW(startup,BM_SETCHECK,flag(status,"startup")?BST_CHECKED:BST_UNCHECKED,0);
+    SendMessageW(auto_update,BM_SETCHECK,flag(status,"auto_update")?BST_CHECKED:BST_UNCHECKED,0);
+    {
+        auto text=field(status,"update_text");
+        const bool shown=!text.empty(),button=flag(status,"update_button");
+        set(update_label,text);
+        if(shown!=visibleBit(update_label)||button!=visibleBit(btn_update)){
+            ShowWindow(update_label,shown?SW_SHOWNA:SW_HIDE);ShowWindow(btn_update,button?SW_SHOWNA:SW_HIDE);
+            relayout();InvalidateRect(window,nullptr,TRUE);
+        }
+    }
     EnableWindow(startup,paired?TRUE:FALSE); // 未配對時不提供自動啟動勾選；不因操作配對而改動啟動偏好
     if(trusted!=last_trusted){last_trusted=trusted;int selected=(int)SendMessageW(peers,CB_GETCURSEL,0,0);std::string old=(selected>=0&&selected<(int)peer_fps.size())?peer_fps[(size_t)selected]:"";peer_fps.clear();size_t start=0;
         while(start<trusted.size()){auto end=trusted.find('\n',start);auto item=trusted.substr(start,end==std::string::npos?end:end-start);if(!item.empty())peer_fps.push_back(item);if(end==std::string::npos)break;start=end+1;}
@@ -779,7 +792,9 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
         EnableWindow(GetDlgItem(window,67),!reportText.empty());
     }
 }
-static void tray_add(){tray.cbSize=sizeof(tray);tray.hWnd=window;tray.uID=1;tray.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;tray.uCallbackMessage=WM_APP+1;tray.hIcon=LoadIconW(nullptr,IDI_APPLICATION);wcscpy_s(tray.szTip,L"ShareScreen：開啟、配對或停止共享");Shell_NotifyIconW(NIM_ADD,&tray);}
+// The icon from native/app.rc at the size the system asks for; the generic one if it is missing.
+static HICON app_icon(int cx,int cy){HANDLE i=LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(1),IMAGE_ICON,GetSystemMetrics(cx),GetSystemMetrics(cy),LR_DEFAULTCOLOR);return i?(HICON)i:LoadIconW(nullptr,IDI_APPLICATION);}
+static void tray_add(){tray.cbSize=sizeof(tray);tray.hWnd=window;tray.uID=1;tray.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;tray.uCallbackMessage=WM_APP+1;tray.hIcon=app_icon(SM_CXSMICON,SM_CYSMICON);wcscpy_s(tray.szTip,L"ShareScreen：開啟、配對或停止共享");Shell_NotifyIconW(NIM_ADD,&tray);}
 // 安裝／解除安裝／開啟等耗時動作在背景執行緒執行，完成後 PostMessageW(WM_APP+2) 交還 UI 執行緒；
 // worker 絕不觸碰任何控制項（僅 PostMessageW），Post 失敗時由 worker 自行釋放，避免洩漏或 use-after-free。
 struct Pending{std::string json,result;};
@@ -948,6 +963,10 @@ static void paintWorkspace(HDC dc,const RECT& client){
     }
 }
 static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
+    // The installer asks a running ShareScreen to exit before it updates the files; the app
+    // notes whether it was sharing so the new version can resume, then exits like 結束 ShareScreen.
+    static const UINT update_exit=RegisterWindowMessageW(L"ShareScreenUpdateExit");
+    if(msg==update_exit&&update_exit&&!setup){call("{\"op\":\"update_exit\"}");DestroyWindow(h);return 0;}
     if(msg==WM_DRAWITEM&&!setup&&wp==95){
         // Paint off screen first so the moving parts do not flicker.
         auto& item=*reinterpret_cast<DRAWITEMSTRUCT*>(lp);const RECT box=item.rcItem;
@@ -1087,6 +1106,9 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         // 底部資訊與控制（對齊視窗底緣，永不被版面擠出）
         notice=control(L"STATIC",L"",0,20,0,720,44,76,SS_NOPREFIX);
         hint_label=control(L"STATIC",L"關閉視窗會縮小到通知區，共享不會中斷。",0,20,0,720,20,52,SS_NOPREFIX);
+        update_label=control(L"STATIC",L"",0,20,0,520,34,128,SS_NOPREFIX);ShowWindow(update_label,SW_HIDE);
+        btn_update=control(L"BUTTON",L"立即更新",19,560,0,180,34,128,WS_TABSTOP);ShowWindow(btn_update,SW_HIDE);
+        auto_update=control(L"BUTTON",L"有新版本時自動從已配對的 Mac 更新",20,20,0,460,26,0,BS_AUTOCHECKBOX|WS_TABSTOP);
         startup=control(L"BUTTON",L"登入 Windows 後自動啟動（需先完成配對）",4,20,0,304,26,16,BS_AUTOCHECKBOX|WS_TABSTOP);
         control(L"BUTTON",L"傳送檔案",30,330,0,110,32,12,WS_TABSTOP);
         control(L"BUTTON",L"另存檔案",31,448,0,110,32,12,WS_TABSTOP);
@@ -1237,6 +1259,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             if(!dst.empty())result(call(std::string(id==30?"{\"op\":\"file_send\",":"{\"op\":\"file_save\",")+"\"path\":"+quote(utf8(dst))+token+"}"));
         }
 
+        else if(id==19)result(call("{\"op\":\"update_now\"}"));
+        else if(id==20)result(call(std::string("{\"op\":\"auto_update\",\"enabled\":")+(SendMessageW(auto_update,BM_GETCHECK,0,0)==BST_CHECKED?"true}":"false}")));
         else if(id==4)result(call(std::string("{\"op\":\"startup\",\"enabled\":")+(SendMessageW(startup,BM_GETCHECK,0,0)==BST_CHECKED?"true}":"false}")));
         else if(id==5)copy(text(fingerprint));else if(id==6){auto dst=choose(true);if(!dst.empty())result(call("{\"op\":\"export\",\"path\":"+quote(utf8(dst))+"}"));}
         else if(id==7){auto file=choose(false);if(!file.empty())SetWindowTextW(path_edit,file.c_str());}
@@ -1314,10 +1338,10 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_DESTROY){if(canvasBrush)DeleteObject(canvasBrush);if(panelBrush)DeleteObject(panelBrush);if(sideBrush)DeleteObject(sideBrush);canvasBrush=panelBrush=sideBrush=nullptr;if(accProps){accProps->Release();accProps=nullptr;}KillTimer(h,1);if(!setup)Shell_NotifyIconW(NIM_DELETE,&tray);if(font)DeleteObject(font);if(head)DeleteObject(head);if(big)DeleteObject(big);if(title)DeleteObject(title);PostQuitMessage(0);return 0;}
     return DefWindowProcW(h,msg,wp,lp);
 }
-extern "C" int ss_manager_show(Action a,Free f,int is_setup,int hidden){action=a;free_result=f;setup=is_setup!=0;quiet=hidden!=0;advanced=false;diag=false;tray_hint=false;op_active=false;pairing_open=false;state_colour=inkColor;announced_request.clear();tray_state.clear();tray={};enable_visual_styles();placements.clear();quick_controls.clear();advanced_controls.clear();peer_fps.clear();last_trusted.clear();const wchar_t* cls=setup?L"ShareScreenSetup":L"ShareScreenManager";if(HWND old=FindWindowW(cls,nullptr)){ShowWindow(old,SW_RESTORE);SetForegroundWindow(old);return 0;}WNDCLASSW c={};c.lpfnWndProc=proc;c.hInstance=GetModuleHandleW(nullptr);c.lpszClassName=cls;c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hIcon=LoadIconW(nullptr,IDI_APPLICATION);c.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);RegisterClassW(&c);
+extern "C" int ss_manager_show(Action a,Free f,int is_setup,int hidden){action=a;free_result=f;setup=is_setup!=0;quiet=hidden!=0;advanced=false;diag=false;tray_hint=false;op_active=false;pairing_open=false;state_colour=inkColor;announced_request.clear();tray_state.clear();tray={};enable_visual_styles();placements.clear();quick_controls.clear();advanced_controls.clear();peer_fps.clear();last_trusted.clear();const wchar_t* cls=setup?L"ShareScreenSetup":L"ShareScreenManager";if(HWND old=FindWindowW(cls,nullptr)){ShowWindow(old,SW_RESTORE);SetForegroundWindow(old);return 0;}WNDCLASSW c={};c.lpfnWndProc=proc;c.hInstance=GetModuleHandleW(nullptr);c.lpszClassName=cls;c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hIcon=app_icon(SM_CXICON,SM_CYICON);c.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);RegisterClassW(&c);
     DWORD style=WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN;RECT rc={0,0,setup?760:760+SIDE,setup?470:780};AdjustWindowRectEx(&rc,style,FALSE,0);
     font=nullptr;head=nullptr;big=nullptr;title=nullptr;
-    HWND h=CreateWindowW(cls,setup?L"ShareScreen 安裝程式":WorkspaceUI::workspaceTitle,style,CW_USEDEFAULT,CW_USEDEFAULT,rc.right-rc.left,rc.bottom-rc.top,nullptr,nullptr,c.hInstance,nullptr);if(!h)return 1;
+    HWND h=CreateWindowW(cls,setup?L"ShareScreen 安裝程式":WorkspaceUI::workspaceTitle,style,CW_USEDEFAULT,CW_USEDEFAULT,rc.right-rc.left,rc.bottom-rc.top,nullptr,nullptr,c.hInstance,nullptr);if(!h)return 1;SendMessageW(h,WM_SETICON,ICON_SMALL,(LPARAM)app_icon(SM_CXSMICON,SM_CYSMICON));
     RECT wr{};GetWindowRect(h,&wr);MONITORINFO mi={};mi.cbSize=sizeof(mi);if(GetMonitorInfoW(MonitorFromWindow(h,MONITOR_DEFAULTTONEAREST),&mi)){ // 初始位置收斂在有效工作區內
         int w=std::min(wr.right-wr.left,mi.rcWork.right-mi.rcWork.left),ht=std::min(wr.bottom-wr.top,mi.rcWork.bottom-mi.rcWork.top);
         int x=std::max(mi.rcWork.left,std::min(wr.left,mi.rcWork.right-w)),y=std::max(mi.rcWork.top,std::min(wr.top,mi.rcWork.bottom-ht));
