@@ -105,15 +105,8 @@ mod native {
                 let exe = root.join("ShareScreenAgent.exe");
                 let reopened = match relaunch {
                     installer::Relaunch::Nothing => Ok(()),
-                    installer::Relaunch::Window => std::process::Command::new(&exe)
-                        .current_dir(root)
-                        .spawn()
-                        .map(|_| ()),
-                    installer::Relaunch::Sharing => std::process::Command::new(&exe)
-                        .arg("--background")
-                        .current_dir(root)
-                        .spawn()
-                        .map(|_| ()),
+                    installer::Relaunch::Window => open_detached(&exe, root, &[]),
+                    installer::Relaunch::Sharing => open_detached(&exe, root, &["--background"]),
                 };
                 installed?;
                 let message = match (relaunch, reopened) {
@@ -138,9 +131,7 @@ mod native {
                 if !root.join(".sharescreen-install.json").is_file() || !exe.is_file() {
                     return Err("請先完成安裝，再開啟 ShareScreen。".into());
                 }
-                std::process::Command::new(&exe)
-                    .current_dir(root)
-                    .spawn()
+                open_detached(&exe, root, &[])
                     .map_err(|e| format!("無法開啟 ShareScreen：{e}。可從開始功能表重試。"))?;
                 Ok(json!({"message":"已開啟 ShareScreen；首次使用請依主畫面的配對提示操作。"}))
             }
@@ -265,6 +256,26 @@ mod native {
             let _ = ss_manager_show(callback, free, 1, 0);
         }
         Ok(())
+    }
+    /// Starts ShareScreen outside any job the installer runs in, so whatever waits for the
+    /// installer (such as `Start-Process -Wait`) stops waiting when the installer ends. A job
+    /// that forbids leaving it gets the plain start instead.
+    fn open_detached(
+        exe: &std::path::Path,
+        root: &std::path::Path,
+        args: &[&str],
+    ) -> std::io::Result<()> {
+        use std::os::windows::process::CommandExt;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        let start = |flags: u32| {
+            std::process::Command::new(exe)
+                .args(args)
+                .current_dir(root)
+                .creation_flags(flags)
+                .spawn()
+                .map(|_| ())
+        };
+        start(CREATE_BREAKAWAY_FROM_JOB).or_else(|_| start(0))
     }
 }
 #[cfg(windows)]
