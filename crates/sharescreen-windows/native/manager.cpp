@@ -68,7 +68,7 @@ struct Placed{HWND c;int x,y,w,h,bottom,zone;};static std::vector<Placed> placem
 // page_title names the open page, like the Mac header; state_label below it says what the connection is doing.
 static HWND page_title,state_label,next_label,summary_label,btn_start,btn_text,btn_stop,btn_refresh,startup,notice,hint_label,pair_title;
 static HWND fingerprint,certificate,path_edit,peer_edit,confirmed,btn_trust,peers,btn_copy,btn_export,btn_choose,btn_revoke;
-static HWND pair_code_edit,btn_pair_show,btn_pair_cancel,pair_peer_label,pair_status_label,pair_detail_label,pair_allow,pair_deny,view_toggle,diag_edit;
+static HWND pair_code_edit,btn_pair_show,btn_pair_enter,btn_pair_cancel,pair_peer_label,pair_status_label,pair_detail_label,pair_allow,pair_deny,view_toggle,diag_edit;
 static HWND details,btn_install,btn_uninstall,btn_close,btn_launch;
 static std::vector<HWND> quick_controls,advanced_controls;
 static std::vector<std::string> peer_fps; // 完整指紋清單，索引對應下拉選單；撤銷一律使用完整指紋
@@ -337,7 +337,7 @@ static void accSetup(){
     accName(screen_info,L"螢幕與連線資訊");accName(diag_edit,L"診斷內容");accName(pair_code_edit,L"本機配對碼");
     accName(out_ip,WorkspaceUI::peerAddress);accName(out_code,WorkspaceUI::sixDigitCode);accName(out_peer,WorkspaceUI::pairedDevices);
     accName(fingerprint,L"本機指紋");accName(certificate,L"本機公開憑證");accName(path_edit,L"對方匯出的憑證");
-    accName(peer_edit,L"對方顯示的指紋");accName(peers,L"已信任的裝置");
+    accName(peer_edit,L"對方顯示的指紋");accName(peers,L"已配對的裝置");
     accName(GetDlgItem(window,34),WorkspaceUI::windowsMode);accName(GetDlgItem(window,35),WorkspaceUI::macMode);
 }
 static bool contains(const std::vector<HWND>& group, HWND c){
@@ -427,6 +427,7 @@ static void relayout(){
             if(p.c==out_info&&pairForm)y=S(458);
             if(p.c==transfer_state&&page==0&&pairForm)y=S(507);
             if(contains(quick_controls,p.c)||contains(advanced_controls,p.c)||p.c==view_toggle)y+=S(16);
+            if((p.c==peers||p.c==btn_revoke)&&!advanced)y=S(p.c==peers?268:266);
             if(p.c==startup){x=S(36);y=S(252);width=S(460);}
             if(p.c==check_update){y=S(248);x=S(540);}
             if(page==3){
@@ -547,6 +548,9 @@ static void apply_view(){
     for(auto c:advanced_controls)show(c,page==2&&advanced);
     for(HWND c:{pair_title,summary_label,btn_pair_show})show(c,page==2);
     show(view_toggle,page==2&&!pairing_open);
+    // 已配對裝置與移除不藏在進階裡，連線中也能移除；進階展開時沿用原位置。
+    show(btn_pair_enter,page==2&&!pairing_open);EnableWindow(btn_pair_enter,!session_busy&&!workspace_live);
+    for(HWND c:{peers,btn_revoke})show(c,page==2&&!pairing_open&&(advanced||hasPeers));
     const bool controls=page==1||(page==0&&workspace_live);
     show(screen_info,controls||host||(page==0&&can_send));
     show(GetDlgItem(window,37),controls&&workspace_live);
@@ -694,10 +698,10 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     std::string next=field(status,"next_step");
     if(next.empty()){
         if(sharing&&!stopping)next="共享進行中；要恢復本機操作請按「停止共享」。";
-        else if(!field(status,"pair_request").empty())next="有裝置要求配對。確認這是你剛剛在主控電腦發起的要求，再按「允許此裝置」；未允許不會連線。";
+        else if(!field(status,"pair_request").empty())next="有裝置要求配對。確認這是你剛剛在另一台電腦發起的要求，再按「允許此裝置」；未允許不會連線。";
         else if(field(status,"pair_status")=="正在完成配對")next="正在完成配對；完成後即可開始共享。";
         else if(field(status,"pair_status")=="配對完成")next="配對完成；之後按「開始共享」即可。";
-        else if(!paired)next="下一步：按「顯示配對碼」，在主控電腦輸入這六位數字，再回到這裡按「允許此裝置」。";
+        else if(!paired)next="下一步：按「顯示配對碼」，在另一台電腦輸入這六位數字，再回到這裡按「允許此裝置」。";
         else next="下一步：按「開始共享」，再到主控電腦按「連線到裝置」。";
     }
     if(!session_busy&&!pairing_open&&!fatal){
@@ -717,7 +721,7 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     // 快速配對區塊：配對碼只顯示在大字欄位、等待訊息、允許／拒絕按鈕（權杖綁定畫面顯示的要求）
     set(pair_code_edit,field(status,"pair_code"));
     auto peer=field(status,"pair_peer");set(pair_peer_label,peer.empty()?"目前沒有等待核准的裝置":("等待核准的裝置："+peer));
-    set(pair_status_label,field(status,"pair_status"));if(!field(status,"pair_code").empty()&&field(status,"pair_request").empty()&&field(status,"pair_detail").empty())set(pair_detail_label,"在主控電腦輸入這六位數字，兩分鐘內有效");else set(pair_detail_label,field(status,"pair_detail"));
+    set(pair_status_label,field(status,"pair_status"));if(!field(status,"pair_code").empty()&&field(status,"pair_request").empty()&&field(status,"pair_detail").empty())set(pair_detail_label,"在另一台電腦輸入這六位數字，兩分鐘內有效");else set(pair_detail_label,field(status,"pair_detail"));
     auto request=field(status,"pair_request");shown_request=request;
     // 有裝置 等待允許時，把視窗帶到前面並在通知區提示一次；視窗縮在通知區時很容易沒看到。
     if(!request.empty()&&request!=announced_request){announced_request=request;page=2;apply_view();
@@ -1043,6 +1047,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         pair_title=control(L"STATIC",L"配對",0,20,171,200,22,0,SS_NOPREFIX);SendMessageW(pair_title,WM_SETFONT,(WPARAM)head,TRUE);
         summary_label=control(L"STATIC",L"",0,20,194,510,22,0,SS_NOPREFIX);
         btn_pair_show=control(L"BUTTON",WorkspaceUI::showCode,12,540,175,200,34,0,WS_TABSTOP);
+        // 任一台都能顯示或輸入配對碼；輸入表單沿用首頁「控制其他電腦」的欄位，與 Mac 相同。
+        btn_pair_enter=control(L"BUTTON",WorkspaceUI::enterCode,17,540,215,200,34,0,WS_TABSTOP);
         pair_code_edit=control(L"EDIT",L"",0,20,206,230,58,0,ES_READONLY|ES_MULTILINE|ES_CENTER);quick_controls.push_back(pair_code_edit);
         pair_status_label=control(L"STATIC",L"",0,264,210,476,22,0,SS_NOPREFIX);quick_controls.push_back(pair_status_label);
         pair_detail_label=control(L"STATIC",L"",0,264,236,476,22,0,SS_NOPREFIX);quick_controls.push_back(pair_detail_label);
@@ -1074,7 +1080,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         confirmed=control(L"BUTTON",L"我已在主控端畫面核對指紋",8,20,366,320,26,0,BS_AUTOCHECKBOX|WS_TABSTOP);advanced_controls.push_back(confirmed);
         btn_trust=control(L"BUTTON",L"核對後信任裝置",9,410,364,190,30,0,WS_TABSTOP);advanced_controls.push_back(btn_trust);
         peers=control(L"COMBOBOX",L"",0,20,402,380,200,0,CBS_DROPDOWNLIST|WS_VSCROLL|WS_TABSTOP);advanced_controls.push_back(peers);
-        btn_revoke=control(L"BUTTON",L"撤銷所選信任",10,410,400,190,30,0,WS_TABSTOP);advanced_controls.push_back(btn_revoke);
+        btn_revoke=control(L"BUTTON",L"移除所選裝置",10,410,400,190,30,0,WS_TABSTOP);advanced_controls.push_back(btn_revoke);
         // 摺疊開關列與診斷面板：排在區塊下方，區塊收合時整組上移
         view_toggle=control(L"BUTTON",L"進階：手動憑證與撤銷信任",16,20,440,300,30,0,WS_TABSTOP);placements.back().zone=1;
         diag_edit=control(L"EDIT",L"",0,20,185,720,66,0,ES_READONLY|ES_MULTILINE|WS_VSCROLL|WS_TABSTOP);placements.back().zone=1;ShowWindow(diag_edit,SW_HIDE);
@@ -1235,8 +1241,11 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         else if(id==5)copy(text(fingerprint));else if(id==6){auto dst=choose(true);if(!dst.empty())result(call("{\"op\":\"export\",\"path\":"+quote(utf8(dst))+"}"));}
         else if(id==7){auto file=choose(false);if(!file.empty())SetWindowTextW(path_edit,file.c_str());}
         else if(id==9){if(SendMessageW(confirmed,BM_GETCHECK,0,0)!=BST_CHECKED){set(notice,"請先在主控端畫面核對指紋");return 0;}result(call("{\"op\":\"trust\",\"path\":"+quote(utf8(text(path_edit)))+",\"fingerprint\":"+quote(utf8(text(peer_edit)))+"}"));refresh();}
-        else if(id==10){int selected=(int)SendMessageW(peers,CB_GETCURSEL,0,0);if(selected>=0&&selected<(int)peer_fps.size()){result(call("{\"op\":\"revoke\",\"fingerprint\":"+quote(peer_fps[(size_t)selected])+"}"));refresh();}}
+        else if(id==10){int selected=(int)SendMessageW(peers,CB_GETCURSEL,0,0);if(selected>=0&&selected<(int)peer_fps.size()){
+            if(MessageBoxW(h,L"移除所選裝置？\n\n這台電腦會立即停止信任它；若它正在連線，連線會中斷。之後需要重新配對才能連線。",L"ShareScreen",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES)return 0;
+            result(call("{\"op\":\"revoke\",\"fingerprint\":"+quote(peer_fps[(size_t)selected])+"}"));refresh();}}
         else if(id==12)result(call("{\"op\":\"pair_start\"}"));
+        else if(id==17){if(session_busy||workspace_live)return 0;settingsScroll=0;page=0;nextReport=0;receive_selected=false;pairForm=hasPeers;apply_view();refresh(true);SetFocus(out_code);}
         else if(id==13)result(call("{\"op\":\"pair_cancel\"}"));
         else if(id==14||id==15){if(shown_request.empty())return 0; // 只核准畫面上正在顯示的要求權杖，避免舊點擊核准較新的要求
             result(call(std::string(id==14?"{\"op\":\"pair_approve\"":"{\"op\":\"pair_reject\"")+",\"request_id\":"+quote(shown_request)+"}"));refresh();}

@@ -102,7 +102,8 @@ final class ReceiverState: ObservableObject {
         let requestedVideo = video && !pair
         app.disconnect()
         video = requestedVideo
-        app.receiverVisible = true
+        // Showing a code only pairs; it does not switch this Mac to accepting control.
+        if !pair { app.receiverVisible = true }
         let identity = app.session.identity()
         guard let fp = identity["fingerprint"] as? String else {
             message = "無法載入本機身分"
@@ -152,9 +153,13 @@ final class ReceiverState: ObservableObject {
             self.request = r["phase"] as? String == "pending" ? r["request_id"] as? String ?? "" : ""
             let text = r["message"] as? String ?? r["error"] as? String ?? ""
             if ["complete", "closed"].contains(r["phase"] as? String ?? "") || r["error"] != nil {
+                let name = self.name
                 self.stop()
                 self.prepare(app)
-                if let peer = r["peer_fingerprint"] as? String { self.selected = peer }
+                if let peer = r["peer_fingerprint"] as? String {
+                    self.selected = peer
+                    if r["phase"] as? String == "complete" { app.rememberPairedPeer(peer, name: name) }
+                }
             }
             self.message = text
         }
@@ -238,25 +243,33 @@ struct ReceiverCard: View {
                 Hint(host.peers.isEmpty ? "首次使用請顯示配對碼，讓對方輸入本機位址與配對碼。" : "選擇裝置並開始共享，對方必須在兩分鐘內連入。")
             } else {
                 Text("本機位址  " + host.address).textSelection(.enabled)
-                if !host.code.isEmpty && host.request.isEmpty {
-                    Text(host.code).font(.system(.largeTitle, design: .monospaced))
-                        .accessibilityLabel("配對碼 " + host.code.map(String.init).joined(separator: " "))
-                    Hint(WorkspaceUI.receiverCodeHint)
-                }
-                if !host.request.isEmpty {
-                    Text("「\(host.name)」要求配對").font(.headline)
-                    Hint(WorkspaceUI.receiverApproveHint)
-                    HStack {
-                        Button(WorkspaceUI.allowDevice) { host.decide(true) }.buttonStyle(.borderedProminent)
-                        Button(WorkspaceUI.denyDevice) { host.decide(false) }
-                    }
-                }
+                PairingCodeView(host: host)
                 Hint("停止共享會結束本次連線並釋放鍵鼠。")
             }
             if !host.message.isEmpty { Text(host.message) }
             Hint(
                 host.video
                     ? "本次可接收對方畫面與鍵鼠控制。按 Ctrl＋Option＋Escape 可緊急停止。" : "本次只接收鍵鼠控制。按 Ctrl＋Option＋Escape 可緊急停止。")
+        }
+    }
+}
+
+/// The code this Mac shows and the approval of the computer that entered it.
+struct PairingCodeView: View {
+    @ObservedObject var host: ReceiverState
+    var body: some View {
+        if !host.code.isEmpty && host.request.isEmpty {
+            Text(host.code).font(.system(.largeTitle, design: .monospaced))
+                .accessibilityLabel("配對碼 " + host.code.map(String.init).joined(separator: " "))
+            Hint(WorkspaceUI.receiverCodeHint)
+        }
+        if !host.request.isEmpty {
+            Text("「\(host.name)」要求配對").font(.headline)
+            Hint(WorkspaceUI.receiverApproveHint)
+            HStack {
+                Button(WorkspaceUI.allowDevice) { host.decide(true) }.buttonStyle(.borderedProminent)
+                Button(WorkspaceUI.denyDevice) { host.decide(false) }
+            }
         }
     }
 }

@@ -36,7 +36,7 @@ struct WorkspaceView: View {
                             ArrangementCard(app: app, openArrangement: openArrangement)
                         }
                     case .devices:
-                        ScrollView { DevicesTab(app: app, pair: startPairing).padding(20) }
+                        ScrollView { DevicesTab(app: app, host: app.hostReceiver, pair: startPairing).padding(20) }
                     case .settings:
                         page(WorkspaceUI.settings) { SettingsTab(app: app) }
                     case .advanced:

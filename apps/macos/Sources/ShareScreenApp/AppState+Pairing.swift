@@ -113,6 +113,35 @@ extension AppState {
             }
         }
     }
+    /// This Mac showed the code and the other computer entered it. Remember that computer the same
+    /// way as when this Mac enters the code, so either side can start the pairing. Its address is
+    /// left to discovery; nothing connects until a person chooses a role.
+    func rememberPairedPeer(_ fingerprint: String, name: String) {
+        let fingerprint = fingerprint.lowercased()
+        guard fingerprint.count == 64, fingerprint.allSatisfy(\.isHexDigit) else { return }
+        if expectedFingerprint != fingerprint {
+            let known = deviceProfiles[fingerprint] != nil
+            selectProfile(fingerprint, pairedNow: true)
+            if !known { remoteAddress = "" }
+        }
+        if !name.isEmpty { peerDisplayName = String(name.prefix(64)) }
+        saveConnectionSettings()
+    }
+    /// Removes a paired computer from the device list. The one in use is disconnected first.
+    func forgetDevice(_ fingerprint: String) {
+        if fingerprint == expectedFingerprint {
+            revokePeer()
+            return
+        }
+        let reply = session.revoke(fingerprint: fingerprint)
+        guard reply["ok"] as? Bool == true else {
+            connectionMessage = reply["error"] as? String ?? "移除失敗"
+            return
+        }
+        deviceProfiles.removeValue(forKey: fingerprint)
+        saveConnectionSettings()
+        connectionMessage = "已移除此裝置；下次連線需重新配對"
+    }
     func revokePeer() {
         disconnect()
         let reply = session.revoke(fingerprint: expectedFingerprint)
