@@ -564,7 +564,7 @@ static void apply_view(){
     const bool files=settings||(page==0&&canTransfer);
     show(transfer_state,files);
     show(GetDlgItem(window,30),files);show(GetDlgItem(window,31),files);
-    SetWindowTextW(view_toggle,advanced?L"收起憑證與撤銷信任":L"憑證與撤銷信任");
+    SetWindowTextW(view_toggle,advanced?L"收起憑證與手動配對":L"憑證與手動配對");
     relayout();InvalidateRect(window,nullptr,TRUE);
     updateAccessibility();
     updateAnimation();
@@ -604,7 +604,7 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     {auto label=field(status,"state_label");if(label!=tray_state&&tray.hWnd){tray_state=label;auto tip=wide("ShareScreen — "+label);tip.resize(std::min<size_t>(tip.size(),120));wcscpy_s(tray.szTip,tip.c_str());tray.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;Shell_NotifyIconW(NIM_MODIFY,&tray);}}
     // 配對區塊只在配對進行中展開。
     {auto phase=field(status,"pair_phase");bool open=phase=="offering"||phase=="pending"||phase=="approving";if(open!=pairing_open){pairing_open=open;if(open){page=2;advanced=false;}apply_view();}}
-    set(btn_pair_show,paired?WorkspaceUI::utf8::pairAnother:"顯示配對碼");
+    set(btn_pair_show,WorkspaceUI::utf8::showCode);
     EnableWindow(btn_start,(paired&&!sharing&&!stopping)?TRUE:FALSE);EnableWindow(btn_stop,(sharing||stopping)?TRUE:FALSE);
     EnableWindow(btn_text,paired&&!sharing&&!stopping);
     bool busy=flag(status,"out_busy");
@@ -1082,7 +1082,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         peers=control(L"COMBOBOX",L"",0,20,402,380,200,0,CBS_DROPDOWNLIST|WS_VSCROLL|WS_TABSTOP);advanced_controls.push_back(peers);
         btn_revoke=control(L"BUTTON",L"移除所選裝置",10,410,400,190,30,0,WS_TABSTOP);advanced_controls.push_back(btn_revoke);
         // 摺疊開關列與診斷面板：排在區塊下方，區塊收合時整組上移
-        view_toggle=control(L"BUTTON",L"進階：手動憑證與撤銷信任",16,20,440,300,30,0,WS_TABSTOP);placements.back().zone=1;
+        view_toggle=control(L"BUTTON",L"憑證與手動配對",16,20,440,300,30,0,WS_TABSTOP);placements.back().zone=1;
         diag_edit=control(L"EDIT",L"",0,20,185,720,66,0,ES_READONLY|ES_MULTILINE|WS_VSCROLL|WS_TABSTOP);placements.back().zone=1;ShowWindow(diag_edit,SW_HIDE);
         // 底部資訊與控制（對齊視窗底緣，永不被版面擠出）
         notice=control(L"STATIC",L"",0,20,0,720,44,76,SS_NOPREFIX);

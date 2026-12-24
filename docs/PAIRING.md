@@ -1,25 +1,25 @@
 # 0.4 配對碼
 
-一般流程為 Windows 顯示六位碼 → Mac 尋找 Windows 並輸入 → Windows 允許此 Mac。憑證交換自動完成；配對一次後持續使用既有 mutual TLS 1.3、Keychain／DPAPI 和撤銷。舊的 0.3 配對資料保留。兩端都需更新至 0.4 才能使用新配對入口。
+任一台都能當顯示端：顯示端在「裝置」頁顯示六位碼 → 另一台（輸入端）找到顯示端並輸入 → 顯示端允許輸入端。配對與之後誰控制誰無關，完成後兩端互相信任。憑證交換自動完成；配對一次後持續使用既有 mutual TLS 1.3、Keychain／DPAPI 和撤銷。舊的 0.3 配對資料保留。兩端都需更新至 0.4 才能使用新配對入口。
 
 ## 生命週期與限制
 
-- Windows 本機按下顯示配對碼才開啟 TCP 53002。120 秒、最多五次 accepted connections（包含錯誤／慢速請求），各 listener 共用額度；正常共享仍使用 53001。
+- 顯示端本機按下顯示配對碼才開啟 TCP 53002。120 秒、最多五次 accepted connections（包含錯誤／慢速請求），各 listener 共用額度；正常共享仍使用 53001。
 - 只綁啟用且由 OS 辨識的 Wi-Fi／Ethernet／Thunderbolt 私人或 link-local IPv4，最多八個；不綁 wildcard、不掃描 LAN、不自動改 IP／防火牆。測試允許 loopback ephemeral port。
-- 一次只有一個 pending request。待核准時 Mac 斷線亦會關閉配對；逾時、取消、拒絕、成功後清掉配對碼與 request token，必須重新產生才可再配對。
-- Windows 批准的是畫面目前顯示的確切 token；舊 token 不可核准新請求。裝置名稱經清理，只是已驗證連線的顯示名稱，來源 IP 同時顯示。
-- Mac 關閉／中斷／睡眠會取消未完成配對，清空輸入碼。背景 worker 有總期限，所有 frame 最多 8192 bytes；header/body/write 與 TLS 都有期限。
+- 一次只有一個 pending request。待核准時輸入端斷線亦會關閉配對；逾時、取消、拒絕、成功後清掉配對碼與 request token，必須重新產生才可再配對。
+- 顯示端批准的是畫面目前顯示的確切 token；舊 token 不可核准新請求。裝置名稱經清理，只是已驗證連線的顯示名稱，來源 IP 同時顯示。
+- 輸入端關閉／中斷／睡眠會取消未完成配對，清空輸入碼。背景 worker 有總期限，所有 frame 最多 8192 bytes；header/body/write 與 TLS 都有期限。
 
 ## 驗證順序
 
 1. 系統 RNG 產生六位碼與每次嘗試的 32-byte nonce；碼不寫設定、日誌或探索廣播。
-2. RustCrypto spake2 0.4.0 的非對稱 Ed25519Group SPAKE2：Mac A、Windows B；角色字串包含 ShareScreen 配對版本及本次 nonce。不直接傳送配對碼，也不用它直接作 AES 金鑰。
+2. RustCrypto spake2 0.4.0 的非對稱 Ed25519Group SPAKE2：輸入端 A、顯示端 B；角色字串包含 ShareScreen 配對版本及本次 nonce。不直接傳送配對碼，也不用它直接作 AES 金鑰。
 3. PAKE 輸出經 HKDF-SHA256，salt 是版本、nonce、B/A 訊息的 SHA-256。兩個方向使用不同 label 導出 AES-256-GCM 金鑰。各金鑰只使用一次 nonce 0，AAD 綁定相同 transcript；每次 PAKE 都重新產生秘密。只交換公開 DER 與清理後名稱。
 4. 立即在同一 TCP stream 使用原有 pinned mutual TLS 1.3。雙端 verifier 只釘選剛由 PAKE 驗證的葉憑證，CertificateVerify 仍由 rustls/ring 驗證；沒有 accept-any verifier，也沒有透過未知憑證開放一般控制。
-5. TLS 完成後 Windows 才顯示 pending request。本機允許前兩端 trust store 均未新增；配對 listener 沒有 input/video backend，不建立控制租約。
-6. Windows 允許後 Mac 保存 Windows pin、送 commit；Windows 確認活躍 TLS client 的 commit 後保存 Mac pin、送 complete。未完成時只回滾新加入的 pin，已存在的配對不移除。一般 session 再從原 trust store 載入，不接受廣播指紋代替配對。
+5. TLS 完成後顯示端才顯示 pending request。本機允許前兩端 trust store 均未新增；配對 listener 沒有 input/video backend，不建立控制租約。
+6. 顯示端允許後，輸入端保存顯示端 pin、送 commit；顯示端確認活躍 TLS client 的 commit 後保存輸入端 pin、送 complete。未完成時只回滾新加入的 pin，已存在的配對不移除。一般 session 再從原 trust store 載入，不接受廣播指紋代替配對。
 
-此流程沒有聲稱分散式儲存的跨主機原子交易：若 Windows 最終回覆已送出但 Mac 在收到前突然斷電，可能留下已核准的單邊釘選。它仍只指向已驗證與本機允許的裝置，無輸入租約；可重新用新碼完成或撤銷。硬性終止程序／磁碟故障同樣不能保證跨主機 rollback。
+此流程沒有聲稱分散式儲存的跨主機原子交易：若顯示端最終回覆已送出但輸入端在收到前突然斷電，可能留下已核准的單邊釘選。它仍只指向已驗證與本機允許的裝置，無輸入租約；可重新用新碼完成或撤銷。硬性終止程序／磁碟故障同樣不能保證跨主機 rollback。
 
 ## 密碼學相依與開發版界線
 
