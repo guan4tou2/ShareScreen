@@ -87,6 +87,33 @@ class BuildAllTests(unittest.TestCase):
         self.assertTrue(self.receipt.exists())
         self.assertFalse((self.root / "dist/.build-all-lock").exists())
 
+    def test_a_clean_commit_that_passed_verify_is_not_tested_again(self):
+        compiler = self.root / "toolchain/bin/x86_64-w64-mingw32-clang"
+        compiler.parent.mkdir(parents=True)
+        compiler.write_text("#!/bin/sh\nexit 0\n")
+        compiler.chmod(0o755)
+        stages = ["verify", "check_receiver_geometry", "make_windows", "make_app", "make_mac_dmg"]
+        for name in stages:
+            (self.root / f"scripts/{name}.sh").write_text(f"#!/bin/bash\nprintf '%s\\n' '{name}' >> dist/order.txt\n")
+        (self.root / "scripts/check_distribution.py").write_text("from pathlib import Path\nPath('dist/verification.json').write_text('{}')\n")
+        (self.root / ".gitignore").write_text("/dist/\n/target/\n/toolchain/\n")
+        git = lambda *args: subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
+        git("init", "-q")
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "fixture")
+        (self.root / "target").mkdir()
+        (self.root / "target/verified-tree").write_text(git("rev-parse", "HEAD^{tree}") + "\n")
+        result = self.run_build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("verify", (self.root / "dist/order.txt").read_text().splitlines())
+        # An uncommitted change is not what passed: verify runs again.
+        (self.root / "dist/order.txt").unlink()
+        (self.root / "VERSION").write_text((self.root / "VERSION").read_text())
+        (self.root / "scripts/extra.txt").write_text("new\n")
+        result = self.run_build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "dist/order.txt").read_text().splitlines()[0], "verify")
+
     def test_cargo_version_mismatch_fails_preflight(self):
         compiler = self.root / "toolchain/bin/x86_64-w64-mingw32-clang"
         compiler.parent.mkdir(parents=True)
