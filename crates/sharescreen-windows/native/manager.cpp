@@ -950,6 +950,10 @@ static void paintWorkspace(HDC dc,const RECT& client){
     }
 }
 static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
+    // The installer asks a running ShareScreen to exit before it updates the files; the app
+    // notes whether it was sharing so the new version can resume, then exits like 結束 ShareScreen.
+    static const UINT update_exit=RegisterWindowMessageW(L"ShareScreenUpdateExit");
+    if(msg==update_exit&&update_exit&&!setup){call("{\"op\":\"update_exit\"}");DestroyWindow(h);return 0;}
     if(msg==WM_DRAWITEM&&!setup&&wp==95){
         // Paint off screen first so the moving parts do not flicker.
         auto& item=*reinterpret_cast<DRAWITEMSTRUCT*>(lp);const RECT box=item.rcItem;

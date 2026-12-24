@@ -17,6 +17,26 @@ pub fn safe_name(name: &str) -> bool {
             .all(|c| matches!(c, Component::Normal(_)))
 }
 const MARKER: &str = ".sharescreen-install.json";
+/// Written in the data directory by a ShareScreen the installer closed while it was sharing.
+pub const RESUME_MARKER: &str = "resume-after-update";
+
+/// What the installer opens after an update.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Relaunch {
+    /// ShareScreen was not running: the person opens it.
+    Nothing,
+    /// It was open but not sharing: show its window again.
+    Window,
+    /// It was sharing: start in the notification area and share again, as at login.
+    Sharing,
+}
+pub fn relaunch(was_running: bool, was_sharing: bool) -> Relaunch {
+    match (was_running, was_sharing) {
+        (_, true) => Relaunch::Sharing,
+        (true, false) => Relaunch::Window,
+        (false, false) => Relaunch::Nothing,
+    }
+}
 fn read_manifest(root: &Path) -> Result<Manifest, String> {
     let manifest: Manifest = serde_json::from_slice(
         &fs::read(root.join(MARKER))
@@ -174,6 +194,14 @@ pub fn remove_owned(root: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_update_reopens_what_was_running() {
+        assert_eq!(relaunch(false, false), Relaunch::Nothing);
+        assert_eq!(relaunch(true, false), Relaunch::Window);
+        assert_eq!(relaunch(true, true), Relaunch::Sharing);
+        // A marker left by an app that exited for an update earlier still resumes sharing.
+        assert_eq!(relaunch(false, true), Relaunch::Sharing);
+    }
     fn temp() -> std::path::PathBuf {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         std::env::temp_dir()

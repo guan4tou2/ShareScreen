@@ -654,6 +654,27 @@ fn action(value: Value) -> Result<Value, String> {
             start(text("op")? == "start_text")?;
             Ok(json!({"message":"正在啟動，請等待狀態更新。"}))
         }
+        "update_exit" => {
+            // Sharing that is running and not already stopping resumes after the update.
+            let sharing = state
+                .worker
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|w| w.stop.lock().unwrap().is_none());
+            let marker = state.directory.join(crate::installer::RESUME_MARKER);
+            if sharing {
+                std::fs::write(&marker, b"1").map_err(|e| e.to_string())?;
+            } else {
+                let _ = std::fs::remove_file(&marker);
+            }
+            state.outgoing.lock().unwrap().stop();
+            if let Some(host) = state.pairing.lock().unwrap().as_ref() {
+                host.server.cancel();
+            }
+            stop()?;
+            Ok(json!({"message":"為更新而結束"}))
+        }
         "stop" => {
             state.outgoing.lock().unwrap().stop();
             if let Some(host) = state.pairing.lock().unwrap().as_ref() {
@@ -845,7 +866,7 @@ pub fn run(directory: PathBuf, background: bool) -> Result<(), String> {
         .cloned()
         .collect::<Vec<_>>()
         .join("、");
-    STATE.set(State{outgoing:Mutex::default(),restarts:Mutex::default(),worker:Mutex::new(None),pairing:Mutex::new(None),report:Arc::new(Mutex::new((json!({"state_label":"尚未開始共享","details":format!("本機位址：{addresses}\n首次請顯示一次性配對碼，在主控端輸入後於此視窗允許。啟動後自動使用可用的 Wi-Fi／有線私人網路。")}),Instant::now()))),directory,identity}).map_err(|_|"controller already initialized")?;
+    STATE.set(State{outgoing:Mutex::default(),restarts:Mutex::default(),worker:Mutex::new(None),pairing:Mutex::new(None),report:Arc::new(Mutex::new((json!({"state_label":"尚未開始共享","details":format!("本機位址：{addresses}\n首次請顯示一次性配對碼，在另一台電腦輸入後於此視窗允許。啟動後自動使用可用的 Wi-Fi／有線私人網路。")}),Instant::now()))),directory,identity}).map_err(|_|"controller already initialized")?;
     if background {
         let mode = std::fs::read(STATE.get().unwrap().directory.join("sharing-mode"));
         let clipboard_only = match mode {
