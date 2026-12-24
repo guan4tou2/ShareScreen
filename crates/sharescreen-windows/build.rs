@@ -126,6 +126,7 @@ fn main() {
             .flag_if_supported("-fno-exceptions")
             .flag_if_supported("-fno-rtti")
             .compile("sharescreen_receiver");
+        embed_icon(&out);
         for lib in [
             "mfplat",
             "mfuuid",
@@ -164,4 +165,51 @@ fn main() {
     println!("cargo:rerun-if-changed=native/image_codec.cpp");
     println!("cargo:rerun-if-changed=native/layout_editor.hpp");
     println!("cargo:rerun-if-changed=native/covered_window.hpp");
+    println!("cargo:rerun-if-changed=native/app.rc");
+    println!("cargo:rerun-if-changed=native/app.ico");
+}
+
+/// Compiles `native/app.rc` and links it into every binary, so Explorer, the Start menu and
+/// the taskbar show the ShareScreen icon. LLVM-MinGW builds use its windres; MSVC builds use
+/// the Windows SDK's rc.exe, found through the same search the C++ compiler uses.
+fn embed_icon(out: &std::path::Path) {
+    let manifest = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let rc = manifest.join("native/app.rc");
+    let target = std::env::var("TARGET").unwrap();
+    let (object, status) = if target.ends_with("-msvc") {
+        let object = out.join("app.res");
+        let path = cc::windows_registry::find_tool(&target, "cl.exe")
+            .and_then(|tool| {
+                tool.get_envs()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("PATH"))
+                    .map(|(_, v)| v.to_os_string())
+            })
+            .unwrap_or_default();
+        let rc_exe = std::env::split_paths(&path)
+            .map(|dir| dir.join("rc.exe"))
+            .find(|p| p.is_file())
+            .unwrap_or_else(|| "rc.exe".into());
+        let status = std::process::Command::new(rc_exe)
+            .args(["/nologo", "/fo"])
+            .arg(&object)
+            .arg(&rc)
+            .status();
+        (object, status)
+    } else {
+        let object = out.join("app_res.o");
+        let windres = std::env::var_os("SHARESCREEN_WINDRES")
+            .unwrap_or_else(|| "x86_64-w64-mingw32-windres".into());
+        let status = std::process::Command::new(windres)
+            .args(["-O", "coff", "-i"])
+            .arg(&rc)
+            .arg("-o")
+            .arg(&object)
+            .status();
+        (object, status)
+    };
+    assert!(
+        status.as_ref().is_ok_and(|s| s.success()),
+        "resource compiler failed for native/app.rc: {status:?}"
+    );
+    println!("cargo:rustc-link-arg-bins={}", object.display());
 }

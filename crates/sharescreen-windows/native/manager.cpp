@@ -779,7 +779,9 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
         EnableWindow(GetDlgItem(window,67),!reportText.empty());
     }
 }
-static void tray_add(){tray.cbSize=sizeof(tray);tray.hWnd=window;tray.uID=1;tray.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;tray.uCallbackMessage=WM_APP+1;tray.hIcon=LoadIconW(nullptr,IDI_APPLICATION);wcscpy_s(tray.szTip,L"ShareScreen：開啟、配對或停止共享");Shell_NotifyIconW(NIM_ADD,&tray);}
+// The icon from native/app.rc at the size the system asks for; the generic one if it is missing.
+static HICON app_icon(int cx,int cy){HANDLE i=LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(1),IMAGE_ICON,GetSystemMetrics(cx),GetSystemMetrics(cy),LR_DEFAULTCOLOR);return i?(HICON)i:LoadIconW(nullptr,IDI_APPLICATION);}
+static void tray_add(){tray.cbSize=sizeof(tray);tray.hWnd=window;tray.uID=1;tray.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;tray.uCallbackMessage=WM_APP+1;tray.hIcon=app_icon(SM_CXSMICON,SM_CYSMICON);wcscpy_s(tray.szTip,L"ShareScreen：開啟、配對或停止共享");Shell_NotifyIconW(NIM_ADD,&tray);}
 // 安裝／解除安裝／開啟等耗時動作在背景執行緒執行，完成後 PostMessageW(WM_APP+2) 交還 UI 執行緒；
 // worker 絕不觸碰任何控制項（僅 PostMessageW），Post 失敗時由 worker 自行釋放，避免洩漏或 use-after-free。
 struct Pending{std::string json,result;};
@@ -1314,10 +1316,10 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_DESTROY){if(canvasBrush)DeleteObject(canvasBrush);if(panelBrush)DeleteObject(panelBrush);if(sideBrush)DeleteObject(sideBrush);canvasBrush=panelBrush=sideBrush=nullptr;if(accProps){accProps->Release();accProps=nullptr;}KillTimer(h,1);if(!setup)Shell_NotifyIconW(NIM_DELETE,&tray);if(font)DeleteObject(font);if(head)DeleteObject(head);if(big)DeleteObject(big);if(title)DeleteObject(title);PostQuitMessage(0);return 0;}
     return DefWindowProcW(h,msg,wp,lp);
 }
-extern "C" int ss_manager_show(Action a,Free f,int is_setup,int hidden){action=a;free_result=f;setup=is_setup!=0;quiet=hidden!=0;advanced=false;diag=false;tray_hint=false;op_active=false;pairing_open=false;state_colour=inkColor;announced_request.clear();tray_state.clear();tray={};enable_visual_styles();placements.clear();quick_controls.clear();advanced_controls.clear();peer_fps.clear();last_trusted.clear();const wchar_t* cls=setup?L"ShareScreenSetup":L"ShareScreenManager";if(HWND old=FindWindowW(cls,nullptr)){ShowWindow(old,SW_RESTORE);SetForegroundWindow(old);return 0;}WNDCLASSW c={};c.lpfnWndProc=proc;c.hInstance=GetModuleHandleW(nullptr);c.lpszClassName=cls;c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hIcon=LoadIconW(nullptr,IDI_APPLICATION);c.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);RegisterClassW(&c);
+extern "C" int ss_manager_show(Action a,Free f,int is_setup,int hidden){action=a;free_result=f;setup=is_setup!=0;quiet=hidden!=0;advanced=false;diag=false;tray_hint=false;op_active=false;pairing_open=false;state_colour=inkColor;announced_request.clear();tray_state.clear();tray={};enable_visual_styles();placements.clear();quick_controls.clear();advanced_controls.clear();peer_fps.clear();last_trusted.clear();const wchar_t* cls=setup?L"ShareScreenSetup":L"ShareScreenManager";if(HWND old=FindWindowW(cls,nullptr)){ShowWindow(old,SW_RESTORE);SetForegroundWindow(old);return 0;}WNDCLASSW c={};c.lpfnWndProc=proc;c.hInstance=GetModuleHandleW(nullptr);c.lpszClassName=cls;c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hIcon=app_icon(SM_CXICON,SM_CYICON);c.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);RegisterClassW(&c);
     DWORD style=WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN;RECT rc={0,0,setup?760:760+SIDE,setup?470:780};AdjustWindowRectEx(&rc,style,FALSE,0);
     font=nullptr;head=nullptr;big=nullptr;title=nullptr;
-    HWND h=CreateWindowW(cls,setup?L"ShareScreen 安裝程式":WorkspaceUI::workspaceTitle,style,CW_USEDEFAULT,CW_USEDEFAULT,rc.right-rc.left,rc.bottom-rc.top,nullptr,nullptr,c.hInstance,nullptr);if(!h)return 1;
+    HWND h=CreateWindowW(cls,setup?L"ShareScreen 安裝程式":WorkspaceUI::workspaceTitle,style,CW_USEDEFAULT,CW_USEDEFAULT,rc.right-rc.left,rc.bottom-rc.top,nullptr,nullptr,c.hInstance,nullptr);if(!h)return 1;SendMessageW(h,WM_SETICON,ICON_SMALL,(LPARAM)app_icon(SM_CXSMICON,SM_CYSMICON));
     RECT wr{};GetWindowRect(h,&wr);MONITORINFO mi={};mi.cbSize=sizeof(mi);if(GetMonitorInfoW(MonitorFromWindow(h,MONITOR_DEFAULTTONEAREST),&mi)){ // 初始位置收斂在有效工作區內
         int w=std::min(wr.right-wr.left,mi.rcWork.right-mi.rcWork.left),ht=std::min(wr.bottom-wr.top,mi.rcWork.bottom-mi.rcWork.top);
         int x=std::max(mi.rcWork.left,std::min(wr.left,mi.rcWork.right-w)),y=std::max(mi.rcWork.top,std::min(wr.top,mi.rcWork.bottom-ht));
