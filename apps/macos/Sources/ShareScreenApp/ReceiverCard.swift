@@ -16,7 +16,7 @@ final class ReceiverState: ObservableObject {
         case "idle": return nil
         case "waiting": return "接收端，等待連線"
         case "connected": return "接收端，對方已連線"
-        default: return "接收端，配對中"
+        default: return "配對中"
         }
     }
     @Published var message = ""
@@ -153,7 +153,7 @@ final class ReceiverState: ObservableObject {
             self.request = r["phase"] as? String == "pending" ? r["request_id"] as? String ?? "" : ""
             let text = r["message"] as? String ?? r["error"] as? String ?? ""
             if ["complete", "closed"].contains(r["phase"] as? String ?? "") || r["error"] != nil {
-                let name = self.name
+                let name = Self.deviceName(self.name)
                 self.stop()
                 self.prepare(app)
                 if let peer = r["peer_fingerprint"] as? String {
@@ -254,6 +254,16 @@ struct ReceiverCard: View {
     }
 }
 
+extension ReceiverState {
+    /// The request shows "name（source IP）" so the user can check it; the saved device keeps
+    /// only the name, because the address is found again on every connection.
+    static func deviceName(_ shown: String) -> String {
+        guard shown.hasSuffix("）"), let open = shown.range(of: "（", options: .backwards) else { return shown }
+        let name = shown[..<open.lowerBound].trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? shown : name
+    }
+}
+
 /// The code this Mac shows and the approval of the computer that entered it.
 struct PairingCodeView: View {
     @ObservedObject var host: ReceiverState
@@ -261,7 +271,6 @@ struct PairingCodeView: View {
         if !host.code.isEmpty && host.request.isEmpty {
             Text(host.code).font(.system(.largeTitle, design: .monospaced))
                 .accessibilityLabel("配對碼 " + host.code.map(String.init).joined(separator: " "))
-            Hint(WorkspaceUI.receiverCodeHint)
         }
         if !host.request.isEmpty {
             Text("「\(host.name)」要求配對").font(.headline)

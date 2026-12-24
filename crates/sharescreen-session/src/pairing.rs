@@ -116,7 +116,7 @@ impl PairingServer {
             snapshot: OfferSnapshot {
                 phase: "offering".into(),
                 code: code.clone(),
-                message: "在主控端輸入此配對碼；兩分鐘內有效".into(),
+                message: "在另一台電腦輸入此配對碼；兩分鐘內有效".into(),
                 attempts_left: policy.max_attempts,
                 listeners: bound,
                 ..Default::default()
@@ -148,7 +148,7 @@ impl PairingServer {
             match outcome {
                 Ok(()) => {
                     state.snapshot.phase = "complete".into();
-                    state.snapshot.message = "配對完成，可啟動共享".into();
+                    state.snapshot.message = "配對完成，兩台電腦已互相信任".into();
                 }
                 Err(message) => {
                     state.snapshot.phase = "closed".into();
@@ -519,7 +519,8 @@ impl PairingClient {
             match outcome {
                 Ok(fingerprint) => {
                     state.phase = "complete".into();
-                    state.message = "配對完成。請在接收端 啟動共享，再連線".into();
+                    state.message =
+                        "配對完成，兩台電腦已互相信任。要控制對方時，先在對方開始共享再連線".into();
                     state.peer_fingerprint = Some(fingerprint);
                 }
                 Err(error) => {

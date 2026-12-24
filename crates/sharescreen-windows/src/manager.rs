@@ -127,7 +127,7 @@ fn launch(clipboard_only: bool) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .is_empty()
     {
-        return Err("請先顯示一次性配對碼，在主控端輸入並於本機允許，再開始共享。".into());
+        return Err("請先在「裝置」頁和另一台電腦配對，再開始共享。".into());
     }
     let mut slot = state.worker.lock().map_err(|_| "controller lock failed")?;
     if let Some(worker) = slot.as_ref() {
