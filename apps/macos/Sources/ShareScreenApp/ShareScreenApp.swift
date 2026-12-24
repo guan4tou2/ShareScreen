@@ -214,7 +214,8 @@ struct ContentView: View {
             HStack(spacing: 12) {
                 Button("套用") { app.apply() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(app.inlineError != nil)
+                    .disabled(app.inlineError != nil || !app.arrangementChanged)
+                    .help(app.arrangementChanged ? "保存目前的排列" : "排列沒有變更")
                 Button("取消") { app.cancel() }
                 Button("還原預設") { app.restoreDefault() }
                 Spacer()

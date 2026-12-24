@@ -212,7 +212,17 @@ extension AppState {
         if value.isEmpty { displayNames.removeValue(forKey: key) } else { displayNames[key] = String(value.prefix(48)) }
         statusMessage = "名稱已修改，按套用保存；留空可恢復自動名稱"
     }
+    /// The arrangement or a screen name differs from what was last applied, or nothing is saved yet.
+    var arrangementChanged: Bool {
+        layout.working != layout.baseline || displayNames != baselineDisplayNames
+            || !FileManager.default.fileExists(atPath: store.fileURL.path)
+    }
     func apply() {
+        guard arrangementChanged else {
+            statusMessage = "排列與上次套用的相同，不需要套用"
+            return
+        }
+        let wasActive = controlling || videoPhase == "active"
         stopMacMode(resumeControl: false)
         stopControl()
         validateLive()
@@ -227,8 +237,10 @@ extension AppState {
             try store.save(config)
             layout.commit()
             baselineDisplayNames = displayNames
-            savedAtText = Date().formatted(date: .omitted, time: .shortened)
-            statusMessage = "排列已保存"
+            let time = Date().formatted(date: .omitted, time: .shortened)
+            savedAtText = time
+            statusMessage =
+                "已於 \(time) 套用排列" + (wasActive ? "；控制與延伸桌面已停止，重新開始控制後使用新排列" : "")
         } catch { alertMessage = "保存失敗：\(error)" }
     }
     func cancel() {
