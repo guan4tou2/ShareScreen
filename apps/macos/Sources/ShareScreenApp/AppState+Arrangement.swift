@@ -222,11 +222,13 @@ extension AppState {
             statusMessage = "排列與上次套用的相同，不需要套用"
             return
         }
-        let wasActive = controlling || videoPhase == "active"
-        stopMacMode(resumeControl: false)
-        stopControl()
+        // An invalid draft changes nothing, not even the control in use.
         validateLive()
         guard inlineError == nil else { return }
+        let wasExtended = videoPhase == "active"
+        let wasControlling = controlling && !wasExtended
+        stopMacMode(resumeControl: false)
+        stopControl()
         var config: StoredConfigV1
         if case .found(let existing) = store.load() { config = existing } else { config = StoredConfigV1() }
         config.layout = layout.working
@@ -240,7 +242,10 @@ extension AppState {
             let time = Date().formatted(date: .omitted, time: .shortened)
             savedAtText = time
             statusMessage =
-                "已於 \(time) 套用排列" + (wasActive ? "；控制與延伸桌面已停止，重新開始控制後使用新排列" : "")
+                "已於 \(time) 套用排列"
+                + (wasControlling ? "；鍵鼠控制以新排列繼續" : wasExtended ? "；延伸桌面已停止，請重新開啟以使用新排列" : "")
+            // Control picks up the new arrangement at once instead of waiting for a restart.
+            if wasControlling { DispatchQueue.main.async { [weak self] in self?.startControl() } }
         } catch { alertMessage = "保存失敗：\(error)" }
     }
     func cancel() {
