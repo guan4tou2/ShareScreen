@@ -192,3 +192,14 @@ final class EnvironmentStopTests: XCTestCase {
         XCTAssertEqual(EnvironmentStop.evaluate(trusted: false, secure: false)?.disposition, .disconnect)
     }
 }
+
+final class PeerRejectedTests: XCTestCase {
+    /// Hardware run 2026-12-24: after Windows revoked this Mac, reconnecting showed
+    /// "unexpected error" with the raw rustls alert and offered a retry that cannot succeed.
+    func testARevokedPairingAsksToPairAgain() {
+        let raw = "malformed frame: io: received fatal alert: HandshakeFailure"
+        XCTAssertEqual(WorkspaceIssue.explain(raw)?.title, "對方不再接受這台 Mac")
+        XCTAssertEqual(WorkspaceIssue.explain(raw)?.action, .reviewPairing)
+        XCTAssertFalse(RecoveryPolicy.retryable(raw))
+    }
+}

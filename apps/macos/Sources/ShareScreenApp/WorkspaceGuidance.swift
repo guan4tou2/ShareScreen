@@ -39,6 +39,14 @@ struct WorkspaceIssue: Equatable {
                 title: "無法讀取已配對電腦清單", detail: "ShareScreen 的設定資料夾無法讀取。請重新開啟 ShareScreen；若持續發生，請複製診斷摘要回報。",
                 action: .retryConnection)
         }
+        // The other computer refused this Mac's certificate during the TLS handshake: it revoked
+        // the pairing (hardware run 2026-12-24), or was reinstalled with a fresh trust list.
+        if RecoveryPolicy.peerRejected(value) {
+            return Self(
+                title: "對方不再接受這台 Mac",
+                detail: "對方可能已撤銷配對，或重新安裝後清除了已配對的電腦。重試無法連線，請在對方按「顯示配對碼」，再到「裝置」頁重新配對。",
+                action: .reviewPairing)
+        }
         if value.contains("handshake-timeout:tcp") || value.contains("tcp connect:") {
             return Self(
                 title: "無法連到對方的共享服務",
@@ -149,9 +157,18 @@ enum RecoveryPolicy {
         return ["peer closed connection", "close_notify", "connection reset", "broken pipe"].contains(
             where: value.contains)
     }
+    /// A TLS alert from the other side that refuses our certificate.
+    static func peerRejected(_ value: String) -> Bool {
+        let value = value.lowercased()
+        return [
+            "fatal alert: handshakefailure", "fatal alert: badcertificate", "fatal alert: unknownca",
+            "fatal alert: certificateunknown", "fatal alert: accessdenied",
+        ].contains(where: value.contains)
+    }
     static func retryable(_ error: String?) -> Bool {
         guard let error else { return true }
         let value = error.lowercased()
+        if peerRejected(value) { return false }
         if ["trust", "certificate", "fingerprint", "protocol", "revok", "locked", "environment", "backend"].contains(
             where: value.contains)
         {
