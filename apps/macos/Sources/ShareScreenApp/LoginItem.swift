@@ -9,16 +9,18 @@ enum LoginItem {
         /// Not running from the installed app bundle, so it cannot be registered.
         case unavailable
     }
-    static func state(_ status: SMAppService.Status) -> State {
+    /// The system reports `.notFound` for the main app until it has been registered once, so an
+    /// installed app in that state can still be turned on.
+    static func state(_ status: SMAppService.Status, installed: Bool) -> State {
         switch status {
         case .enabled: return .on
         case .requiresApproval: return .needsApproval
         case .notRegistered: return .off
-        case .notFound: return .unavailable
+        case .notFound: return installed ? .off : .unavailable
         @unknown default: return .unavailable
         }
     }
-    static var current: State { state(SMAppService.mainApp.status) }
+    static var current: State { state(SMAppService.mainApp.status, installed: InstallationContext.fixedLocation) }
     /// Returns the state afterwards and, when the change failed, a message for the settings page.
     static func set(_ enabled: Bool) -> (state: State, error: String?) {
         do {
