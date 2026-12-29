@@ -29,5 +29,8 @@ int main() {
     // Full-range red (BT.709 Y=54, Cb=99, Cr=255) comes back near 255,0,0.
     sharescreen::yuv_to_bgra(54, 99, 255, true, px);
     assert(px[2] >= 250 && px[1] <= 6 && px[0] <= 6);
+    // Cursor pictures: exact at their own size, smoothed when scaled.
+    assert(!sharescreen::smooth_scaling(32, 32, 32, 32));
+    assert(sharescreen::smooth_scaling(32, 32, 48, 48) && sharescreen::smooth_scaling(32, 32, 32, 36));
     std::puts("receiver_policy ok");
 }

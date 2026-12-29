@@ -2,11 +2,18 @@
 
 #include <d3d11_4.h>
 #include <d2d1_1.h>
-#include <dxgi1_2.h>
+#include <dxgi1_5.h>
 #include <wrl/client.h>
+#include "receiver_policy.hpp"
 
 // Window-thread-owned. The decoder uses the same D3D device through Media
 // Foundation's device manager. Its output samples stay alive until presented.
+//
+// The swap chain lives on its own borderless child window (0.15) so it can use the flip model:
+// two buffers, FLIP_DISCARD and, where the system allows it, tearing. Presents then skip the DWM
+// copy a blt-model swap chain needs. A flip-model HWND can never draw with GDI again, so the
+// parent keeps GDI for the software path: when the GPU fails, deleting the presenter destroys
+// the child and the parent's own WM_PAINT shows through.
 class GpuPresenter {
     UINT sourceWidth=1920,sourceHeight=1080,sourceFPS=30;
     using ColorSpace = D3D11_VIDEO_PROCESSOR_COLOR_SPACE;
@@ -27,6 +34,32 @@ class GpuPresenter {
     UINT width = 0, height = 0, input_height = 0;
     uint64_t cursor_revision = 0;
     uint64_t converted_id = 0;
+    HWND surface_window = nullptr;
+    bool tearing = false;
+
+    // Hit tests fall through to the parent, which owns input, the hidden cursor and GDI.
+    static LRESULT CALLBACK surface_proc(HWND window, UINT msg, WPARAM w, LPARAM l) {
+        switch (msg) {
+            case WM_NCHITTEST: return HTTRANSPARENT;
+            case WM_ERASEBKGND: return 1;
+            case WM_PAINT: ValidateRect(window, nullptr); return 0;
+            default: return DefWindowProcW(window, msg, w, l);
+        }
+    }
+    HRESULT ensure_surface(HWND parent, UINT w, UINT h) {
+        if (surface_window) {
+            return SetWindowPos(surface_window, nullptr, 0, 0, int(w), int(h), SWP_NOZORDER | SWP_NOACTIVATE)
+                ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+        }
+        WNDCLASSW cls{};
+        cls.lpfnWndProc = surface_proc;
+        cls.hInstance = GetModuleHandleW(nullptr);
+        cls.lpszClassName = L"ShareScreenReceiverSurface";
+        if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return HRESULT_FROM_WIN32(GetLastError());
+        surface_window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, cls.lpszClassName, L"", WS_CHILD | WS_VISIBLE | WS_DISABLED,
+                                         0, 0, int(w), int(h), parent, nullptr, cls.hInstance, nullptr);
+        return surface_window ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+    }
 
     HRESULT configure(HWND window, UINT w, UINT h, UINT source_height) {
         if (processor && width == w && height == h && input_height == source_height) return S_OK;
@@ -38,26 +71,32 @@ class GpuPresenter {
         enumerator.Reset();
         converted_id = 0;
         HRESULT hr;
+        if (FAILED(hr = ensure_surface(window, w, h))) return hr;
         if (swap_chain) {
-            hr = swap_chain->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0);
+            hr = swap_chain->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
         } else {
             ComPtr<IDXGIDevice> dxgi;
             ComPtr<IDXGIAdapter> adapter;
             ComPtr<IDXGIFactory2> factory;
             if (FAILED(hr = device.As(&dxgi)) || FAILED(hr = dxgi->GetAdapter(&adapter)) ||
                 FAILED(hr = adapter->GetParent(IID_PPV_ARGS(&factory)))) return hr;
+            ComPtr<IDXGIFactory5> factory5;
+            BOOL allow = FALSE;
+            tearing = SUCCEEDED(factory.As(&factory5)) &&
+                      SUCCEEDED(factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow, sizeof(allow))) && allow;
             DXGI_SWAP_CHAIN_DESC1 desc{};
             desc.Width = w;
             desc.Height = h;
             desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
             desc.SampleDesc.Count = 1;
             desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-            // This HWND must remain usable by GDI if the driver fails after
-            // a successful present. DXGI flip-model HWNDs cannot return to GDI.
-            desc.BufferCount = 1;
-            desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+            desc.BufferCount = 2;
+            desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
             desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-            hr = factory->CreateSwapChainForHwnd(device.Get(), window, &desc, nullptr, nullptr, &swap_chain);
+            desc.Flags = tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0;
+            hr = factory->CreateSwapChainForHwnd(device.Get(), surface_window, &desc, nullptr, nullptr, &swap_chain);
+            // The child is ours alone; Alt+Enter must not take it full screen.
+            if (SUCCEEDED(hr)) factory->MakeWindowAssociation(surface_window, DXGI_MWA_NO_ALT_ENTER);
         }
         if (FAILED(hr)) return hr;
         D3D11_VIDEO_PROCESSOR_CONTENT_DESC content{};
@@ -150,6 +189,16 @@ class GpuPresenter {
 public:
     // The sender's picture uses 0-255 (0.15); set before initialize().
     bool full_range = false;
+    GpuPresenter() = default;
+    GpuPresenter(const GpuPresenter &) = delete;
+    GpuPresenter &operator=(const GpuPresenter &) = delete;
+    // Runs on the window thread. Without the child the parent's GDI path is visible again.
+    ~GpuPresenter() {
+        if (drawing) drawing->SetTarget(nullptr);
+        drawing_target.Reset();
+        swap_chain.Reset();
+        if (surface_window && IsWindow(surface_window)) DestroyWindow(surface_window);
+    }
     HRESULT initialize(UINT sw,UINT sh,UINT fps) {
         sourceWidth=sw;sourceHeight=sh;sourceFPS=fps;
         ComPtr<ID3D11DeviceContext> immediate;
@@ -197,9 +246,12 @@ public:
         drawing->DrawBitmap(video_bitmap.Get(), &full, 1.0f, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, nullptr, nullptr);
         if (!cursor.empty()) {
             const D2D1_RECT_F rect{float(cursor.x), float(cursor.y), float(cursor.x + cursor.width), float(cursor.y + cursor.height)};
-            drawing->DrawBitmap(cursor_bitmap.Get(), &rect, 1.0f, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, nullptr, nullptr);
+            // A cursor drawn at its own size stays pixel-exact; a scaled one is smoothed.
+            const auto mode = sharescreen::smooth_scaling(picture_width, picture_height, cursor.width, cursor.height)
+                                  ? D2D1_INTERPOLATION_MODE_LINEAR : D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR;
+            drawing->DrawBitmap(cursor_bitmap.Get(), &rect, 1.0f, mode, nullptr, nullptr);
         }
         if (FAILED(hr = drawing->EndDraw())) return hr;
-        return swap_chain->Present(0, DXGI_PRESENT_DO_NOT_WAIT);
+        return swap_chain->Present(0, DXGI_PRESENT_DO_NOT_WAIT | (tearing ? DXGI_PRESENT_ALLOW_TEARING : 0));
     }
 };

@@ -22,6 +22,11 @@ inline bool receivable_size(unsigned w, unsigned h) {
            (unsigned long long)w * h <= 3840ull * 2160ull;
 }
 
+// Nearest neighbour keeps a picture drawn at its own size exact; anything scaled is smoothed.
+inline bool smooth_scaling(int source_width, int source_height, int width, int height) {
+    return source_width != width || source_height != height;
+}
+
 inline uint8_t clamp_byte(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
 // One BT.709 pixel to BGRA, 8.8 fixed point. Studio range spreads Y 16-235 and chroma 16-240
 // over 0-255; full range (0.15, only when the sender says so) uses the values as they are.
