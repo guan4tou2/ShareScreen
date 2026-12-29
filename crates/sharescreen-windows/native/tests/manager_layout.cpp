@@ -49,6 +49,10 @@ int main() {
     assert(!theme::choose(false, true).dark && theme::choose(false, true).systemColors);
     assert(!theme::choose(true, false).dark);
     assert(theme::rgb24(0x2F6FE0) == 0xE06F2Ful);
+    // Task 5.3: the send confirmation names the real size.
+    assert(theme::sizeLabel(0) == L"0 KB" && theme::sizeLabel(1) == L"1 KB");
+    assert(theme::sizeLabel(812 * 1024) == L"812 KB");
+    assert(theme::sizeLabel(13107200) == L"12.5 MiB" && theme::sizeLabel(256ull << 20) == L"256.0 MiB");
     // Commands built for Rust stay valid JSON.
     assert(rpc::quote("a\"b\\c\nd\te\x01") == "\"a\\\"b\\\\c\\nd\\te\"");
     rpc::Client empty;

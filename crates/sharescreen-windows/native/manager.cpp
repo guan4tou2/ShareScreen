@@ -103,6 +103,16 @@ static void set(HWND h,const std::string& s){
 }
 // The reply to "開始共享" stays in the notice only until the receiver reports its own state.
 static bool startNotice=false;
+// Asks "傳送「報告.pdf」（12.5 MiB）給目前連線的裝置？"; No is the default answer.
+static bool confirmSend(const std::wstring& path){
+    WIN32_FILE_ATTRIBUTE_DATA info{};
+    if(!GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&info))return false;
+    const auto size=(unsigned long long)info.nFileSizeHigh<<32|info.nFileSizeLow;
+    const auto slash=path.find_last_of(L"\\/");
+    const auto name=slash==std::wstring::npos?path:path.substr(slash+1);
+    const auto prompt=L"傳送「"+name+L"」（"+sharescreen::theme::sizeLabel(size)+L"）給目前連線的裝置？\n\n單檔最多 256 MiB；對方為 0.14 時 16 MiB。";
+    return MessageBoxW(window,prompt.c_str(),L"傳送檔案",MB_YESNO|MB_DEFBUTTON2)==IDYES;
+}
 static void result(const std::string& json){auto error=field(json,"error");auto message=field(json,"message");set(notice,error.empty()?message:error);}
 static HWND control(const wchar_t* cls,const wchar_t* title,int id,int x,int y,int w,int h,int bottom,DWORD style=0){
     if(!setup&&!wcscmp(cls,L"BUTTON")&&(style&BS_TYPEMASK)==BS_PUSHBUTTON)style|=BS_OWNERDRAW;
@@ -146,10 +156,7 @@ static COLORREF canvasColor,panelColor,inkColor,mutedColor,lineColor,accentColor
 static COLORREF rgb24(unsigned rgb){return (COLORREF)sharescreen::theme::rgb24(rgb);}
 // The colour set that matches Windows' app theme (0.15); high contrast still wins.
 static const WorkspaceUI::Palette* palette=&WorkspaceUI::darkPalette;
-static bool systemLight(){
-    DWORD light=0,size=sizeof(light);
-    return RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&size)==ERROR_SUCCESS&&light!=0;
-}
+static bool systemLight(){return sharescreen::theme::appsUseLightTheme();}
 static void applyPalette(HWND h){
     HIGHCONTRASTW contrast{};contrast.cbSize=sizeof(contrast);
     systemContrast=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(contrast),&contrast,0)&&(contrast.dwFlags&HCF_HIGHCONTRASTON);
@@ -294,6 +301,22 @@ static bool drawWorkspaceButton(const DRAWITEMSTRUCT& item){
  int saved=SaveDC(dc);
  HIGHCONTRASTW contrast{};contrast.cbSize=sizeof(contrast);
  const bool high=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(contrast),&contrast,0)&&(contrast.dwFlags&HCF_HIGHCONTRASTON);
+ // Task 5.3: the stop button in the header is red on every page, as on the Mac.
+ if(id==2&&!high&&!(item.itemState&ODS_DISABLED)){
+   const bool pressed=item.itemState&ODS_SELECTED;
+   COLORREF red=rgb24(palette->danger);
+   if(pressed)red=RGB(GetRValue(red)*4/5,GetGValue(red)*4/5,GetBValue(red)*4/5);
+   FillRect(dc,&rect,canvasBrush);
+   auto brush=CreateSolidBrush(red);auto pen=CreatePen(PS_SOLID,S(1),red);
+   SelectObject(dc,brush);SelectObject(dc,pen);
+   RoundRect(dc,0,0,rect.right,rect.bottom,S(16),S(16));
+   SetBkMode(dc,TRANSPARENT);SetTextColor(dc,RGB(255,255,255));SelectObject(dc,font);
+   auto label=text(item.hwndItem);
+   DrawTextW(dc,label.c_str(),-1,&rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+   if(item.itemState&ODS_FOCUS){InflateRect(&rect,-S(3),-S(3));DrawFocusRect(dc,&rect);}
+   RestoreDC(dc,saved);DeleteObject(brush);DeleteObject(pen);
+   return true;
+ }
  const auto bg=(secondary&&((page==3&&id!=11&&id!=2&&id!=48)||(page==4&&(id==67||id==68))))?panelColor:canvasColor;
  const auto accent=pill&&!high?state_colour:accentColor;
  const bool solid=selected&&(!(role||mode||pill)||high);
@@ -1217,8 +1240,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         wchar_t path[32768]={};
         bool one=DragQueryFileW(drop,0xffffffff,nullptr,0)==1&&DragQueryFileW(drop,0,nullptr,0)<32768&&DragQueryFileW(drop,0,path,32768)>0;
         DragFinish(drop);
-        if(!one)set(notice,"請一次拖入一個不超過 16 MiB 的檔案");
-        else if(MessageBoxW(h,L"要傳送這個檔案給目前連線的裝置嗎？",L"ShareScreen",MB_YESNO|MB_DEFBUTTON2)==IDYES)
+        if(!one)set(notice,"請一次拖入一個檔案");
+        else if(confirmSend(path))
             result(call("{\"op\":\"file_send\",\"path\":"+quote(utf8(path))+token+"}"));
         return 0;
     }
@@ -1277,7 +1300,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             int index=TrackPopupMenu(menu,TPM_RETURNCMD,pt.x,pt.y,0,window,nullptr)-1;DestroyMenu(menu);
             if(index>=0){
                 auto key=std::to_string(index);
-                auto prompt=wide("將此螢幕的所有可見內容分享給已連線的接收端？\\n"+field(list,("label"+key).c_str()));
+                auto prompt=wide("將此螢幕的所有可見內容分享給已連線的接收端？\n\n"+field(list,("label"+key).c_str()));
                 if(MessageBoxW(window,prompt.c_str(),L"確認分享",MB_OKCANCEL|MB_DEFBUTTON2)==IDOK)
                     result(call("{\"op\":\"share_screen\",\"peer\":"+quote(field(list,"peer"))+",\"source\":"+quote(field(list,("source"+key).c_str()))+"}"));
             }
@@ -1299,8 +1322,9 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         else if(id==32)result(call("{\"op\":\"file_skip\""+transfer_token+"}"));
         else if(id==30||id==31){
             auto token=transfer_token;
-            if(id==30&&MessageBoxW(h,L"要傳送一個檔案給目前連線的裝置嗎？（最多 256 MiB；對方為 0.14 時 16 MiB）",L"ShareScreen",MB_YESNO|MB_DEFBUTTON2)!=IDYES)return 0;
+            // Task 5.3: pick the file first, then confirm with its real name and size.
             auto dst=choose(id==31,true);
+            if(id==30&&!dst.empty()&&!confirmSend(dst))return 0;
             if(!dst.empty())result(call(std::string(id==30?"{\"op\":\"file_send\",":"{\"op\":\"file_save\",")+"\"path\":"+quote(utf8(dst))+token+"}"));
         }
 

@@ -64,7 +64,7 @@
 - [ ] **Phase 5：Windows 管理視窗重構與雙端對齊**
   - [ ] Task 5.1：拆分 `manager.cpp` 並導入 Stack/Flex Layout Helper（消除硬編碼座標）——部分完成，已建置驗證，待實機：新增 `manager_layout.hpp`（`vstack`／`hstack`／`scale`）、`manager_rpc.hpp`（JSON 呼叫、跳脫與解析快取）、`manager_theme.hpp`（主題選擇與色值轉換）；設定頁四張卡片的起點與等分列（側欄分頁、裝置分頁）改由流式排版計算，主機測試確認與舊座標逐點相同，並涵蓋 100%／125%／150% DPI。未做：首頁、裝置頁的 `relayout()` 個別條件座標仍是手寫數字；DWM 與 owner-draw 繪製仍在 manager.cpp。
   - [x] Task 5.2：狀態更新改由 Rust 事件推送（取代 1 秒輪詢）——已建置驗證，待實機：共享程序回報內容改變、程序結束與自動重啟時，Rust 呼叫 `ss_manager_notify()`，以 `PostMessageW(WM_APP+3)` 通知視窗；多執行緒同時通知會合併成一則訊息（主機測試 8 執行緒×1000 次只送出 1 則）。保底計時器平時 5 秒，只有配對碼顯示中、主控連線、切換角色或背景作業時維持 1 秒。Rust 端不直接操作 HWND。
-  - [ ] Task 5.3：對齊新版雙主題色票、頂部緊急停止列、首頁瘦身與 `controller.cpp` 體驗統一
+  - [ ] Task 5.3：對齊新版雙主題色票、頂部緊急停止列、首頁瘦身與 `controller.cpp` 體驗統一——部分完成，已建置驗證，待實機：管理視窗跟隨 `AppsUseLightTheme` 並在 `WM_SETTINGCHANGE` 切換（4.1 已做，主題讀取移到 `manager_theme.hpp` 共用）；頂部「停止」按鈕在每頁都是紅色；側欄 3 頁（4.2）；分享確認的 `\\n` 誤寫已修正；傳送檔案改為先選檔，再以實際檔名與大小確認（拖放同樣）；控制視窗套用雙主題色票與深色標題列，右上新增「收合為右側邊緣（F8）」，Windows 拒絕前景切換時藍邊展開 2 秒顯示「點一下開始控制」。未做：首頁已配對裝置改為卡片（仍為下拉選單）。`check_distribution.py` 因 `dist/` 為舊封裝而失敗，於 6.3 重新封裝後驗證。
 - [ ] **Phase 6：SSDLC 安全測試、實機驗收清單重整與全量驗證**
   - [ ] Task 6.1：補齊協定與影像封包 Fuzzing / 屬性測試，以及 C++ 原生測試編譯靜態檢查
   - [ ] Task 6.2：精簡 `HARDWARE_ACCEPTANCE.md` 為常駐回歸矩陣並加入 0.15 畫質／延遲驗收項

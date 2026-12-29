@@ -8,8 +8,38 @@
 #include <cstdint>
 #include "edge_route.hpp"
 #include "input_options.hpp"
+#include "manager_theme.hpp"
 
 namespace {
+// Task 5.3: the control window follows Windows' light or dark app theme; high contrast wins.
+struct PadColors {
+    COLORREF window, ink, muted, line, accent;
+};
+PadColors padColors() {
+    using namespace sharescreen::theme;
+    const auto choice = choose(appsUseLightTheme(), highContrastOn());
+    auto pick = [&](unsigned value, int system) {
+        return choice.systemColors ? GetSysColor(system) : (COLORREF)rgb24(value);
+    };
+    return {pick(choice.palette->window, COLOR_WINDOW), pick(choice.palette->ink, COLOR_WINDOWTEXT),
+            pick(choice.palette->muted, COLOR_GRAYTEXT), pick(choice.palette->line, COLOR_WINDOWTEXT),
+            pick(choice.palette->accent, COLOR_HIGHLIGHT)};
+}
+void darkTitleBar(HWND w) {
+    using namespace sharescreen::theme;
+    BOOL dark = choose(appsUseLightTheme(), highContrastOn()).dark;
+    if (auto dll = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
+        using SetAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+        if (auto set = (SetAttribute)GetProcAddress(dll, "DwmSetWindowAttribute")) set(w, 20, &dark, sizeof(dark));
+        FreeLibrary(dll);
+    }
+}
+int scaled(HWND w, int value) {
+    HDC dc = GetDC(w);
+    const int dpi = dc ? GetDeviceCaps(dc, LOGPIXELSY) : 96;
+    if (dc) ReleaseDC(w, dc);
+    return MulDiv(value, dpi > 0 ? dpi : 96, 96);
+}
 using Callback = int (*)(void*,int,int,int);
 struct Pad {
     Callback send;
@@ -24,7 +54,24 @@ struct Pad {
     POINT center{};
     sharescreen::EdgeRoute route{};
     HWND previous=nullptr;
+    RECT collapse{};             // the "收合為右側邊緣（F8）" button, in client coordinates
+    ULONGLONG hintUntil=0,lastHint=0;
+    // Windows refused to bring the edge to the front: widen it for two seconds into a strip
+    // that says to click it, since a click always grants the foreground.
+    void refused(HWND w){
+        const auto now=GetTickCount64();
+        if(!edge||active||now-lastHint<3000)return;
+        lastHint=now;hintUntil=now+2000;
+        POINT pt{};GetCursorPos(&pt);
+        const int width=scaled(w,200),height=scaled(w,40);
+        const int top=std::clamp(int(pt.y)-height/2,int(surface.top),int(surface.bottom)-height);
+        SetWindowPos(w,HWND_TOPMOST,surface.right-width,top,width,height,SWP_NOACTIVATE);
+        SetLayeredWindowAttributes(w,0,235,LWA_ALPHA);
+        InvalidateRect(w,nullptr,TRUE);
+        SetTimer(w,2,2000,nullptr);
+    }
     void dock(HWND w){
+        hintUntil=0;KillTimer(w,2);
         SetWindowPos(w,HWND_TOPMOST,surface.right-4,surface.top,4,surface.bottom-surface.top,
             SWP_FRAMECHANGED|SWP_NOACTIVATE|SWP_SHOWWINDOW);
         SetLayeredWindowAttributes(w,0,200,LWA_ALPHA);
@@ -60,9 +107,9 @@ struct Pad {
         POINT pt{};
         if(!GetCursorPos(&pt)||WindowFromPoint(pt)!=w)return;
         previous=GetForegroundWindow();
-        if(previous!=w&&!SetForegroundWindow(w))return;
+        if(previous!=w&&!SetForegroundWindow(w)){refused(w);return;}
         SetFocus(w);
-        if(GetForegroundWindow()!=w||GetFocus()!=w)return;
+        if(GetForegroundWindow()!=w||GetFocus()!=w){refused(w);return;}
         route.enter(pt.y-surface.top,surface.bottom-surface.top,height);
         center={(surface.left+surface.right)/2,(surface.top+surface.bottom)/2};
         transition=true;
@@ -130,8 +177,12 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM key,LPARAM l){
     auto* p=(Pad*)GetWindowLongPtrW(w,GWLP_USERDATA);
     if(!p)return DefWindowProcW(w,msg,key,l);
     switch(msg){
-    case WM_CREATE:return SetTimer(w,1,200,nullptr)?0:-1;
-    case WM_TIMER:p->emit(w,5);if(p->active&&GetForegroundWindow()!=w)p->pause(w);return 0;
+    case WM_CREATE:darkTitleBar(w);return SetTimer(w,1,200,nullptr)?0:-1;
+    case WM_SETTINGCHANGE:darkTitleBar(w);InvalidateRect(w,nullptr,TRUE);break;
+    case WM_ERASEBKGND:return 1; // WM_PAINT fills the whole window in the theme's colour
+    case WM_TIMER:
+        if(key==2){if(p->edge&&!p->active)p->dock(w);else KillTimer(w,2);return 0;}
+        p->emit(w,5);if(p->active&&GetForegroundWindow()!=w)p->pause(w);return 0;
     case WM_DISPLAYCHANGE:if(p->edge){p->pause(w);p->toggle(w);}return 0;
     case WM_SETCURSOR:if(p->edge&&p->active){SetCursor(nullptr);return TRUE;}break;
     case WM_LBUTTONUP:if(p->edge&&!p->active){p->enter(w);return 0;}break;
@@ -148,19 +199,48 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM key,LPARAM l){
         PAINTSTRUCT paint{};
         HDC dc=BeginPaint(w,&paint);
         RECT r;GetClientRect(w,&r);
-        if(p->edge){
-            HBRUSH brush=CreateSolidBrush(RGB(18,136,232));
-            FillRect(dc,&r,brush);DeleteObject(brush);EndPaint(w,&paint);return 0;
-        }
+        const auto colors=padColors();
+        HFONT font=CreateFontW(-scaled(w,14),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Microsoft JhengHei UI");
+        HGDIOBJ oldFont=SelectObject(dc,font);
         SetBkMode(dc,TRANSPARENT);
+        if(p->edge){
+            HBRUSH brush=CreateSolidBrush(colors.accent);
+            FillRect(dc,&r,brush);DeleteObject(brush);
+            if(p->hintUntil>GetTickCount64()){
+                SetTextColor(dc,RGB(255,255,255));
+                DrawTextW(dc,L"點一下開始控制",-1,&r,DT_SINGLELINE|DT_CENTER|DT_VCENTER|DT_NOPREFIX);
+            }
+            SelectObject(dc,oldFont);DeleteObject(font);EndPaint(w,&paint);return 0;
+        }
+        HBRUSH background=CreateSolidBrush(colors.window);
+        FillRect(dc,&r,background);DeleteObject(background);
+        p->collapse={};
+        if(!p->active){
+            // Top right: collapse the window into the right edge, the same as F8.
+            const wchar_t* label=L"收合為右側邊緣（F8）";
+            RECT size{0,0,0,0};DrawTextW(dc,label,-1,&size,DT_SINGLELINE|DT_CALCRECT|DT_NOPREFIX);
+            const int padX=scaled(w,14),height=scaled(w,32),margin=scaled(w,12);
+            p->collapse={r.right-margin-(size.right+2*padX),margin,r.right-margin,margin+height};
+            HPEN pen=CreatePen(PS_SOLID,scaled(w,1),colors.line);
+            HGDIOBJ oldPen=SelectObject(dc,pen),oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));
+            RoundRect(dc,p->collapse.left,p->collapse.top,p->collapse.right,p->collapse.bottom,scaled(w,12),scaled(w,12));
+            SelectObject(dc,oldPen);SelectObject(dc,oldBrush);DeleteObject(pen);
+            SetTextColor(dc,colors.ink);
+            RECT button=p->collapse;
+            DrawTextW(dc,label,-1,&button,DT_SINGLELINE|DT_CENTER|DT_VCENTER|DT_NOPREFIX);
+        }
+        SetTextColor(dc,p->active?colors.ink:colors.muted);
         DrawTextW(dc,p->active?L"正在控制對方主螢幕。移出或按 Esc 暫停，關閉即結束。":
             L"點擊開始控制。F8 啟用右側跨屏，右鍵藍邊或按 Esc 退出。",-1,&r,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
+        SelectObject(dc,oldFont);DeleteObject(font);
         EndPaint(w,&paint);return 0;
     }
     case WM_LBUTTONDOWN:
         if(p->edge&&!p->active){p->enter(w);return 0;}
         if(!p->active && GetForegroundWindow()==w){
             SetFocus(w);
+            if(PtInRect(&p->collapse,POINT{GET_X_LPARAM(l),GET_Y_LPARAM(l)})){p->toggle(w);return 0;}
             p->options=sharescreen::inputOptions.load();
             p->active=p->move(w,GET_X_LPARAM(l),GET_Y_LPARAM(l));
             InvalidateRect(w,nullptr,TRUE);
