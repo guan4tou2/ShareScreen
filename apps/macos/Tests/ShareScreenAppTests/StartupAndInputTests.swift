@@ -143,3 +143,50 @@ final class StartupAndInputTests: XCTestCase {
         XCTAssertEqual(reads, 1)
     }
 }
+
+/// Task 3.1: settings change while in use, each through a safe stop.
+final class LiveChangeTests: XCTestCase {
+    func testQualityChangeStopsTheStreamThenStartsItAgain() {
+        let app = RemoteLayoutTests().makeState()
+        app.connectionState = .connected
+        app.preferredMode = "mac"
+        app.streamRequest = 9
+        app.videoPhase = .active
+        app.restartStreamIfLive()
+        XCTAssertTrue(app.restartStreamAfterStop)
+        XCTAssertEqual(app.videoPhase, .stopping)
+        // Once stopped, it starts again (here the start is refused: nothing is arranged).
+        app.updateVideo(VideoSnapshot(phase: "off", stream_id: 9, monitor: nil, error: nil))
+        XCTAssertFalse(app.restartStreamAfterStop)
+        XCTAssertEqual(app.videoMessage, "請先連線、載入並套用排列，再選擇接收螢幕")
+    }
+    func testNoRestartWithoutARunningStream() {
+        let app = RemoteLayoutTests().makeState()
+        app.connectionState = .connected
+        app.preferredMode = "mac"
+        for phase in [VideoPhase.off, .preparing, .ready, .stopping, .error] {
+            app.videoPhase = phase
+            app.restartStreamIfLive()
+            XCTAssertFalse(app.restartStreamAfterStop, "\(phase)")
+        }
+    }
+    func testDisconnectForgetsAPendingRestart() {
+        let app = RemoteLayoutTests().makeState()
+        app.restartStreamAfterStop = true
+        app.disconnect()
+        XCTAssertFalse(app.restartStreamAfterStop)
+    }
+    func testModifierChangeWhileIdleOnlySavesTheChoice() {
+        let app = RemoteLayoutTests().makeState()
+        let next: WindowsModifierMode = app.windowsModifiers == .shared ? .swapped : .shared
+        app.changeModifiers(next)
+        XCTAssertEqual(app.windowsModifiers, next)
+        XCTAssertFalse(app.controlling)
+    }
+    func testSwitchingNeedsASavedArrangementAndAKnownDevice() {
+        let app = RemoteLayoutTests().makeState()
+        let before = app.expectedFingerprint
+        app.switchDevice(String(repeating: "f", count: 64))  // not a paired device
+        XCTAssertEqual(app.expectedFingerprint, before)
+    }
+}

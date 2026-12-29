@@ -97,6 +97,18 @@ extension AppState {
             receiver: receiverStableID, bindings: displayBindings, names: baselineDisplayNames,
             workspaceAccess: rememberWorkspaceAccess ? true : nil)
     }
+    /// Another paired device, also while connected: the current session ends the usual way
+    /// (input released, extended desktop stopped), then the new device connects and control
+    /// starts as with "連線並控制".
+    func switchDevice(_ id: String) {
+        guard id != expectedFingerprint, deviceProfiles[id] != nil, !receiverVisible,
+            layout.working == layout.baseline, !pairingPhase.isBusy
+        else { return }
+        let reconnect = connectionState != .disconnected
+        if reconnect { disconnect() }
+        selectProfile(id)
+        if reconnect { connectAndControl() }
+    }
     func selectProfile(_ id: String, pairedNow: Bool = false) {
         guard id.count == 64, id != expectedFingerprint else { return }
         let address = remoteAddress
@@ -178,7 +190,11 @@ struct DevicesTab: View {
                 Hint(host.message)
             }
             Text("已配對的電腦").font(.headline)
-            if !available { Hint("請先停止共享、中斷連線並套用或取消排列，再配對或切換裝置。") }
+            if !switchable {
+                Hint("請先套用或取消排列，並結束這台 Mac 正在接受的控制，再切換裝置。")
+            } else if !available {
+                Hint("配對前請先中斷連線；切換裝置會自動中斷目前的連線。")
+            }
             if ids.isEmpty { Hint("還沒有配對裝置。按「顯示配對碼」或「輸入對方的配對碼」開始。") }
             ForEach(ids, id: \.self) { id in
                 let current = id == app.expectedFingerprint
@@ -195,7 +211,9 @@ struct DevicesTab: View {
                             if current {
                                 Text("使用中").foregroundStyle(Color.accentColor)
                             } else {
-                                Button("選取") { app.selectProfile(id) }.disabled(!available)
+                                Button(app.connectionState == .disconnected ? "選取" : "切換並連線") {
+                                    app.switchDevice(id)
+                                }.disabled(!switchable)
                             }
                             Button(WorkspaceUI.removeDevice, role: .destructive) { forgetting = id }
                                 .disabled(!host.free)
@@ -224,6 +242,11 @@ struct DevicesTab: View {
     }
     private func details(_ profile: DeviceProfile) -> String {
         (profile.address.isEmpty ? "位址由自動尋找決定" : profile.address) + "，" + profile.stream.choiceLabel
+    }
+    /// Switching disconnects first, so only an unsaved arrangement, this Mac being controlled
+    /// or pairing in progress hold it back.
+    private var switchable: Bool {
+        !app.receiverVisible && app.layout.working == app.layout.baseline && !app.pairingPhase.isBusy
     }
     private var available: Bool {
         !app.receiverVisible && app.connectionState == .disconnected && app.layout.working == app.layout.baseline

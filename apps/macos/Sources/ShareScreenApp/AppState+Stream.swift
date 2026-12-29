@@ -23,13 +23,22 @@ struct StreamStartupRetry {
 /// 延伸桌面：接收螢幕選擇、串流交易與停止。
 extension AppState {
     func selectReceiver(_ id: String) {
-        guard videoPhase.isIdle else { return }
+        guard videoPhase.isSettled, id != receiverMonitor || videoPhase.isIdle else { return }
         receiverMonitor = id
         let stable = remoteMonitors.first(where: { $0.id == id })?.stable_id
         receiverStableID = stable.flatMap { value in
             remoteMonitors.filter { $0.stable_id == value }.count == 1 ? value : nil
         }
         saveConnectionSettings()
+        restartStreamIfLive()
+    }
+    /// A setting of the running extended desktop changed: stop it the usual way (input is
+    /// released first), then start it again with the new setting once it has stopped.
+    func restartStreamIfLive() {
+        guard videoPhase == .active, preferredMode == "mac" else { return }
+        restartStreamAfterStop = true
+        stopMacMode(resumeControl: true)
+        videoMessage = "正在套用新設定，延伸桌面即將重新開始…"
     }
     func startMacMode() { beginMacMode(retrying: false) }
 
@@ -231,6 +240,10 @@ extension AppState {
                 restoreModePointer()
             } else {
                 clearWorkspaceAccess()
+            }
+            if restartStreamAfterStop && !retry {
+                restartStreamAfterStop = false
+                if snapshot.videoPhase == .off && connectionState == .connected { startMacMode() }
             }
         } else if videoPhase != .active && videoPhase != snapshot.videoPhase {
             videoPhase = snapshot.videoPhase

@@ -333,8 +333,9 @@ struct QualitySettings: View {
                     Hint("只會使用對方能接收的格式。自動模式會在 HEVC 無法啟動時改用 H.264。")
                 }.padding(8)
             }.font(.callout)
-        }.disabled(!stream.phase.isIdle).onChange(of: stream.profile) { _ in
+        }.disabled(!stream.phase.isSettled).onChange(of: stream.profile) { _ in
             app.saveConnectionSettings()
+            app.restartStreamIfLive()
         }
     }
 }

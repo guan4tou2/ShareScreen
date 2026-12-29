@@ -13,8 +13,8 @@ struct SettingsTab: View {
             inputCard
             DashboardCard {
                 SectionHeading(WorkspaceUI.displayTitle, icon: "display.2")
-                if !app.videoPhase.isIdle {
-                    Hint("切回「\(WorkspaceUI.windowsMode)」後即可調整解析度、更新率和編碼方式。")
+                if app.videoPhase == .active {
+                    Hint("延伸桌面使用中變更時，會先停止再以新設定重新開始。")
                 }
                 QualitySettings(app: app)
                 if app.peerPlatform == "macos" {
@@ -146,13 +146,14 @@ struct SettingsTab: View {
             Toggle(WorkspaceUI.acceleration, isOn: $app.acceleration).onChange(of: app.acceleration) { _ in
                 app.updateInputTuning()
             }
-            Picker("Windows 修飾鍵", selection: $app.windowsModifiers) {
+            Picker(
+                "Windows 修飾鍵", selection: Binding(get: { app.windowsModifiers }, set: { app.changeModifiers($0) })
+            ) {
                 ForEach(WindowsModifierMode.allCases, id: \.self) { mode in Text(mode.rawValue).tag(mode) }
-            }.disabled(app.controlling).onChange(of: app.windowsModifiers) { _ in app.updateInputTuning() }
+            }
             if app.windowsModifiers == .shared {
                 Hint("⌘C 與 Ctrl+C 都能複製").help("在 Windows 可用 ⌘C 或 Ctrl+C 複製，左 Option 是 Alt。回到 Mac 後維持原本快捷鍵。")
             }
-            if app.controlling { Hint("請先停止鍵鼠控制再變更修飾鍵。") }
             Toggle("Windows 的滑鼠和鍵盤也能操作這個游標", isOn: $app.sharedPeerInput)
                 .onChange(of: app.sharedPeerInput) { _ in app.saveConnectionSettings() }
             Hint("動哪一台的滑鼠就由哪一台接手").help(

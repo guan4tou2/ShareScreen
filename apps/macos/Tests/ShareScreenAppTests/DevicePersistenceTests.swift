@@ -29,6 +29,7 @@ final class DevicePersistenceTests: XCTestCase {
         XCTAssertEqual(restored.blocks[2].x, original[2].x)
         XCTAssertTrue(restored.blocks[2].dell)
         XCTAssertFalse(restored.blocks[1].dell)
+        XCTAssertTrue(restored.remoteLayoutRestored, "every screen matched its saved place")
     }
     func testNewPhysicalDisplayDoesNotInheritReusedGDIPosition() {
         let app = RemoteLayoutTests().makeState()
@@ -43,6 +44,7 @@ final class DevicePersistenceTests: XCTestCase {
         app.loadRemoteLayout()
         XCTAssertEqual(app.blocks[2].x, 200)
         XCTAssertNotEqual(app.blocks[2].x, original[2].x)
+        XCTAssertFalse(app.remoteLayoutRestored, "a new screen needs the person to place it")
     }
     func testConnectionOnlySettingsDoNotReportCorruptArrangement() throws {
         let store = ConfigStore(directory: NSTemporaryDirectory() + UUID().uuidString)

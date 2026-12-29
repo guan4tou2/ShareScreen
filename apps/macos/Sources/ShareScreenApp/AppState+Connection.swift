@@ -247,6 +247,15 @@ extension AppState {
                         layout.commit()
                         statusMessage = "已恢復原本的螢幕排列"
                         resumeAvailable = true
+                    } else if previousState != .connected, remoteLayoutRestored,
+                        Self.validationError(layout.working) == nil
+                    {
+                        // The same screens as last time (by stable id): use the saved arrangement
+                        // without asking for "套用" again.
+                        apply()
+                        if layout.working == layout.baseline {
+                            statusMessage = "螢幕與上次相同，已套用保存的排列"
+                        }
                     } else if previousState != .connected,
                         Self.appliesDefaultLayout(
                             saved: deviceProfiles[expectedFingerprint]?.layout, working: layout.working, demo: demoMode)
@@ -286,6 +295,7 @@ extension AppState {
                 streamRequest = nil
                 streamStarting = false
                 resumeWindowsControl = false
+        restartStreamAfterStop = false
                 videoPhase = .off
                 videoMessage = WorkspaceUI.windowsMode
                 deniedUntil[attemptedAddress] = Date().addingTimeInterval(30)
@@ -426,6 +436,7 @@ extension AppState {
         streamRequest = nil
         streamStarting = false
         resumeWindowsControl = false
+        restartStreamAfterStop = false
         videoPhase = .off
         videoMessage = WorkspaceUI.windowsMode
     }
@@ -630,6 +641,7 @@ extension AppState {
         streamRequest = nil
         streamStarting = false
         resumeWindowsControl = false
+        restartStreamAfterStop = false
         videoPhase = .off
         videoMessage = WorkspaceUI.windowsMode
         recoveryCandidates = Array(candidates.prefix(8))

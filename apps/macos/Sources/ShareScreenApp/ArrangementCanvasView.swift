@@ -292,7 +292,7 @@ struct ScreenInspector: View {
                 if app.remoteMonitors.contains(where: { $0.id == block.id }) {
                     Button(block.id == app.receiverMonitor ? "已是延伸目標" : "設為延伸目標") {
                         app.selectReceiver(block.id)
-                    }.disabled(block.id == app.receiverMonitor || !app.videoPhase.isIdle)
+                    }.disabled(block.id == app.receiverMonitor || !app.videoPhase.isSettled)
                     QualityQuickPicker(app: app, stream: app.stream)
                 }
             } else {
@@ -319,6 +319,9 @@ private struct QualityQuickPicker: View {
         ) {
             ForEach(QualityPreset.allCases) { Text($0.title).tag(Optional($0)) }
             if QualityPreset.matching(stream.profile) == nil { Text("自訂").tag(QualityPreset?.none) }
-        }.disabled(!stream.phase.isIdle).onChange(of: stream.profile) { _ in app.saveConnectionSettings() }
+        }.disabled(!stream.phase.isSettled).onChange(of: stream.profile) { _ in
+            app.saveConnectionSettings()
+            app.restartStreamIfLive()
+        }
     }
 }

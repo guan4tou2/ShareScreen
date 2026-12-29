@@ -272,6 +272,7 @@ extension AppState {
 
     /// Replace demo inventory with authenticated Windows monitors. Saved positions survive if IDs match.
     func loadRemoteLayout() {
+        remoteLayoutRestored = false
         guard connectionState == .connected, !remoteMonitors.isEmpty else {
             connectionMessage = "請先連線並取得對方螢幕資訊"
             return
@@ -314,6 +315,7 @@ extension AppState {
         }.map(\.element)
         let stableCounts = Dictionary(grouping: remoteMonitors.compactMap(\.stable_id), by: { $0 }).mapValues(\.count)
         var nextBindings: [String: String] = [:]
+        var restored = 0
         for monitor in ordered {
             guard (1...32768).contains(monitor.width), (1...32768).contains(monitor.height),
                 (-1_073_741_824...1_073_741_824).contains(monitor.x),
@@ -330,6 +332,7 @@ extension AppState {
             let reusedByOther = stable != nil && savedID == nil && displayBindings.values.contains(monitor.id)
             let prior = reusedByOther ? nil : current[savedID ?? monitor.id]
             if let stable { nextBindings[stable] = monitor.id }
+            if savedID != nil && prior != nil { restored += 1 }
             let base = Block(
                 id: monitor.id, name: monitor.name, x: nextX, y: right.y, width: width, height: height,
                 ppi: monitor.scale, dell: monitor.id == receiverMonitor)
@@ -346,6 +349,7 @@ extension AppState {
             layout.replaceWorking(json)
             demoMode = false
             displayBindings = nextBindings
+            remoteLayoutRestored = restored == remoteMonitors.count
             if let data = try? JSONEncoder().encode(Arrangement(blocks: defaults)),
                 let value = String(data: data, encoding: .utf8), Self.validationError(value) == nil
             {

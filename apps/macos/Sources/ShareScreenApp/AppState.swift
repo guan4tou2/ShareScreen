@@ -202,6 +202,10 @@ final class AppState: ObservableObject {
     @Published var rememberWorkspaceAccess = false
     var modePointer: ModePointer?
     var resumeWindowsControl = false
+    /// The extended desktop stops to take a new quality or receiving screen, then starts again.
+    var restartStreamAfterStop = false
+    /// The last remote layout put every remote screen where it was saved, matched by stable id.
+    var remoteLayoutRestored = false
     lazy var session = SessionBridge(directory: store.directory + "/identity")
     let input = RemoteInputController()
     var controlGeneration: UInt64 = 0

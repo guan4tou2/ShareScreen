@@ -107,6 +107,16 @@ extension AppState {
         fillConnectionSettings(&config)
         do { try store.save(config) } catch { alertMessage = "連線設定保存失敗：\(error)" }
     }
+    /// Held keys would come up as different keys under a new mapping, so control stops first
+    /// (every held key is released), the mapping changes, and control starts again.
+    func changeModifiers(_ mode: WindowsModifierMode) {
+        guard mode != windowsModifiers else { return }
+        let resume = controlling && connectionState == .connected
+        if resume { stopControl(preservingMode: true) }
+        windowsModifiers = mode
+        updateInputTuning()
+        if resume { startControl(activate: false) }
+    }
     func updateInputTuning() {
         let tuning = InputTuning(pointer: pointerGain, scroll: scrollGain)
         pointerGain = tuning.pointer
