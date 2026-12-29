@@ -1494,3 +1494,130 @@ mod profile_tests {
         assert!(validate_packet(&packet(19)[6..], true).is_err());
     }
 }
+
+/// Task 6.1: malformed video packets and SSVIDEO1 headers are refused without a panic and
+/// without allocating from an unchecked length.
+#[cfg(test)]
+mod malformed_tests {
+    use super::*;
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n.max(1) as u64) as usize
+        }
+    }
+    fn avc_idr() -> Vec<u8> {
+        let mut v = Vec::new();
+        for nal in [0x67u8, 0x68, 0x65] {
+            v.extend_from_slice(&[0, 0, 0, 1, nal, 1, 2, 3]);
+        }
+        v
+    }
+    fn hevc_idr() -> Vec<u8> {
+        let mut v = Vec::new();
+        for kind in [32u8, 33, 34, 19] {
+            v.extend_from_slice(&[0, 0, 0, 1, kind << 1, 1, 2, 3]);
+        }
+        v
+    }
+    fn header(stream: u64, id: u64, len: u32) -> Vec<u8> {
+        let mut h = MAGIC.to_vec();
+        h.extend_from_slice(&stream.to_le_bytes());
+        h.extend_from_slice(&id.to_le_bytes());
+        h.extend_from_slice(&len.to_le_bytes());
+        h
+    }
+
+    #[test]
+    fn truncated_and_mutated_access_units_never_panic() {
+        assert!(validate_packet(&avc_idr(), false).is_ok());
+        assert!(validate_packet(&hevc_idr(), true).is_ok());
+        let profiles = [STANDARD, (1920, 1080, 60, true), JPEG];
+        let mut rng = Rng(0x0015_51DE);
+        for round in 0..30_000 {
+            let mut data = if round % 2 == 0 {
+                avc_idr()
+            } else {
+                hevc_idr()
+            };
+            match round % 3 {
+                0 => data.truncate(rng.below(data.len())),
+                1 => {
+                    for _ in 0..1 + rng.below(3) {
+                        let at = rng.below(data.len());
+                        data[at] = rng.next() as u8;
+                    }
+                }
+                _ => {
+                    let n = rng.below(48);
+                    data = (0..n).map(|_| [0u8, 1, 0x65, 0x26][rng.below(4)]).collect();
+                }
+            }
+            let profile = profiles[rng.below(profiles.len())];
+            let _ = validate_packet(&data, profile.3);
+            let _ = validate_idr(&data);
+            let _ = check_frame(&data, profile);
+            let last = [0, 1, 41, u64::MAX - 1, u64::MAX][rng.below(5)];
+            let id = last.wrapping_add([0, 1, 2][rng.below(3)]);
+            let _ = check_sequence(&data, profile, rng.below(2) == 0, last, id);
+        }
+        // A start code with no NAL header after it.
+        assert!(check_sequence(&[0, 0, 0, 1], STANDARD, true, 1, 2).is_err());
+        assert!(check_sequence(&[0, 0, 0, 1, 0x40], (1920, 1080, 60, true), true, 1, 2).is_err());
+        // Forbidden-zero bit set.
+        assert!(check_sequence(&[0, 0, 0, 1, 0xE5, 1, 2], STANDARD, true, 0, 1).is_err());
+    }
+
+    #[test]
+    fn ordered_streams_refuse_gaps_replays_and_overflow() {
+        let predicted = [0, 0, 0, 1, 0x41, 1, 2, 3];
+        assert!(check_sequence(&avc_idr(), STANDARD, true, 0, 1).is_ok());
+        assert!(check_sequence(&predicted, STANDARD, true, 1, 2).is_ok());
+        for (last, id) in [(1, 1), (1, 3), (5, 4), (u64::MAX, 0), (u64::MAX, u64::MAX)] {
+            assert!(
+                check_sequence(&predicted, STANDARD, true, last, id).is_err(),
+                "{last} {id}"
+            );
+        }
+        // A predicted frame before any refresh, and a refresh missing its parameter sets.
+        assert!(check_sequence(&predicted, STANDARD, true, 0, 1).is_err());
+        assert!(check_sequence(&[0, 0, 0, 1, 0x65, 1, 2, 3], STANDARD, true, 0, 1).is_err());
+        // Oversized units are refused before they are walked.
+        let mut huge = vec![0u8; MAX_VIDEO + 1];
+        huge[..4].copy_from_slice(&[0, 0, 0, 1]);
+        assert!(check_sequence(&huge, STANDARD, true, 1, 2).is_err());
+        assert!(validate_packet(&huge, false).is_err() && validate_packet(&huge, true).is_err());
+    }
+
+    #[tokio::test]
+    async fn stream_headers_are_checked_before_the_body_is_allocated() {
+        let read = |bytes: Vec<u8>, last: u64| async move {
+            let mut reader = bytes.as_slice();
+            read_packet(&mut reader, 7, last, STANDARD, false).await
+        };
+        let body = avc_idr();
+        let mut ok = header(7, 1, body.len() as u32);
+        ok.extend_from_slice(&body);
+        assert_eq!(read(ok.clone(), 0).await.unwrap().unwrap().id, 1);
+        // End of stream marker.
+        assert!(read(header(7, 0, 0), 0).await.unwrap().is_none());
+        // Wrong magic, wrong stream, replayed or out-of-range ids, oversized lengths: no body read.
+        let mut wrong = ok.clone();
+        wrong[7] = b'2';
+        assert!(read(wrong, 0).await.is_err());
+        assert!(read(header(8, 1, 10), 0).await.is_err());
+        assert!(read(header(7, 1, 10), 1).await.is_err());
+        assert!(read(header(7, MAX_FRAME_ID + 1, 10), 0).await.is_err());
+        assert!(read(header(7, 2, u32::MAX), 1).await.is_err());
+        assert!(read(header(7, 2, MAX_VIDEO as u32 + 1), 1).await.is_err());
+        // A body shorter than its declared length, and a cut header.
+        assert!(read(ok[..ok.len() - 1].to_vec(), 0).await.is_err());
+        assert!(read(ok[..20].to_vec(), 0).await.is_err());
+    }
+}

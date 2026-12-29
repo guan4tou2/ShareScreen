@@ -66,7 +66,7 @@
   - [x] Task 5.2：狀態更新改由 Rust 事件推送（取代 1 秒輪詢）——已建置驗證，待實機：共享程序回報內容改變、程序結束與自動重啟時，Rust 呼叫 `ss_manager_notify()`，以 `PostMessageW(WM_APP+3)` 通知視窗；多執行緒同時通知會合併成一則訊息（主機測試 8 執行緒×1000 次只送出 1 則）。保底計時器平時 5 秒，只有配對碼顯示中、主控連線、切換角色或背景作業時維持 1 秒。Rust 端不直接操作 HWND。
   - [ ] Task 5.3：對齊新版雙主題色票、頂部緊急停止列、首頁瘦身與 `controller.cpp` 體驗統一——部分完成，已建置驗證，待實機：管理視窗跟隨 `AppsUseLightTheme` 並在 `WM_SETTINGCHANGE` 切換（4.1 已做，主題讀取移到 `manager_theme.hpp` 共用）；頂部「停止」按鈕在每頁都是紅色；側欄 3 頁（4.2）；分享確認的 `\\n` 誤寫已修正；傳送檔案改為先選檔，再以實際檔名與大小確認（拖放同樣）；控制視窗套用雙主題色票與深色標題列，右上新增「收合為右側邊緣（F8）」，Windows 拒絕前景切換時藍邊展開 2 秒顯示「點一下開始控制」。未做：首頁已配對裝置改為卡片（仍為下拉選單）。`check_distribution.py` 因 `dist/` 為舊封裝而失敗，於 6.3 重新封裝後驗證。
 - [ ] **Phase 6：SSDLC 安全測試、實機驗收清單重整與全量驗證**
-  - [ ] Task 6.1：補齊協定與影像封包 Fuzzing / 屬性測試，以及 C++ 原生測試編譯靜態檢查
+  - [x] Task 6.1：補齊協定與影像封包 Fuzzing / 屬性測試，以及 C++ 原生測試編譯靜態檢查——已完成：`sharescreen-protocol/tests/malformed.rs`（5 項）與 `video.rs` `malformed_tests`（3 項）以固定種子產生超長長度、截斷 NALU、非法 UTF-8、深層巢狀、極端解析度、亂序與溢位序號、SSVIDEO1 標頭等輸入，全數回傳錯誤且無 panic；`scripts/check_receiver_geometry.sh` 以 ASan＋UBSan 執行 7 個 C++ 主機測試。0.15 未新增相依套件，`deny.toml` 不需變更；本機未安裝 cargo-deny，由 CI 執行。`docs/THREAT_MODEL.md` 已同步 0.15 實作（該檔為未追蹤檔案，未納入提交）。
   - [ ] Task 6.2：精簡 `HARDWARE_ACCEPTANCE.md` 為常駐回歸矩陣並加入 0.15 畫質／延遲驗收項
   - [ ] Task 6.3：執行 `scripts/verify.sh` 與 `scripts/build_all.sh` 並更新文件
 
