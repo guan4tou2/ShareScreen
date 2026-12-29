@@ -71,6 +71,7 @@ int main(){
  auto click=[&](int id){SendMessageW(GetDlgItem(test,id),BM_CLICK,0,0);inspect();};
  check(text(badge)==L"未連線","idle badge");
  check(shown(out_peer)&&!shown(out_code)&&!shown(btn_start),"paired");
+ check(SendMessageW(out_peer,LB_GETCOUNT,0,0)==1&&SendMessageW(out_peer,LB_GETCURSEL,0,0)==0&&chosenPeer()==L"已配對裝置 1（01234567）","paired cards");
  check(!shown(out_ip)&&shown(manualAddress),"automatic first");
  click(53);check(shown(out_ip),"manual");
  SetWindowTextW(out_ip,L"169.254.1.1");

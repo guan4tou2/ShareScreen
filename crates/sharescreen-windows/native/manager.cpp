@@ -75,6 +75,7 @@ struct Placed{HWND c;int x,y,w,h,bottom,zone;};static std::vector<Placed> placem
 // page_title names the open page, like the Mac header; state_label below it says what the connection is doing.
 static HWND page_title,state_label,next_label,summary_label,btn_start,btn_stop,btn_refresh,startup,notice,hint_label,pair_title;
 static HWND peers,btn_revoke;
+static std::vector<std::pair<std::wstring,std::wstring>> outCards; // 首頁已配對裝置卡片：名稱、指紋前 8 碼
 static HWND pair_code_edit,btn_pair_show,btn_pair_enter,btn_pair_cancel,pair_peer_label,pair_status_label,pair_detail_label,pair_allow,pair_deny,diag_edit;
 static HWND details,btn_install,btn_uninstall,btn_close,btn_launch;
 static std::vector<HWND> quick_controls;
@@ -129,6 +130,18 @@ static bool copy(const std::wstring& s){
         if(!ok)GlobalFree(mem);
     }
     CloseClipboard();return ok;
+}
+// Cards fill the list's height and split its width between at most two.
+static void sizePeerCards(){
+    if(!out_peer)return;RECT box{};GetClientRect(out_peer,&box);
+    const int count=std::max(1,std::min(2,(int)outCards.size()));
+    SendMessageW(out_peer,LB_SETCOLUMNWIDTH,std::max<int>(1,box.right/count),0);
+    SendMessageW(out_peer,LB_SETITEMHEIGHT,0,std::max<int>(1,box.bottom));
+    InvalidateRect(out_peer,nullptr,TRUE);
+}
+static std::wstring chosenPeer(){
+    const int at=(int)SendMessageW(out_peer,LB_GETCURSEL,0,0);
+    return at>=0&&at<(int)outCards.size()?outCards[(size_t)at].first+L"（"+outCards[(size_t)at].second+L"）":L"";
 }
 static void rebuild_peers(int keep=-1){ // 下拉：快速檢視顯示短標籤，撤銷永遠用 peer_fps 的完整指紋
     SendMessageW(peers,CB_RESETCONTENT,0,0);int index=0,restore=0;
@@ -258,6 +271,28 @@ static void drawSidebarTab(const DRAWITEMSTRUCT& item){
  auto key=L"Ctrl＋"+std::to_wstring(sidebarSlot(int(item.CtlID))+1);
  DrawTextW(dc,key.c_str(),-1,&label,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
  if(item.itemState&ODS_FOCUS){RECT focus=item.rcItem;InflateRect(&focus,-S(3),-S(3));DrawFocusRect(dc,&focus);}
+ RestoreDC(dc,saved);
+}
+// One paired device on Home: a card with the name and the fingerprint start; the chosen one is tinted.
+static void drawPeerCard(const DRAWITEMSTRUCT& item){
+ if(item.itemID==(UINT)-1||item.itemID>=outCards.size())return;
+ auto dc=item.hDC;RECT rect=item.rcItem;int saved=SaveDC(dc);
+ FillRect(dc,&rect,panelBrush?panelBrush:GetSysColorBrush(COLOR_WINDOW));
+ const bool selected=item.itemState&ODS_SELECTED, disabled=item.itemState&ODS_DISABLED;
+ RECT card=rect;card.right-=S(4);
+ auto fill=CreateSolidBrush(selected?(systemContrast?accentColor:rgb24(palette->accentTint)):canvasColor);
+ auto edge=CreatePen(PS_SOLID,1,selected?accentColor:lineColor);
+ SelectObject(dc,fill);SelectObject(dc,edge);
+ RoundRect(dc,card.left,card.top,card.right,card.bottom,S(WorkspaceUI::radiusControl*2),S(WorkspaceUI::radiusControl*2));
+ RestoreDC(dc,saved);saved=SaveDC(dc);DeleteObject(fill);DeleteObject(edge);
+ SetBkMode(dc,TRANSPARENT);SelectObject(dc,font);
+ const auto& [name,id]=outCards[item.itemID];
+ RECT line=card;line.left+=S(12);line.right-=S(12);
+ SetTextColor(dc,systemContrast&&selected?GetSysColor(COLOR_HIGHLIGHTTEXT):disabled?mutedColor:selected?rgb24(palette->accentInk):inkColor);
+ DrawTextW(dc,name.c_str(),-1,&line,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);
+ SetTextColor(dc,mutedColor);
+ DrawTextW(dc,(selected?L"已選取  "+id:id).c_str(),-1,&line,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+ if(item.itemState&ODS_FOCUS){RECT focus=card;InflateRect(&focus,-S(3),-S(3));DrawFocusRect(dc,&focus);}
  RestoreDC(dc,saved);
 }
 // "控制其他電腦 | 接受控制": one segment of the switch at the top of Home, as on the Mac.
@@ -528,6 +563,7 @@ static void relayout(){
         }
         SetWindowPos(p.c,nullptr,x,y,width,height,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS);
     }
+    if(!setup)sizePeerCards();
     // Cuts changed without a redraw above: repaint the page and every control once.
     RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
 }
@@ -742,7 +778,7 @@ static void refresh(bool explicitReport=false){retime();auto status=call("{\"op\
         const bool outConnected=flag(status,"out_connected");
         const bool inputActive=flag(status,"input_active");
         auto next=receive_selected?sharescreen::receiverConnection(live,sharing&&!stopping,field(status,"pair_phase"),wide(field(status,"pair_peer")),inputActive)
-            :sharescreen::controllerConnection(hasPeers?text(out_peer):L"",paired,busy||waiting,outConnected);
+            :sharescreen::controllerConnection(hasPeers?chosenPeer():L"",paired,busy||waiting,outConnected);
         const int at=receive_selected?sharescreen::receiverStage(paired,live):sharescreen::controllerStage(paired,outConnected);
         if(next.peer!=link.peer||next.link!=link.link||next.label!=link.label||next.hint!=link.hint||at!=stageAt||linkReceiver!=receive_selected){
             link=next;stageAt=at;linkReceiver=receive_selected;
@@ -832,11 +868,12 @@ static void refresh(bool explicitReport=false){retime();auto status=call("{\"op\
     if(trusted+"\x1f"+trusted_names!=last_trusted){last_trusted=trusted+"\x1f"+trusted_names;
         peer_names.clear();for(size_t p=0;;){auto e=trusted_names.find('\n',p);peer_names.push_back(trusted_names.substr(p,e==std::string::npos?std::string::npos:e-p));if(e==std::string::npos)break;p=e+1;}int selected=(int)SendMessageW(peers,CB_GETCURSEL,0,0);std::string old=(selected>=0&&selected<(int)peer_fps.size())?peer_fps[(size_t)selected]:"";peer_fps.clear();size_t start=0;
         while(start<trusted.size()){auto end=trusted.find('\n',start);auto item=trusted.substr(start,end==std::string::npos?end:end-start);if(!item.empty())peer_fps.push_back(item);if(end==std::string::npos)break;start=end+1;}
-        SendMessageW(out_peer,CB_RESETCONTENT,0,0);
+        SendMessageW(out_peer,LB_RESETCONTENT,0,0);outCards.clear();
         auto chosen=field(status,"out_peer");int pick=0,index=0;
         for(const auto& fp:peer_fps){if(fp==chosen)pick=index;const auto name=(size_t)index<peer_names.size()?peer_names[(size_t)index]:std::string();index++;
-            SendMessageW(out_peer,CB_ADDSTRING,0,(LPARAM)wide((name.empty()?"已配對裝置 "+std::to_string(index):name)+"（"+fp.substr(0,8)+"）").c_str());}
-        SendMessageW(out_peer,CB_SETCURSEL,pick,0);
+            outCards.emplace_back(wide(name.empty()?"已配對裝置 "+std::to_string(index):name),wide(fp.substr(0,8)));
+            SendMessageW(out_peer,LB_ADDSTRING,0,(LPARAM)(outCards.back().first+L"（"+outCards.back().second+L"）").c_str());}
+        SendMessageW(out_peer,LB_SETCURSEL,pick,0);sizePeerCards();
         auto previous=std::find(peer_fps.begin(),peer_fps.end(),old);rebuild_peers(previous==peer_fps.end()?0:(int)(previous-peer_fps.begin()));
     }
     if(diag&&(explicitReport||(IsWindowVisible(window)&&!IsIconic(window)&&GetTickCount64()>=nextReport))){
@@ -1060,6 +1097,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         paintHero(mem,box);BitBlt(item.hDC,0,0,box.right,box.bottom,mem,0,0,SRCCOPY);
         SelectObject(mem,old);DeleteObject(bmp);DeleteDC(mem);return TRUE;
     }
+    if(msg==WM_MEASUREITEM&&!setup&&wp==97){reinterpret_cast<MEASUREITEMSTRUCT*>(lp)->itemHeight=S(40);return TRUE;}
+    if(msg==WM_DRAWITEM&&!setup&&wp==97){drawPeerCard(*reinterpret_cast<DRAWITEMSTRUCT*>(lp));return TRUE;}
     if(msg==WM_DRAWITEM&&!setup&&wp==37){preview::paint(*reinterpret_cast<DRAWITEMSTRUCT*>(lp));return TRUE;}
     if(msg==WM_DRAWITEM&&!setup&&drawWorkspaceButton(*reinterpret_cast<DRAWITEMSTRUCT*>(lp)))return TRUE;
     if(msg==WM_CREATE){diagnostic=0;settingsScroll=0;clippedControls.clear();heroAnimating=false;nextReport=0;reportText.clear();pairForm=false;hasPeers=false;canTransfer=false;receive_selected=false;can_send=false;session_busy=false;cancel_role();workspace_live=false;page=0;window=h;link={};stageAt=0;linkReceiver=false;
@@ -1166,7 +1205,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         out_code=control(L"EDIT",L"",0,180,254,300,32,0,WS_TABSTOP|ES_NUMBER);out_controls.push_back(out_code);SendMessageW(out_code,EM_SETLIMITTEXT,6,0);
         out_controls.push_back(control(L"BUTTON",WorkspaceUI::pairDevice,26,500,254,240,32,0,WS_TABSTOP));
         out_controls.push_back(control(L"STATIC",WorkspaceUI::pairedDevices,0,20,306,155,26,0));
-        out_peer=control(L"COMBOBOX",L"",0,180,301,300,170,0,CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL);out_controls.push_back(out_peer);
+        // 已配對裝置以一列卡片呈現（一張佔滿、兩張各半，更多時左右捲動）；選取的卡片是連線對象。
+        out_peer=control(L"LISTBOX",L"",97,180,301,300,40,0,LBS_OWNERDRAWFIXED|LBS_HASSTRINGS|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_MULTICOLUMN|WS_TABSTOP|WS_HSCROLL);out_controls.push_back(out_peer);
         out_controls.push_back(control(L"BUTTON",WorkspaceUI::connectDevice,27,500,298,240,34,0,WS_TABSTOP|BS_OWNERDRAW));
         out_info=control(L"STATIC",L"",0,20,352,720,46,0,SS_NOPREFIX);out_controls.push_back(out_info);
         // 已配對的裝置與移除（配對區塊收合時顯示）
@@ -1325,7 +1365,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         else if(id==14||id==15){if(shown_request.empty())return 0; // 只核准畫面上正在顯示的要求權杖，避免舊點擊核准較新的要求
             result(call(std::string(id==14?"{\"op\":\"pair_approve\"":"{\"op\":\"pair_reject\"")+",\"request_id\":"+quote(shown_request)+"}"));refresh();}
         else if(id==26||id==27){
-            int index=(int)SendMessageW(out_peer,CB_GETCURSEL,0,0);
+            int index=(int)SendMessageW(out_peer,LB_GETCURSEL,0,0);
             std::string fp=index>=0&&index<(int)peer_fps.size()?peer_fps[index]:"";
             auto ip=quote(IsWindowVisible(out_ip)?utf8(text(out_ip)):"");
             if(id==26){result(call("{\"op\":\"out_pair\",\"ip\":"+ip+",\"code\":"+quote(utf8(text(out_code)))+"}"));SetWindowTextW(out_code,L"");}
