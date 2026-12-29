@@ -14,6 +14,8 @@ struct WorkspaceView: View {
     @State private var tab = WorkspaceView.initialTab
     @State private var showPairing = false
     @State private var showDevices = false
+    /// Counts clicks on the status in the toolbar; each one scrolls Settings to Diagnostics.
+    @State private var revealDiagnostics = 0
     private let permissionTimer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -36,10 +38,24 @@ struct WorkspaceView: View {
                             ArrangementEditor(app: app)
                         }
                     case .settings:
-                        page(WorkspaceUI.settings) {
-                            SettingsTab(app: app)
-                            PageTitle(WorkspaceUI.diagnostics) { EmptyView() }.padding(.top, WorkspaceUI.sectionGap)
-                            AdvancedTab(app: app, pairAnother: startPairing) { openWindow(id: "connection-status") }
+                        ScrollViewReader { proxy in
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: WorkspaceUI.sectionGap) {
+                                    PageTitle(WorkspaceUI.settings) { EmptyView() }
+                                    SettingsTab(app: app)
+                                    PageTitle(WorkspaceUI.diagnostics) { EmptyView() }
+                                        .padding(.top, WorkspaceUI.sectionGap).id("diagnostics")
+                                    AdvancedTab(app: app, pairAnother: startPairing) {
+                                        openWindow(id: "connection-status")
+                                    }
+                                }.padding(20)
+                            }
+                            .onChange(of: revealDiagnostics) { _ in
+                                withAnimation { proxy.scrollTo("diagnostics", anchor: .top) }
+                            }
+                            .onAppear {
+                                if revealDiagnostics > 0 { proxy.scrollTo("diagnostics", anchor: .top) }
+                            }
                         }
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -91,12 +107,12 @@ struct WorkspaceView: View {
                 status: ReceiverHeader.label(host.phase),
                 tone: host.phase == "connected" ? .active : host.phase == "idle" ? .neutral : .busy,
                 stopLabel: host.phase == "idle" ? nil : WorkspaceUI.stopSharing, stop: { host.stop() }
-            ) { openWindow(id: "connection-status") }
+            ) { showDiagnostics() }
         } else {
             WorkspaceToolbar(
                 status: presentation.badge, tone: presentation.tone, stopLabel: app.remoteStopLabel,
                 stop: app.stopRemoteActivity
-            ) { openWindow(id: "connection-status") }
+            ) { showDiagnostics() }
         }
     }
 
@@ -208,6 +224,12 @@ struct WorkspaceView: View {
     }
 
     private func openArrangement() { tab = .displays }
+
+    /// The status in the toolbar opens the diagnostics in Settings, not a second window.
+    private func showDiagnostics() {
+        tab = .settings
+        revealDiagnostics += 1
+    }
 
     private func perform(_ issue: WorkspaceIssue) {
         switch issue.action {

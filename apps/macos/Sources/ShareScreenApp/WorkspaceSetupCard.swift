@@ -168,7 +168,7 @@ struct SetupCard: View {
             Spacer()
             Button("收起") { showDevices = false }
         }
-        Hint("探索結果只用來尋找位址，連線仍會核對已配對的身分。")
+        Hint("連線仍會核對配對身分").help("探索結果只用來尋找位址，連線仍會核對已配對的身分。")
     }
 }
 

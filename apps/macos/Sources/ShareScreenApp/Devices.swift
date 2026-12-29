@@ -157,7 +157,7 @@ struct DevicesTab: View {
                         .disabled(!available || !host.free)
                 }
             }
-            Hint("任一台電腦都可以顯示配對碼，在另一台輸入。配對後兩台互相信任，連線時再選擇由哪一台控制。")
+            Hint("在一台顯示配對碼，另一台輸入").help("任一台電腦都可以顯示配對碼，在另一台輸入。配對後兩台互相信任，連線時再選擇由哪一台控制。")
             if host.phase == "offering" {
                 GroupBox {
                     VStack(alignment: .leading, spacing: 8) {
@@ -201,7 +201,7 @@ struct DevicesTab: View {
                     }
                 }
             }
-            Hint("每次連線一台。選取後回首頁連線，將以配對身分檢查對方。")
+            Hint("每次連線一台").help("每次連線一台。選取後回首頁連線，將以配對身分檢查對方。")
         }
         .confirmationDialog(
             "移除這台電腦？", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),

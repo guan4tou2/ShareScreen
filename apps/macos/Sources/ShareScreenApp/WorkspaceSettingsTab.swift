@@ -51,7 +51,7 @@ struct SettingsTab: View {
                 isOn: Binding(get: { app.rememberWorkspaceAccess }, set: { app.setRememberedWorkspaceAccess($0) })
             )
             .disabled(app.expectedFingerprint.isEmpty)
-            Hint("只套用到目前選擇的已配對裝置。開始控制時自動允許；停止控制或斷線時暫停，下次開始控制再恢復。")
+            Hint("只套用到目前的裝置").help("只套用到目前選擇的已配對裝置。開始控制時自動允許；停止控制或斷線時暫停，下次開始控制再恢復。")
             Divider()
             Picker(
                 "連入控制",
@@ -77,7 +77,7 @@ struct SettingsTab: View {
                         app.restartStandby()
                     })
             ).disabled(app.standbyMode == .off)
-            Hint("沒有控制其他電腦時，已配對的電腦可以連入控制這台 Mac。未配對的電腦一律拒絕。")
+            Hint("未配對的電腦一律拒絕").help("沒有控制其他電腦時，已配對的電腦可以連入控制這台 Mac。未配對的電腦一律拒絕。")
             Toggle(
                 "狀態提示",
                 isOn: Binding(
@@ -87,7 +87,7 @@ struct SettingsTab: View {
                         app.saveConnectionSettings()
                     })
             )
-            Hint("鎖定游標、暫停、停止與延伸桌面開關時，在螢幕上方短暫顯示；游標回到 Mac 時標出落點。")
+            Hint("在螢幕上方短暫顯示狀態").help("鎖定游標、暫停、停止與延伸桌面開關時，在螢幕上方短暫顯示；游標回到 Mac 時標出落點。")
             LabeledContent("對方裝置名稱") {
                 TextField("這台裝置的名稱", text: $app.peerDisplayName)
                     .onChange(of: app.peerDisplayName) { value in
@@ -137,7 +137,7 @@ struct SettingsTab: View {
             Picker("Caps Lock／Fn 切換 Windows 中英文", selection: $app.inputMethodShortcut) {
                 ForEach(InputMethodShortcut.allCases) { Text($0.title).tag($0) }
             }.disabled(app.controlling).onChange(of: app.inputMethodShortcut) { _ in app.saveConnectionSettings() }
-            Hint("微軟注音使用 Shift。Fn 組合鍵與 Mac 本機輸入法維持原功能。")
+            Hint("微軟注音使用 Shift").help("微軟注音使用 Shift。Fn 組合鍵與 Mac 本機輸入法維持原功能。")
             Divider()
             SpeedControls(app: app)
             Toggle(WorkspaceUI.reverseScroll, isOn: $app.invertScroll).onChange(of: app.invertScroll) { _ in
@@ -150,19 +150,20 @@ struct SettingsTab: View {
                 ForEach(WindowsModifierMode.allCases, id: \.self) { mode in Text(mode.rawValue).tag(mode) }
             }.disabled(app.controlling).onChange(of: app.windowsModifiers) { _ in app.updateInputTuning() }
             if app.windowsModifiers == .shared {
-                Hint("在 Windows 可用 ⌘C 或 Ctrl+C 複製，左 Option 是 Alt。回到 Mac 後維持原本快捷鍵。")
+                Hint("⌘C 與 Ctrl+C 都能複製").help("在 Windows 可用 ⌘C 或 Ctrl+C 複製，左 Option 是 Alt。回到 Mac 後維持原本快捷鍵。")
             }
             if app.controlling { Hint("請先停止鍵鼠控制再變更修飾鍵。") }
             Toggle("Windows 的滑鼠和鍵盤也能操作這個游標", isOn: $app.sharedPeerInput)
                 .onChange(of: app.sharedPeerInput) { _ in app.saveConnectionSettings() }
-            Hint("鍵鼠控制期間，兩台電腦共用一個游標：動哪一台的滑鼠或觸控板，就由哪一台接手，可移到任一螢幕。Windows 鍵盤在游標位於 Mac 時輸入到 Mac。需要兩台都更新到支援的版本。")
+            Hint("動哪一台的滑鼠就由哪一台接手").help(
+                "鍵鼠控制期間，兩台電腦共用一個游標：動哪一台的滑鼠或觸控板，就由哪一台接手，可移到任一螢幕。Windows 鍵盤在游標位於 Mac 時輸入到 Mac。需要兩台都更新到支援的版本。")
             Divider()
             Toggle("游標在螢幕角落時不跨到對方", isOn: $app.edgeCrossing.corners)
             Toggle("Mac 上有全螢幕 App 時不跨到對方", isOn: $app.edgeCrossing.fullScreen)
             Picker("跨到對方時需按住", selection: $app.edgeCrossing.modifier) {
                 ForEach(EdgeCrossingGuard.Modifier.allCases) { Text($0.title).tag($0) }
             }
-            Hint("被擋下時，在邊緣連推兩次（半秒內）一樣會跨過去。控制期間按 Ctrl＋Option＋L 可把游標鎖在目前那台，再按一次解除。")
+            Hint("在邊緣連推兩次也能跨過去").help("被擋下時，在邊緣連推兩次（半秒內）一樣會跨過去。控制期間按 Ctrl＋Option＋L 可把游標鎖在目前那台，再按一次解除。")
         }
         .onChange(of: app.edgeCrossing) { _ in app.updateInputTuning() }
     }
@@ -181,7 +182,7 @@ struct SettingsTab: View {
                 capture: true)
             if !app.accessibilityGranted || !app.screenCaptureGranted {
                 DisclosureGroup("設定頁找不到 ShareScreen，或開關已開卻仍未授權？") {
-                    Hint("在對應的權限頁按「加入」，選擇目前的 ShareScreen 並開啟。若舊項目已開啟卻仍被拒絕，先移除舊項目再重新加入。")
+                    Hint("在權限頁加入 ShareScreen").help("在對應的權限頁按「加入」，選擇目前的 ShareScreen 並開啟。若舊項目已開啟卻仍被拒絕，先移除舊項目再重新加入。")
                     HStack {
                         Button("複製目前程式位置") {
                             NSPasteboard.general.clearContents()
@@ -224,7 +225,7 @@ struct SettingsTab: View {
                 InstallationContext.fixedLocation ? "已安裝在固定位置" : "目前從開發／暫存位置執行",
                 systemImage: InstallationContext.fixedLocation ? "checkmark.circle" : "folder.badge.questionmark")
             if !InstallationContext.fixedLocation {
-                Hint("建議把 ShareScreen 放進「應用程式」。更新會保留配對與排列。")
+                Hint("更新會保留配對與排列").help("建議把 ShareScreen 放進「應用程式」。更新會保留配對與排列。")
             }
             HStack {
                 Button("顯示目前 App") { InstallationContext.showCurrent() }
@@ -239,7 +240,7 @@ struct SettingsTab: View {
                     Button("顯示 Windows 安裝檔") { NSWorkspace.shared.activateFileViewerSelecting([installer]) }
                     Button("另存安裝檔到 USB／資料夾…") { InstallationContext.exportWindowsInstaller(installer) }
                 }
-                Hint("只在 Windows 缺少所需功能時更新。更新前先從 Windows 通知區結束舊程式；配對與排列會保留。")
+                Hint("缺少功能時才需要更新").help("只在 Windows 缺少所需功能時更新。更新前先從 Windows 通知區結束舊程式；配對與排列會保留。")
             }
         }
     }

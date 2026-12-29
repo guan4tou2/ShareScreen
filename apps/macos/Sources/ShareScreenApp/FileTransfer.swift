@@ -33,8 +33,16 @@ struct FileQueue: Decodable, Equatable {
         ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 }
+/// A file waiting for the person to confirm sending it.
+struct PendingSend: Equatable {
+    let url: URL
+    let peer: String?
+}
+
 struct FileTransferView: View {
     @ObservedObject var app: AppState
+    @State private var pending: PendingSend?
+    @State private var targeted = false
     private var ready: Bool {
         app.clipboardSync && app.clipboardSupported && app.connectionState == .connected
     }
@@ -42,9 +50,17 @@ struct FileTransferView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("檔案與圖片").font(.headline)
             VStack(alignment: .leading, spacing: 10) {
-                Hint("開啟共用剪貼簿後，拖入或選取一個檔案（最多 \(app.fileQueue.limit >> 20) MiB）。收到的檔案依序列出，另存或略過。")
-                if app.clipboardSync && app.connectionState == .connected {
-                    Hint(app.imageAgreement ? "PNG 圖片會隨剪貼簿同步（最多 4 MiB）。" : "正在與對方確認圖片同步…")
+                Hint("拖入或選取一個檔案傳給對方。")
+                    .help(
+                        "單檔最多 \(app.fileQueue.limit >> 20) MiB；收到的檔案依序列出，另存或略過。"
+                            + (app.imageAgreement ? "PNG 圖片隨剪貼簿同步，最多 4 MiB。" : ""))
+                if let pending {
+                    HStack {
+                        Text("傳送「\(pending.url.lastPathComponent)」？").lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button("取消") { self.pending = nil }.keyboardShortcut(.cancelAction)
+                        Button("傳送") { send(pending) }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    }
                 }
                 Button("選取檔案…") {
                     let panel = NSOpenPanel()
@@ -67,11 +83,19 @@ struct FileTransferView: View {
                     }
                 }
                 if !app.transferNotice.isEmpty { Text(app.transferNotice).font(.caption) }
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(8).dropDestination(for: URL.self) { items, _ in
-                guard ready, items.count == 1, let url = items.first, url.isFileURL else { return false }
-                confirm(url)
-                return true
-            }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                .background(
+                    RoundedRectangle(cornerRadius: WorkspaceUI.radiusControl)
+                        .strokeBorder(
+                            targeted ? Color.accentColor : .clear, style: StrokeStyle(lineWidth: 2, dash: [5]))
+                )
+                .dropDestination(for: URL.self) { items, _ in
+                    guard ready, items.count == 1, let url = items.first, url.isFileURL else { return false }
+                    confirm(url)
+                    return true
+                } isTargeted: {
+                    targeted = $0
+                }
         }
     }
     private func save(_ item: FileQueue.Item) {
@@ -85,15 +109,13 @@ struct FileTransferView: View {
         app.transferNotice = app.session.takeFile(item.id, to: url) ?? "已儲存"
         app.refreshFiles()
     }
+    /// Asks inline, without a modal alert: "傳送" is on the right and Return does not cancel.
     private func confirm(_ url: URL) {
-        let peer = app.routeFingerprint
-        let alert = NSAlert()
-        alert.messageText = "要傳送「" + url.lastPathComponent + "」給目前的裝置嗎？"
-        alert.informativeText = "接收方須自行另存，檔案不會寫入剪貼簿。"
-        alert.addButton(withTitle: "取消")
-        alert.addButton(withTitle: "傳送")
-        guard alert.runModal() == .alertSecondButtonReturn else { return }
-        guard let peer, peer == app.routeFingerprint else {
+        pending = PendingSend(url: url, peer: app.routeFingerprint)
+    }
+    private func send(_ item: PendingSend) {
+        pending = nil
+        guard let peer = item.peer, peer == app.routeFingerprint else {
             app.transferNotice = "連線裝置已變更，請重新確認"
             return
         }
@@ -101,6 +123,6 @@ struct FileTransferView: View {
             app.transferNotice = "請先連線並啟用共用剪貼簿"
             return
         }
-        app.transferNotice = app.session.sendFile(url) ?? "已排入傳送"
+        app.transferNotice = app.session.sendFile(item.url) ?? "已排入傳送"
     }
 }

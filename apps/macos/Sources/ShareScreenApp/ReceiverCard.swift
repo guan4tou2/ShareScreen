@@ -20,7 +20,11 @@ final class ReceiverState: ObservableObject {
         }
     }
     @Published var message = ""
-    @Published var code = ""
+    @Published var code = "" {
+        didSet { if code != oldValue { codeShownAt = code.isEmpty ? nil : Date() } }
+    }
+    /// When the current code appeared; codes last two minutes.
+    @Published var codeShownAt: Date?
     @Published var request = ""
     @Published var name = ""
     @Published var video = false
@@ -269,7 +273,6 @@ struct ReceiverCard: View {
     @ObservedObject var app: AppState
     @ObservedObject var host: ReceiverState
     @State private var confirm = false
-    @State private var revoke = false
     var body: some View {
         DashboardCard {
             HStack {
@@ -290,7 +293,7 @@ struct ReceiverCard: View {
                 if !host.peers.isEmpty {
                     Picker(WorkspaceUI.pairedDevices, selection: $host.selected) {
                         Text("選擇裝置").tag("")
-                        ForEach(host.peers, id: \.self) { Text("裝置 " + String($0.prefix(16))).tag($0) }
+                        ForEach(host.peers, id: \.self) { Text(app.deviceLabel($0)).tag($0) }
                     }
                     Toggle("本次也允許對方傳送畫面", isOn: $host.video)
                         .help("Mac 主控時顯示為這台 Mac 的延伸桌面，Windows 主控時顯示為分享畫面視窗")
@@ -299,14 +302,13 @@ struct ReceiverCard: View {
                             host.selected.isEmpty || host.address.isEmpty
                         )
                         .confirmationDialog("允許所選裝置操作主螢幕？", isPresented: $confirm, titleVisibility: .visible) {
+                            Button("取消", role: .cancel) {}
                             Button("僅允許本次") { host.begin(app, pair: false) }
                         } message: {
-                            Text((host.video ? "畫面與鍵鼠控制" : "僅鍵鼠控制，不接收畫面") + "，裝置 " + host.selected + "。允許後請勿開啟敏感資料。")
+                            Text(
+                                (host.video ? "畫面與鍵鼠控制" : "僅鍵鼠控制，不接收畫面") + "，" + app.deviceLabel(host.selected)
+                                    + "。允許後請勿開啟敏感資料。")
                         }
-                        Button("撤銷配對", role: .destructive) { revoke = true }.disabled(host.selected.isEmpty)
-                            .confirmationDialog("撤銷所選裝置的信任？", isPresented: $revoke, titleVisibility: .visible) {
-                                Button("撤銷", role: .destructive) { host.revoke(app) }
-                            }
                     }
                 }
                 Hint(host.peers.isEmpty ? "首次使用請顯示配對碼，讓對方輸入本機位址與配對碼。" : "選擇裝置並開始共享，對方必須在兩分鐘內連入。")
@@ -338,8 +340,24 @@ struct PairingCodeView: View {
     @ObservedObject var host: ReceiverState
     var body: some View {
         if !host.code.isEmpty && host.request.isEmpty {
-            Text(host.code).font(.system(.largeTitle, design: .monospaced))
-                .accessibilityLabel("配對碼 " + host.code.map(String.init).joined(separator: " "))
+            HStack(spacing: 12) {
+                Text(PairingCode.grouped(host.code)).font(.system(.largeTitle, design: .monospaced))
+                    .accessibilityLabel("配對碼 " + host.code.map(String.init).joined(separator: " "))
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(host.code, forType: .string)
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                }.buttonStyle(.borderless).help("複製配對碼").accessibilityLabel("複製配對碼")
+            }
+            if let shown = host.codeShownAt {
+                TimelineView(.periodic(from: shown, by: 1)) { context in
+                    let left = PairingCode.secondsLeft(shownAt: shown, now: context.date)
+                    ProgressView(value: Double(left), total: PairingCode.lifetime)
+                        .frame(maxWidth: 220)
+                        .accessibilityLabel("配對碼剩餘 \(left) 秒")
+                }
+            }
         }
         if !host.request.isEmpty {
             Text("「\(host.name)」要求配對").font(.headline)
@@ -383,5 +401,24 @@ struct StandbyBanner: View {
         let id = host.standbyRequest.lowercased()
         let name = id == app.expectedFingerprint ? app.peerDisplayName : app.deviceProfiles[id]?.name ?? ""
         return name.isEmpty ? "裝置 " + String(id.prefix(8)) : name
+    }
+}
+
+/// How the six-digit code is shown: "481 207", valid for two minutes.
+enum PairingCode {
+    static let lifetime: Double = 120
+    static func grouped(_ code: String) -> String {
+        code.count == 6 ? String(code.prefix(3)) + " " + String(code.suffix(3)) : code
+    }
+    static func secondsLeft(shownAt: Date, now: Date) -> Int {
+        max(0, Int((lifetime - now.timeIntervalSince(shownAt)).rounded(.up)))
+    }
+}
+
+extension AppState {
+    /// A paired device's saved name, otherwise the start of its fingerprint.
+    func deviceLabel(_ fingerprint: String) -> String {
+        if let name = deviceProfiles[fingerprint]?.name, !name.isEmpty { return name }
+        return "裝置 " + String(fingerprint.prefix(8))
     }
 }
