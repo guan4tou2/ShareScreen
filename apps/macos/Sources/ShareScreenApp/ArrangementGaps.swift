@@ -48,4 +48,18 @@ enum ArrangementGaps {
         }
         return result
     }
+    /// Where the two screens of a gap come closest, in arrangement points: the middle of the
+    /// space between their facing edges (or of their overlap along an axis).
+    static func midpoint(_ gap: Gap, in blocks: [AppState.Block]) -> CGPoint? {
+        guard let a = blocks.first(where: { $0.id == gap.firstID }),
+            let b = blocks.first(where: { $0.id == gap.secondID })
+        else { return nil }
+        func middle(_ aStart: Int64, _ aEnd: Int64, _ bStart: Int64, _ bEnd: Int64) -> Double {
+            if aEnd <= bStart { return Double(aEnd + bStart) / 2 }
+            if bEnd <= aStart { return Double(bEnd + aStart) / 2 }
+            return Double(max(aStart, bStart) + min(aEnd, bEnd)) / 2
+        }
+        return CGPoint(
+            x: middle(a.x, a.x + a.width, b.x, b.x + b.width), y: middle(a.y, a.y + a.height, b.y, b.y + b.height))
+    }
 }

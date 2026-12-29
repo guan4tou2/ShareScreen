@@ -126,6 +126,23 @@ struct ArrangeView: View {
                             )
                             .allowsHitTesting(false)
                         }
+                        // "貼齊此邊" beside the gap it closes; hidden while a screen is dragged.
+                        if preview == nil {
+                            ForEach(app.nearGaps) { gap in
+                                if let mid = ArrangementGaps.midpoint(gap, in: app.blocks) {
+                                    Button("貼齊此邊") { app.closeGap(gap) }
+                                        .controlSize(.small).buttonStyle(.borderedProminent)
+                                        .help(app.gapMessage(gap))
+                                        .accessibilityLabel("貼齊此邊：" + app.gapMessage(gap))
+                                        .position(
+                                            x: (mid.x - Double(b.minX) + 160) * scale,
+                                            y: (mid.y - Double(b.minY) + 160) * scale)
+                                }
+                            }
+                        }
+                        if app.controlling {
+                            CursorDot(app: app, origin: CGPoint(x: Double(b.minX), y: Double(b.minY)), scale: scale)
+                        }
                     }.frame(
                         width: max(geo.size.width, Double(b.maxX - b.minX + 320) * scale),
                         height: max(geo.size.height, Double(b.maxY - b.minY + 320) * scale), alignment: .topLeading
@@ -137,13 +154,8 @@ struct ArrangeView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(app.nearGaps) { gap in
-                            HStack(alignment: .center) {
-                                Label(app.gapMessage(gap), systemImage: "exclamationmark.triangle")
-                                    .font(.caption).foregroundStyle(.orange).fixedSize(
-                                        horizontal: false, vertical: true)
-                                Spacer()
-                                Button("貼齊此邊") { app.closeGap(gap) }
-                            }
+                            Label(app.gapMessage(gap), systemImage: "exclamationmark.triangle")
+                                .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                         }
                     }.padding(.horizontal, 16)
                 }.frame(maxHeight: min(96, CGFloat(app.nearGaps.count) * 44))
@@ -254,6 +266,24 @@ private struct ScreenFrame: View {
 }
 
 /// The computer mark in the corner and, while extending, the stream label.
+/// Where the pointer is while control runs. Only this dot redraws, five times a second; the
+/// pointer itself is read on the main thread, where the event tap moves it.
+private struct CursorDot: View {
+    let app: AppState
+    let origin: CGPoint
+    let scale: Double
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+            let point = app.input.point
+            Circle().fill(Color.accentColor.opacity(0.85)).frame(width: 10, height: 10)
+                .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 1.5))
+                .position(x: (point.x - origin.x + 160) * scale, y: (point.y - origin.y + 160) * scale)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 private struct ScreenBadges: View {
     @ObservedObject var app: AppState
     let block: AppState.Block

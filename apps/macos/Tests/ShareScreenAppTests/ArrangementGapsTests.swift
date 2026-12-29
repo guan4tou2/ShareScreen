@@ -49,4 +49,14 @@ final class ArrangementGapsTests: XCTestCase {
         adjusted[1].y = 1125
         XCTAssertTrue(ArrangementGaps.nearby(adjusted, anchor: "main").isEmpty)
     }
+    func testFloatingButtonSitsInTheMiddleOfTheGap() throws {
+        let gap = try XCTUnwrap(ArrangementGaps.nearby(blocks, anchor: "main").first)
+        let mid = try XCTUnwrap(ArrangementGaps.midpoint(gap, in: blocks))
+        // Between the Mac's right edge (2927) and Windows' left edge (2939), along their shared rows.
+        XCTAssertEqual(mid.x, 2933)
+        XCTAssertEqual(mid.y, 432)
+        let missing = ArrangementGaps.Gap(
+            id: "x", firstID: "main", secondID: "gone", movingID: "gone", distance: 1, dx: 0, dy: 0)
+        XCTAssertNil(ArrangementGaps.midpoint(missing, in: blocks))
+    }
 }
