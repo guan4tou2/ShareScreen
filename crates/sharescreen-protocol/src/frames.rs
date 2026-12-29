@@ -47,6 +47,9 @@ pub struct Envelope {
 
 /// A controller that handles `ControlMsg::AgentLocked` instead of a disconnect.
 pub const FEATURE_AGENT_LOCKED: &str = "agent-locked";
+/// The sender accepts files up to 256 MiB, streamed to disk (0.15). Without it a peer takes
+/// files up to 16 MiB. Both ends list it in their Hello.
+pub const FEATURE_LARGE_FILES: &str = "large-files";
 
 /// 控制訊息本體。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

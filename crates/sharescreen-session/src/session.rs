@@ -164,6 +164,8 @@ pub struct SessionInner {
     pub shared: crate::shared::Shared,
     /// Agent: the controller handles AgentLocked, so a lock pauses the session instead of ending it.
     pub peer_lock_aware: AtomicBool,
+    /// The peer's Hello lists `FEATURE_LARGE_FILES`.
+    pub peer_large_files: AtomicBool,
     /// Agent: this computer is locked. Controller: the agent said it is locked.
     pub agent_locked: AtomicBool,
     /// Peer OS from Hello ("macos" / "windows"); None for older peers.
@@ -235,6 +237,7 @@ impl SessionInner {
             update: Default::default(),
             shared: Default::default(),
             peer_lock_aware: AtomicBool::new(false),
+            peer_large_files: AtomicBool::new(false),
             agent_locked: AtomicBool::new(false),
             peer_platform: RwLock::new(None),
             peer_display_name: RwLock::new(None),
@@ -792,11 +795,13 @@ fn apply_payload(
             if !inner.clipboard.active(!role_client) || !crate::clipboard::modern(inner) {
                 return Ok(());
             }
-            if let Some(wire) = inner
-                .clipboard
-                .attachments
-                .accept(transfer, index, count, data)?
-            {
+            if let Some(wire) = inner.clipboard.attachments.accept(
+                transfer,
+                index,
+                count,
+                data,
+                inner.limits.clipboard.as_deref(),
+            )? {
                 if let Some(backend) = &inner.limits.clipboard {
                     backend.set_attachment(wire)
                 } else {

@@ -185,7 +185,8 @@ final class AppState: ObservableObject {
     /// An older peer (0.14) opened a clipboard-only connection: control and screens are not offered.
     var peerClipboardOnly: Bool { connectionState == .connected && sessionRoles?.textOnly == true }
     @Published var clipboardSupported = false
-    @Published var receivedFile: SharedFile?
+    /// Received files and progress, polled with the clipboard.
+    @Published var fileQueue = FileQueue()
     @Published var transferNotice = ""
     var clipboard = ClipboardSync()
     var clipboardAnnounced = false

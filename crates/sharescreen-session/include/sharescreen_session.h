@@ -142,6 +142,12 @@ void ss_cursor_sender_free(void *sender);
    free it with ss_session_string_free. Main-loop only. */
 int32_t ss_attachment_offer(ss_session_handle_t *handle,const char *wire);
 char *ss_attachment_take(ss_session_handle_t *handle);
+/* Files (0.15): sent from disk, received into a private temporary folder until saved.
+ * ss_file_offer and ss_file_take return NULL on success or an error message; free it with
+ * ss_session_string_free. ss_file_take discards the file when path is NULL. */
+char *ss_file_offer(ss_session_handle_t *handle,const char *path,const char *name);
+char *ss_files_json(ss_session_handle_t *handle);
+char *ss_file_take(ss_session_handle_t *handle,uint64_t id,const char *path);
 int32_t ss_image_sync(ss_session_handle_t *handle,int32_t enabled);
 int32_t ss_clipboard_enable(ss_session_handle_t *handle,int32_t enabled);
 int32_t ss_clipboard_offer(ss_session_handle_t *handle,const char *text);

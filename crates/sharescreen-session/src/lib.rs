@@ -20,6 +20,7 @@ pub mod clipboard;
 pub mod desk;
 pub mod error;
 pub mod ffi;
+pub mod files;
 pub mod framing;
 pub mod fsutil;
 pub mod host;

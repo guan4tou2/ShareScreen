@@ -1015,6 +1015,105 @@ pub unsafe extern "C" fn ss_attachment_take(handle: *mut SessionInner) -> *mut c
             .map_or(std::ptr::null_mut(), to_c)
     })
 }
+/// Queues the file at `path` under `name`. Returns null on success, or an error to free with
+/// `ss_string_free`.
+#[no_mangle]
+pub unsafe extern "C" fn ss_file_offer(
+    handle: *mut SessionInner,
+    path: *const c_char,
+    name: *const c_char,
+) -> *mut c_char {
+    guard(
+        || to_c("內部錯誤".into()),
+        || {
+            if handle.is_null() {
+                return to_c("未連線".into());
+            }
+            let (Some(path), Some(name)) = (opt_str(path), opt_str(name)) else {
+                return to_c("未選取檔案".into());
+            };
+            let inner = inner_of(handle);
+            if !inner.clipboard.active(false) || !crate::clipboard::modern(&inner) {
+                return to_c("請先連線並啟用共用剪貼簿".into());
+            }
+            let size = std::fs::symlink_metadata(path)
+                .map(|m| m.len())
+                .unwrap_or(0);
+            let limit = crate::clipboard::file_limit(&inner);
+            if size > limit {
+                return to_c(format!("對方只接受 {} MiB 內的檔案", limit >> 20));
+            }
+            match inner
+                .clipboard
+                .attachments
+                .offer_file(crate::files::Outgoing {
+                    path: path.into(),
+                    name: name.to_owned(),
+                }) {
+                Ok(()) => std::ptr::null_mut(),
+                Err(e) => to_c(e),
+            }
+        },
+    )
+}
+/// Received files, progress, the largest file the peer takes and the latest problem, as JSON
+/// `{"files":[{"id","name","size"}],"progress":{...},"limit":n,"notice":s|null}`.
+#[no_mangle]
+pub unsafe extern "C" fn ss_files_json(handle: *mut SessionInner) -> *mut c_char {
+    guard(std::ptr::null_mut, || {
+        if handle.is_null() {
+            return std::ptr::null_mut();
+        }
+        let inner = inner_of(handle);
+        let a = &inner.clipboard.attachments;
+        let files: Vec<_> = a
+            .files()
+            .into_iter()
+            .map(|f| serde_json::json!({"id": f.id, "name": f.display_name(), "size": f.size}))
+            .collect();
+        to_c(
+            serde_json::json!({
+                "files": files,
+                "progress": a.progress.json(),
+                "limit": crate::clipboard::file_limit(&inner),
+                "notice": a.take_notice(),
+            })
+            .to_string(),
+        )
+    })
+}
+/// Saves received file `id` to `path` (which must not exist), or discards it when `path` is
+/// null. Returns null on success, or an error to free with `ss_session_string_free`.
+#[no_mangle]
+pub unsafe extern "C" fn ss_file_take(
+    handle: *mut SessionInner,
+    id: u64,
+    path: *const c_char,
+) -> *mut c_char {
+    guard(
+        || to_c("內部錯誤".into()),
+        || {
+            if handle.is_null() {
+                return to_c("未連線".into());
+            }
+            let inner = inner_of(handle);
+            let Some(file) = inner.clipboard.attachments.take_file(id) else {
+                return to_c("檔案已不在佇列".into());
+            };
+            let Some(path) = opt_str(path) else {
+                file.discard();
+                return std::ptr::null_mut();
+            };
+            match file.save_to(std::path::Path::new(path)) {
+                Ok(()) => std::ptr::null_mut(),
+                Err(e) => {
+                    inner.clipboard.attachments.restore_file(file);
+                    to_c(e)
+                }
+            }
+        },
+    )
+}
 #[no_mangle]
 pub unsafe extern "C" fn ss_image_sync(handle: *mut SessionInner, enabled: i32) -> i32 {
     guard(

@@ -372,7 +372,7 @@ static bool settingsSlot(HWND c,int& x,int& y,int& w,int& h){
     if(c==sectionFiles)return at(SET_FILES+17,36,686,24);
     if(c==clipboard_note)return at(SET_FILES+52,36,680,26);
     if(c==transfer_state)return at(SET_FILES+88,36,680,42);
-    if(id==30||id==31)return at(SET_FILES+140,id==30?36:200,150,32);
+    if(id>=30&&id<=32)return at(SET_FILES+140,id==30?36:id==31?200:364,150,32);
     return false;
 }
 static bool isSetting(HWND c){int x=-1,y=0,w=-1,h=0;return settingsSlot(c,x,y,w,h);}
@@ -568,7 +568,7 @@ static void apply_view(){
     show(startup,settings);show(auto_update,settings);show(clipboard_note,settings);show(settings_help,settings);show(check_update,settings);
     const bool files=settings||(page==0&&canTransfer);
     show(transfer_state,files);
-    show(GetDlgItem(window,30),files);show(GetDlgItem(window,31),files);
+    show(GetDlgItem(window,30),files);show(GetDlgItem(window,31),files);show(GetDlgItem(window,32),files);
     relayout();InvalidateRect(window,nullptr,TRUE);
     updateAccessibility();
     updateAnimation();
@@ -588,6 +588,8 @@ static void enable_visual_styles(){
 }
 static NOTIFYICONDATAW tray={};
 static std::string transfer_token,workspace_token;
+// The latest file problem, kept on screen while a received file waits.
+static std::string last_file_notice;
 // Read-only view of the arrangement the controller set; editing happens on the controller.
 namespace preview {
 struct Screen{int x,y,w,h;std::wstring name;};
@@ -663,10 +665,15 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     transfer_token=",\"expected_session\":"+quote(field(status,"transfer_session"))+",\"expected_receipt\":"+quote(field(status,"transfer_receipt"));
     EnableWindow(GetDlgItem(window,30),flag(status,"transfer"));
     bool received=[&]{auto r=view(status).number("receipt");return !r.empty()&&r!="0";}();
-    EnableWindow(GetDlgItem(window,31),received);
-    auto file=field(status,"file_notice");
-    set(transfer_state,received?"已收到檔案，請按「另存檔案」並填寫檔名與副檔名。":(file.empty()?"可拖入單一檔案傳送（最多 16 MiB），請在兩端啟用共用剪貼簿。":file));
-    if(!file.empty()&&received)set(transfer_state,file+"：尚有檔案待另存");
+    EnableWindow(GetDlgItem(window,31),received);EnableWindow(GetDlgItem(window,32),received);
+    {
+        // Progress first, then the first received file, then the latest notice.
+        auto file=field(status,"file_notice"),progress=field(status,"file_progress"),label=field(status,"file_label");
+        if(!file.empty())last_file_notice=file;
+        if(!received&&progress.empty()&&file.empty()&&last_file_notice.empty())set(transfer_state,"可拖入單一檔案傳送（最多 256 MiB），請在兩端啟用共用剪貼簿。");
+        else set(transfer_state,!progress.empty()?progress:received?(last_file_notice.empty()?label:label+"："+last_file_notice):last_file_notice);
+        if(!received&&progress.empty())last_file_notice.clear();
+    }
     workspace_token=field(status,"workspace_token");
     bool live=sharing&&!stopping&&!workspace_token.empty();
     // Idle standby is not a session: the form for controlling another computer stays usable.
@@ -1134,6 +1141,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         startup=control(L"BUTTON",L"登入 Windows 後自動啟動（需先完成配對）",4,20,0,304,26,16,BS_AUTOCHECKBOX|WS_TABSTOP);
         control(L"BUTTON",L"傳送檔案",30,330,0,110,32,12,WS_TABSTOP);
         control(L"BUTTON",L"另存檔案",31,448,0,110,32,12,WS_TABSTOP);
+        control(L"BUTTON",L"略過",32,448,0,110,32,12,WS_TABSTOP);
         DragAcceptFiles(h,TRUE);
         control(L"BUTTON",WorkspaceUI::quitApp,11,570,0,170,32,12,WS_TABSTOP);
         applyPalette(h);
@@ -1258,9 +1266,10 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             change_role("{\"op\":\"start\"}");
             startNotice=true;
         }else if(id==2){cancel_role();startNotice=false;result(call("{\"op\":\"stop\"}"));}else if(id==3)refresh();
+        else if(id==32)result(call("{\"op\":\"file_skip\""+transfer_token+"}"));
         else if(id==30||id==31){
             auto token=transfer_token;
-            if(id==30&&MessageBoxW(h,L"要傳送一個檔案給目前連線的裝置嗎？（最多 16 MiB）",L"ShareScreen",MB_YESNO|MB_DEFBUTTON2)!=IDYES)return 0;
+            if(id==30&&MessageBoxW(h,L"要傳送一個檔案給目前連線的裝置嗎？（最多 256 MiB；對方為 0.14 時 16 MiB）",L"ShareScreen",MB_YESNO|MB_DEFBUTTON2)!=IDYES)return 0;
             auto dst=choose(id==31,true);
             if(!dst.empty())result(call(std::string(id==30?"{\"op\":\"file_send\",":"{\"op\":\"file_save\",")+"\"path\":"+quote(utf8(dst))+token+"}"));
         }

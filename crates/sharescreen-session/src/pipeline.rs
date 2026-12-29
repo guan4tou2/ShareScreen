@@ -76,7 +76,7 @@ pub async fn writer_loop<W>(
             _=transfer_tick.tick(),if attachment.is_none()=>{
                 attachment_epoch=inner.clipboard.send_epoch();
                 if inner.clipboard.active(agent)&&crate::clipboard::modern(&inner){
-                    attachment=inner.clipboard.attachments.start(inner.limits.clipboard.as_deref());
+                    attachment=inner.clipboard.attachments.start(inner.limits.clipboard.as_deref(),crate::clipboard::file_limit(&inner));
                 }
                 continue
             }

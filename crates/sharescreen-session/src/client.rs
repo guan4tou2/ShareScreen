@@ -148,7 +148,10 @@ async fn connect_flow(
         app_version: env!("SHARESCREEN_APP_VERSION").to_string(),
         platform: Some(sharescreen_protocol::frames::local_platform().into()),
         display_name: crate::peer_names::local(),
-        features: vec![sharescreen_protocol::frames::FEATURE_AGENT_LOCKED.into()],
+        features: vec![
+            sharescreen_protocol::frames::FEATURE_AGENT_LOCKED.into(),
+            sharescreen_protocol::frames::FEATURE_LARGE_FILES.into(),
+        ],
     })?;
     framing::write_all_with_timeout(&mut tls, &hello, inner.limits.write_timeout)
         .await
@@ -184,8 +187,15 @@ async fn connect_flow(
                 roles,
                 platform,
                 display_name,
+                features,
                 ..
             } if !got_hello => {
+                inner.peer_large_files.store(
+                    features
+                        .iter()
+                        .any(|f| f == sharescreen_protocol::frames::FEATURE_LARGE_FILES),
+                    std::sync::atomic::Ordering::SeqCst,
+                );
                 *inner.peer_app_version.write().unwrap() =
                     Some(app_version.chars().take(40).collect());
                 *inner.peer_platform.write().unwrap() =

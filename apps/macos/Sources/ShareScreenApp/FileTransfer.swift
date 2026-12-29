@@ -1,32 +1,36 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct SharedFile: Equatable {
-    static let limit = 16 * 1024 * 1024
-    let name: String
-    let bytes: Data
-    init?(name: String, bytes: Data) {
-        guard !name.isEmpty, name.utf8.count <= 1024, bytes.count <= Self.limit else { return nil }
-        self.name = name
-        self.bytes = bytes
+/// Files waiting on this Mac and transfer progress, from `ss_files_json` (0.15).
+struct FileQueue: Decodable, Equatable {
+    struct Item: Decodable, Equatable, Identifiable {
+        let id: UInt64
+        let name: String
+        let size: UInt64
     }
-    init?(wire: String) {
-        guard wire.utf8.count <= Self.limit * 4 / 3 + 1536 else { return nil }
-        let parts = wire.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
-        guard parts.count == 3, parts[0] == "ShareScreen-File/1", let raw = Data(base64Encoded: String(parts[1])),
-            let name = String(data: raw, encoding: .utf8), let bytes = Data(base64Encoded: String(parts[2]))
-        else { return nil }
-        self.init(name: name, bytes: bytes)
+    struct Progress: Decodable, Equatable {
+        var sent: UInt32 = 0
+        var send_total: UInt32 = 0
+        var received: UInt32 = 0
+        var receive_total: UInt32 = 0
     }
-    var wire: String {
-        "ShareScreen-File/1:" + Data(name.utf8).base64EncodedString() + ":" + bytes.base64EncodedString()
-    }
-    var displayName: String {
-        let safe = name.unicodeScalars.filter {
-            !CharacterSet.controlCharacters.contains($0) && !CharacterSet(charactersIn: "/:\\").contains($0)
-                && $0.properties.generalCategory != .format
+    var files: [Item] = []
+    var progress = Progress()
+    var limit: UInt64 = 16 << 20
+    var notice: String?
+
+    /// "傳送中 40%" or "接收中 12%" while a file moves.
+    var progressLabel: String? {
+        func part(_ done: UInt32, _ total: UInt32) -> UInt64? {
+            total != 0 && done < total ? UInt64(done) * 100 / UInt64(total) : nil
         }
-        return String(String.UnicodeScalarView(safe).prefix(100))
+        if let p = part(progress.received, progress.receive_total) { return "接收中 \(p)%" }
+        if let p = part(progress.sent, progress.send_total) { return "傳送中 \(p)%" }
+        return nil
+    }
+    var sending: Bool { progress.send_total != 0 && progress.sent < progress.send_total }
+    static func size(_ bytes: UInt64) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 }
 struct FileTransferView: View {
@@ -38,7 +42,7 @@ struct FileTransferView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("檔案與圖片").font(.headline)
             VStack(alignment: .leading, spacing: 10) {
-                Hint("開啟共用剪貼簿後，拖入或選取一個檔案（最多 16 MiB）。接收端只保留最新一份，另存後再傳下一份。")
+                Hint("開啟共用剪貼簿後，拖入或選取一個檔案（最多 \(app.fileQueue.limit >> 20) MiB）。收到的檔案依序列出，另存或略過。")
                 if app.clipboardSync && app.connectionState == .connected {
                     Hint(app.imageAgreement ? "PNG 圖片會隨剪貼簿同步（最多 4 MiB）。" : "正在與對方確認圖片同步…")
                 }
@@ -48,26 +52,17 @@ struct FileTransferView: View {
                     panel.allowsMultipleSelection = false
                     if panel.runModal() == .OK, let url = panel.url { confirm(url) }
                 }.disabled(!ready)
-                if let item = app.receivedFile {
+                if let progress = app.fileQueue.progressLabel {
+                    Text(progress).font(.callout).monospacedDigit()
+                }
+                ForEach(app.fileQueue.files) { item in
                     HStack {
-                        Text(item.displayName + "，" + String(item.bytes.count) + " B").lineLimit(1)
+                        Text(item.name + "，" + FileQueue.size(item.size)).lineLimit(1).truncationMode(.middle)
                         Spacer()
-                        Button("另存…") {
-                            let panel = NSSavePanel()
-                            panel.nameFieldStringValue = "ShareScreen.bin"
-                            if panel.runModal() == .OK, let url = panel.url {
-                                do {
-                                    try item.bytes.write(to: url, options: .withoutOverwriting)
-                                    if app.receivedFile == item {
-                                        app.receivedFile = nil
-                                        app.transferNotice = "已儲存"
-                                    }
-                                } catch { app.transferNotice = "未儲存，請使用新檔名或檢查資料夾權限。" }
-                            }
-                        }
-                        Button("捨棄") {
-                            app.receivedFile = nil
-                            app.transferNotice = ""
+                        Button("另存…") { save(item) }
+                        Button("略過") {
+                            app.transferNotice = app.session.takeFile(item.id, to: nil) ?? ""
+                            app.refreshFiles()
                         }
                     }
                 }
@@ -78,6 +73,17 @@ struct FileTransferView: View {
                 return true
             }
         }
+    }
+    private func save(_ item: FileQueue.Item) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = item.name
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if FileManager.default.fileExists(atPath: url.path) {
+            app.transferNotice = "請使用新檔名，不會覆寫既有檔案"
+            return
+        }
+        app.transferNotice = app.session.takeFile(item.id, to: url) ?? "已儲存"
+        app.refreshFiles()
     }
     private func confirm(_ url: URL) {
         let peer = app.routeFingerprint
@@ -91,30 +97,10 @@ struct FileTransferView: View {
             app.transferNotice = "連線裝置已變更，請重新確認"
             return
         }
-        do {
-            let attrs = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-            guard attrs.isRegularFile == true, attrs.isSymbolicLink != true,
-                (attrs.fileSize ?? Int.max) <= SharedFile.limit
-            else {
-                app.transferNotice = "只接受不超過 16 MiB 的一般檔案"
-                return
-            }
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-            let bytes = try handle.read(upToCount: SharedFile.limit + 1) ?? Data()
-            guard bytes.count == attrs.fileSize, let item = SharedFile(name: url.lastPathComponent, bytes: bytes) else {
-                app.transferNotice = "檔案已變更或過大"
-                return
-            }
-            send(item)
-        } catch { app.transferNotice = "無法讀取，請確認檔案權限。" }
-    }
-    private func send(_ item: SharedFile) {
         guard ready else {
             app.transferNotice = "請先連線並啟用共用剪貼簿"
             return
         }
-        app.transferNotice =
-            app.session.sendAttachment(item.wire) ? "已排入傳送，請在 Windows 按「另存檔案」並自行填入副檔名。" : "未排入傳送，請確認連線或上一個檔案是否仍在等候。"
+        app.transferNotice = app.session.sendFile(url) ?? "已排入傳送"
     }
 }

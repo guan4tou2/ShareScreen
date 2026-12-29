@@ -165,13 +165,22 @@ extension QualityTests {
         let c = LinkCandidate(address: "c", adapter: adapter)
         XCTAssertEqual(LinkCandidate.retryOrder([a, b, b, c], failed: "a", denied: ["c": .distantFuture]), [b, a])
     }
-    func testFileWire() {
-        let file = SharedFile(name: "x", bytes: Data("abc".utf8))
-        XCTAssertEqual(file?.wire, "ShareScreen-File/1:eA==:YWJj")
-        XCTAssertEqual(SharedFile(wire: "ShareScreen-File/1:eA==:YWJj"), file)
-        XCTAssertNil(SharedFile(wire: "ShareScreen-File/1:eA==:!"))
-        XCTAssertNil(SharedFile(name: "x", bytes: Data(count: SharedFile.limit + 1)))
-        XCTAssertEqual(SharedFile(name: "../a", bytes: Data())?.displayName, "..a")
+    func testFileQueueDecodesAndShowsProgress() throws {
+        let json = #"""
+            {"files":[{"id":3,"name":"報告.pdf","size":2048}],"progress":{"sent":4,"send_total":10,"received":0,"receive_total":0},"limit":268435456,"notice":"待收檔案已滿"}
+            """#
+        let queue = try JSONDecoder().decode(FileQueue.self, from: Data(json.utf8))
+        XCTAssertEqual(queue.files.first?.name, "報告.pdf")
+        XCTAssertEqual(queue.limit >> 20, 256)
+        XCTAssertEqual(queue.progressLabel, "傳送中 40%")
+        XCTAssertTrue(queue.sending)
+        XCTAssertEqual(queue.notice, "待收檔案已滿")
+        var done = queue
+        done.progress.sent = 10
+        XCTAssertNil(done.progressLabel, "a finished transfer shows nothing")
+        done.progress.received = 1
+        done.progress.receive_total = 4
+        XCTAssertEqual(done.progressLabel, "接收中 25%")
     }
 }
 

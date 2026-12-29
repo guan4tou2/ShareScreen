@@ -2,7 +2,8 @@
 mod common;
 use common::*;
 use sharescreen_session::{
-    clipboard::{set_enabled, ClipboardBackend},
+    clipboard::{file_limit, set_enabled, ClipboardBackend},
+    files::{Outgoing, ReceivedFile, LARGE_LIMIT},
     server::AgentServer,
     trust::TrustStore,
 };
@@ -14,11 +15,20 @@ use std::{
 #[derive(Default)]
 struct AgentClipboard {
     files: Mutex<Option<String>>,
+    disk_out: Mutex<Option<Outgoing>>,
+    disk_in: Mutex<Vec<ReceivedFile>>,
     out: Mutex<Option<String>>,
     copied: Mutex<Option<String>>,
     received: Mutex<Vec<String>>,
 }
 impl ClipboardBackend for AgentClipboard {
+    fn take_file(&self) -> Option<Outgoing> {
+        self.disk_out.lock().unwrap().take()
+    }
+    fn receive_file(&self, file: ReceivedFile) -> Result<(), ReceivedFile> {
+        self.disk_in.lock().unwrap().push(file);
+        Ok(())
+    }
     fn take_attachment(&self) -> Option<String> {
         self.out.lock().unwrap().take()
     }
@@ -194,22 +204,103 @@ async fn either_endpoint_can_limit_a_real_tls_session_to_text() {
     }
 }
 
+async fn eventually_for(seconds: u64, mut done: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(seconds), async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+fn sample(len: usize, seed: u8) -> Vec<u8> {
+    (0..len)
+        .map(|i| (i as u32).wrapping_mul(2654435761).to_le_bytes()[3] ^ seed)
+        .collect()
+}
+
+/// Task 3.2: files over 16 MiB stream from disk to a private temporary file, several in a
+/// row, both ways, beside text; switching sharing off removes what was not saved.
 #[tokio::test]
-async fn attachment_and_text_use_independent_slots() {
+async fn large_files_stream_both_ways_beside_text() {
+    let dir = std::env::temp_dir().join(format!("ss-large-files-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
     let agent = Arc::new(AgentClipboard::default());
     let (session, stop, task) = connect("attachment", false, false, Some(agent.clone())).await;
     assert!(set_enabled(&session, true));
-    let wire = format!("ShareScreen-File/1:eA==:{}", "YWJj".repeat(90000));
-    assert!(session.clipboard.attachments.offer(wire.clone()));
-    assert!(session.clipboard.offer("parallel"));
-    eventually(|| agent.files.lock().unwrap().is_some()).await;
-    assert_eq!(agent.files.lock().unwrap().take().unwrap(), wire);
+    assert_eq!(
+        file_limit(&session),
+        LARGE_LIMIT,
+        "both ends list large-files"
+    );
+    let big = sample(17 * 1024 * 1024 + 5, 1);
+    let mut sent = Vec::new();
+    for (index, bytes) in [big, sample(10, 2), Vec::new()].into_iter().enumerate() {
+        let path = dir.join(format!("out-{index}"));
+        std::fs::write(&path, &bytes).unwrap();
+        let name = format!("檔案 {index}.bin");
+        session
+            .clipboard
+            .attachments
+            .offer_file(Outgoing {
+                path,
+                name: name.clone(),
+            })
+            .unwrap();
+        if index == 0 {
+            assert!(session.clipboard.offer("parallel"));
+        }
+        eventually_for(60, || agent.disk_in.lock().unwrap().len() == index + 1).await;
+        sent.push((name, bytes));
+    }
     eventually(|| !agent.received.lock().unwrap().is_empty()).await;
     assert_eq!(agent.received.lock().unwrap()[0], "parallel");
-    *agent.out.lock().unwrap() = Some(wire.clone());
-    eventually(|| session.clipboard.attachments.take() == Some(wire.clone())).await;
+    for (file, (name, bytes)) in agent.disk_in.lock().unwrap().drain(..).zip(&sent) {
+        assert_eq!((&file.name, file.size), (name, bytes.len() as u64));
+        let target = dir.join(format!("saved-{}", file.id));
+        let _ = std::fs::remove_file(&target);
+        file.save_to(&target).unwrap();
+        assert_eq!(&std::fs::read(&target).unwrap(), bytes);
+    }
+    // The other way: into the controller's queue.
+    let back = dir.join("back");
+    std::fs::write(&back, sample(300_000, 3)).unwrap();
+    for name in ["a", "b"] {
+        *agent.disk_out.lock().unwrap() = Some(Outgoing {
+            path: back.clone(),
+            name: name.into(),
+        });
+        let want = if name == "a" { 1 } else { 2 };
+        eventually_for(30, || session.clipboard.attachments.files().len() == want).await;
+    }
+    let queued = session.clipboard.attachments.files();
+    assert_eq!(
+        queued.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+    let first = session
+        .clipboard
+        .attachments
+        .take_file(queued[0].id)
+        .unwrap();
+    let target = dir.join("from-agent");
+    let _ = std::fs::remove_file(&target);
+    first.save_to(&target).unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), sample(300_000, 3));
+    let left = queued[1].temp_path().to_owned();
+    assert!(left.exists());
     assert!(set_enabled(&session, false));
-    assert!(session.clipboard.attachments.start(None).is_none());
+    assert!(
+        !left.exists(),
+        "switching sharing off removes unsaved files"
+    );
+    assert!(session.clipboard.attachments.files().is_empty());
+    assert!(session
+        .clipboard
+        .attachments
+        .start(None, LARGE_LIMIT)
+        .is_none());
     stop.send(true).unwrap();
     let _ = task.await;
+    let _ = std::fs::remove_dir_all(&dir);
 }

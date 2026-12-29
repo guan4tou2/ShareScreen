@@ -300,3 +300,7 @@ Windows 主控在 Mac 同意後以 GDI 擷取所選螢幕，前後重新核對�
 - 影像：待機只接收鍵鼠。「連入時也接收畫面」開啟時才開檢視視窗。
 - 新裝置的 Windows 修飾鍵預設為共用模式（⌘ 與 Control 都可複製貼上），已儲存的裝置沿用原設定。
 - 「連線並控制」只在使用者按下後 15 秒內、排列與權限已就緒時開始控制；自動重連不會觸發。
+
+## 檔案傳輸（0.15）
+
+`sharescreen-session::files` 負責檔案。送出端只在傳送時從磁碟每次讀 6 KiB，編成與 0.14 相同的 `ShareScreen-File/1` 線路格式；接收端逐塊解碼，寫入程序專屬暫存資料夾（0700）內的 0600 檔案。完成的檔案排入 `Attachments` 佇列（最多 8 筆），Windows 由 `WindowsClipboard::receive_file` 接手並以 receipt 確認另存或略過，Mac 透過 `ss_files_json`、`ss_file_take` 操作。關閉共用剪貼簿、斷線或工作階段結束時刪除未另存的檔案。256 MiB 上限只在雙方 Hello 都列出 `large-files` 時使用，否則 16 MiB。

@@ -329,6 +329,12 @@ async fn handshake(
             .any(|f| f == sharescreen_protocol::frames::FEATURE_AGENT_LOCKED),
         Ordering::SeqCst,
     );
+    inner.peer_large_files.store(
+        features
+            .iter()
+            .any(|f| f == sharescreen_protocol::frames::FEATURE_LARGE_FILES),
+        Ordering::SeqCst,
+    );
     inner.hello_seen.store(true, Ordering::SeqCst);
     inner.mark_inbound();
     *inner.state.lock().unwrap() = Phase::Connected {
@@ -425,7 +431,7 @@ async fn handshake(
             app_version: env!("SHARESCREEN_APP_VERSION").into(),
             platform: Some(sharescreen_protocol::frames::local_platform().into()),
             display_name: crate::peer_names::local(),
-            features: Vec::new(),
+            features: vec![sharescreen_protocol::frames::FEATURE_LARGE_FILES.into()],
         },
         ControlMsg::Capabilities(caps),
     ] {

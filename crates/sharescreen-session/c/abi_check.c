@@ -30,7 +30,7 @@ const void* const ss_abi_check_symbols[] = {
     (const void*)&ss_prepare_profile,
     (const void*)&ss_stream_prepare,
     (const void*)&ss_stream_stop,
-    (const void*)&ss_attachment_offer,(const void*)&ss_attachment_take,(const void*)&ss_image_sync,
+    (const void*)&ss_attachment_offer,(const void*)&ss_attachment_take,(const void*)&ss_file_offer,(const void*)&ss_files_json,(const void*)&ss_file_take,(const void*)&ss_image_sync,
     (const void*)&ss_clipboard_enable,
     (const void*)&ss_clipboard_offer,
     (const void*)&ss_clipboard_take,

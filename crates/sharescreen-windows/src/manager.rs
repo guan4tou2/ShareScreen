@@ -184,8 +184,6 @@ fn stop() -> Result<(), String> {
     }
     Ok(())
 }
-/// Sharing always allows clipboard images: the controller's one clipboard switch decides.
-/// A start by a person (or at login) gives back the automatic restarts.
 fn worker_running(state: &State) -> bool {
     state
         .worker
@@ -200,6 +198,8 @@ fn standby_session(report: &Value) -> bool {
         .as_str()
         .is_some_and(|t| !t.is_empty())
 }
+/// Sharing always allows clipboard images: the controller's one clipboard switch decides.
+/// A start by a person (or at login) gives back the automatic restarts.
 fn start() -> Result<(), String> {
     STATE.get().unwrap().restarts.lock().unwrap().reset();
     launch()
@@ -422,7 +422,7 @@ fn action(value: Value) -> Result<Value, String> {
                 .map_err(|_| "無法送出要求")?;
             Ok(json!({"message":"已要求切換，請查看上方連線狀態。"}))
         }
-        "file_send" | "file_save" => {
+        "file_send" | "file_save" | "file_skip" => {
             let worker = state.worker.lock().map_err(|_| "無法確認共享狀態")?;
             let mut child = worker
                 .as_ref()
@@ -432,17 +432,22 @@ fn action(value: Value) -> Result<Value, String> {
                 .map_err(|_| "無法取得共享程序")?;
             let status = state.report.lock().map_err(|_| "無法確認連線")?;
             if status.0["transfer"] != true || status.1.elapsed() > Duration::from_secs(5) {
-                return Err("請確認兩端使用 0.14 並開啟共用剪貼簿".into());
+                return Err("請確認兩端使用 0.14 以後的版本並開啟共用剪貼簿".into());
             }
             if Some(text("expected_session")?.parse::<u64>().unwrap_or_default())
                 != status.0["session"].as_u64()
-                || (text("op")? == "file_save"
+                || (text("op")? != "file_send"
                     && Some(text("expected_receipt")?.parse::<u64>().unwrap_or_default())
                         != status.0["receipt"].as_u64())
             {
                 return Err("連線或收到的檔案已變更，請重新確認".into());
             }
-            let command = json!({"op":text("op")?,"path":text("path")?,"session":status.0["session"],"receipt":status.0["receipt"]});
+            let path = if text("op")? == "file_skip" {
+                String::new()
+            } else {
+                text("path")?.to_owned()
+            };
+            let command = json!({"op":text("op")?,"path":path,"session":status.0["session"],"receipt":status.0["receipt"]});
             drop(status);
             writeln!(child.stdin.as_mut().ok_or("未開始共享")?, "{command}")
                 .map_err(|_| "無法送出要求")?;

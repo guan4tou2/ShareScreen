@@ -287,6 +287,35 @@ final class SessionBridge {
         guard let handle else { return false }
         return wire.withCString { ss_attachment_offer(handle, $0) == 1 }
     }
+    /// Queues a file on disk. Nil on success, otherwise why not.
+    func sendFile(_ url: URL) -> String? {
+        guard let handle else { return "未連線" }
+        let error = url.path.withCString { path in
+            url.lastPathComponent.withCString { name in ss_file_offer(handle, path, name) }
+        }
+        guard let error else { return nil }
+        defer { ss_session_string_free(error) }
+        return String(cString: error)
+    }
+    /// Received files, progress and the latest problem.
+    func files() -> FileQueue? {
+        guard let handle, let pointer = ss_files_json(handle) else { return nil }
+        defer { ss_session_string_free(pointer) }
+        return try? JSONDecoder().decode(FileQueue.self, from: Data(String(cString: pointer).utf8))
+    }
+    /// Saves received file `id` to `url`, or discards it when `url` is nil. Nil on success.
+    func takeFile(_ id: UInt64, to url: URL?) -> String? {
+        guard let handle else { return "未連線" }
+        let error =
+            if let url {
+                url.path.withCString { ss_file_take(handle, id, $0) }
+            } else {
+                ss_file_take(handle, id, nil)
+            }
+        guard let error else { return nil }
+        defer { ss_session_string_free(error) }
+        return String(cString: error)
+    }
     func takeAttachment() -> String? {
         guard let handle, let ptr = ss_attachment_take(handle) else { return nil }
         return string(ptr)

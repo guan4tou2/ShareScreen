@@ -390,7 +390,7 @@ extension AppState {
         clearWorkspaceAccess()
         imagesRequested = false
         imageAgreement = false
-        receivedFile = nil
+        fileQueue = FileQueue()
         transferNotice = ""
         hostReceiver.stop()
         receiverVisible = false

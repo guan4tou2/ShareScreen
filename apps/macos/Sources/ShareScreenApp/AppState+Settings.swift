@@ -37,13 +37,23 @@ extension AppState {
         imagesRequested = false
         if !clipboardSync {
             imageAgreement = false
-            receivedFile = nil
+            fileQueue = FileQueue()
             transferNotice = ""
         }
         saveConnectionSettings()
         guard connectionState == .connected, clipboardSupported else { return }
         _ = session.clipboardEnable(clipboardSync)
         clipboard.reset()
+    }
+    /// Reads received files and progress; publishes only changes.
+    func refreshFiles() {
+        guard var next = session.files() else { return }
+        if let notice = next.notice { transferNotice = notice }
+        next.notice = nil
+        if fileQueue != next {
+            if next.files.count > fileQueue.files.count { transferNotice = "收到檔案，請確認來源再另存。" }
+            fileQueue = next
+        }
     }
     /// Runs with every status poll (five times a second while a session exists).
     func syncClipboard(_ snapshot: SessionSnapshot) {
@@ -75,14 +85,8 @@ extension AppState {
             session.requestImages(true)
         }
         if imageAgreement, let wire = clipboard.localPNG() { _ = session.sendAttachment(wire) }
-        if let wire = session.takeAttachment() {
-            if let file = SharedFile(wire: wire) {
-                receivedFile = file
-                transferNotice = "收到檔案，請確認來源再另存。"
-            } else if imageAgreement {
-                clipboard.applyPNG(wire)
-            }
-        }
+        if let wire = session.takeAttachment(), imageAgreement { clipboard.applyPNG(wire) }
+        refreshFiles()
         if let text = clipboard.localChange() { _ = session.clipboardOffer(text) }
         if let text = session.clipboardTake() {
             clipboard.apply(text)
