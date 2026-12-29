@@ -114,7 +114,8 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         var error = [CChar](repeating: 0, count: 256)
         guard
             let handle = ss_virtual_create(
-                UInt32(profile.width), UInt32(profile.height), UInt32(profile.fps), &id, &error, error.count)
+                UInt32(profile.width), UInt32(profile.pixelHeight), UInt32(profile.fps),
+                profile.usesHiDPI ? 1 : 0, &id, &error, error.count)
         else {
             throw StreamError.message("無法建立虛擬螢幕：" + String(cString: error))
         }
@@ -203,10 +204,13 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let config = SCStreamConfiguration()
         config.width = profile.width
-        config.height = profile.height
+        config.height = profile.pixelHeight
         // The virtual display already paces 60 Hz. A second interval gate can skip early refreshes.
         config.minimumFrameInterval = profile.fps == 60 ? .zero : CMTime(value: 1, timescale: Int32(profile.fps))
-        config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        // 0–255 keeps the darkest and brightest text steps a 16–235 picture merges.
+        config.pixelFormat =
+            profile.fullRange == true
+            ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.colorMatrix = kCVImageBufferYCbCrMatrix_ITU_R_709_2
         config.queueDepth = profile.fps == 60 ? 5 : 3
         config.showsCursor = capturesCursor
@@ -218,7 +222,7 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         var result: OSStatus = -1
         for lowLatency in [true, false] {
             result = VTCompressionSessionCreate(
-                allocator: kCFAllocatorDefault, width: Int32(profile.width), height: Int32(profile.height),
+                allocator: kCFAllocatorDefault, width: Int32(profile.width), height: Int32(profile.pixelHeight),
                 codecType: profile.hevc ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264,
                 encoderSpecification: [
                     kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: true,
@@ -371,7 +375,8 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             let raw = attachment.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
             let buffer = CMSampleBufferGetImageBuffer(sampleBuffer), encoder != nil
         else { return }
-        guard CVPixelBufferGetWidth(buffer) == profile.width, CVPixelBufferGetHeight(buffer) == profile.height else {
+        guard CVPixelBufferGetWidth(buffer) == profile.width, CVPixelBufferGetHeight(buffer) == profile.pixelHeight
+        else {
             fail("擷取影像尺寸與延伸桌面不符，已停止以避免縮放模糊", source: stream)
             return
         }
@@ -394,8 +399,11 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             tail = nil
         }
     }
+    /// One frame interval, at least 16 ms: long enough that a new capture usually supersedes the
+    /// flush, short enough that the last picture of a gesture is not held back 65 ms.
+    static func flushDelayMS(fps: Int) -> Int { max(16, 1000 / max(1, fps)) }
     private func flushOnIdle(revision: UInt64, generation: UInt, remaining: Int, attempts: Int) {
-        queue.asyncAfter(deadline: .now() + .milliseconds(65)) { [weak self] in
+        queue.asyncAfter(deadline: .now() + .milliseconds(Self.flushDelayMS(fps: profile.fps))) { [weak self] in
             guard let self, self.captureRevision == revision, self.currentEpoch() == generation, let tail = self.tail
             else { return }
             let sent = self.submitSurface(tail.buffer, time: tail.time, generation: generation)

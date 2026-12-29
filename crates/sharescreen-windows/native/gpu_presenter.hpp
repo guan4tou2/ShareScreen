@@ -100,8 +100,8 @@ class GpuPresenter {
         black.RGBA.A = 1.0f;
         context->VideoProcessorSetOutputBackgroundColor(processor.Get(), FALSE, &black);
         ColorSpace input{};
-        input.YCbCr_Matrix = 1; // BT.709, studio range NV12 from VideoToolbox.
-        input.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+        input.YCbCr_Matrix = 1; // BT.709 NV12 from VideoToolbox; 0-255 only when the sender said so.
+        input.Nominal_Range = full_range ? D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255 : D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
         context->VideoProcessorSetStreamColorSpace(processor.Get(), 0, &input);
         context->VideoProcessorSetStreamAutoProcessingMode(processor.Get(), 0, FALSE);
         ColorSpace output{};
@@ -148,6 +148,8 @@ class GpuPresenter {
     }
 
 public:
+    // The sender's picture uses 0-255 (0.15); set before initialize().
+    bool full_range = false;
     HRESULT initialize(UINT sw,UINT sh,UINT fps) {
         sourceWidth=sw;sourceHeight=sh;sourceFPS=fps;
         ComPtr<ID3D11DeviceContext> immediate;

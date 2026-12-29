@@ -75,6 +75,8 @@ Capabilities.fullscreen_receiver + codecs.h264 表示支援 M3；monitors 可帶
 
 0.15 起，影像接收端在 Capabilities 加上 `video`，宣告自己能解碼的格式：`codecs`（`jpeg`、`h264_intra`、`h264_inter`、`hevc_inter`、`hevc_444`）、`max_width`、`max_height`、`max_fps` 與 `color_ranges`（`studio`、`full`）。送出端只選接收端宣告的格式與上限，不再要求兩端版本相同；接收端收到 StreamPrepare 時也依自己宣告的能力再檢查一次，不支援就以錯誤拒絕。舊版接收端沒有這個欄位，送出端依版本推導：同版本沿用 0.14 的全部格式（Windows：獨立幀與低延遲 H.264、HEVC，最高 4K60；Mac：JPEG 與 1080p30 低延遲 H.264）；不同版本只用 0.14 本來就不檢查版本的格式（Windows：獨立幀 H.264；Mac：JPEG）。舊版接收端收到低延遲串流仍以 `stream version mismatch` 明確拒絕。
 
+`video.any_aspect`（0.15，預設 false，false 時不送出）表示接收端接受三種 16:9 尺寸以外的畫面：寬為 16 的倍數、高為 8 的倍數、兩邊介於 480 至 4096、像素數不超過 3840×2160。送出端只在接收端宣告時才依對方螢幕比例改變尺寸，否則維持 16:9。StreamPrepare 可帶 `color_range`（0.15）：`full` 表示 0–255；省略或 `studio` 表示 16–235。送出端只在接收端的 `color_ranges` 含 `full` 時才送 `full`；接收端未宣告卻收到 `full`，或收到未知值，都以錯誤拒絕。
+
 控制訊息：stream-prepare(stream_id,monitor)、stream-ready(stream_id,grant[,cursor_overlay])、stream-presented(stream_id,frame_id)、stream-commit、stream-committed、stream-stop、stream-stopped、stream-failed(stream_id,reason)。所有 Envelope session_id／generation 仍為控制 nonce；stream_id 為每次交易獨立非零 random ID。Late/cancelled ACK 忽略，不能復活交易；有效交易在首幀繪製前不得 commit。
 
 ### 游標疊加（0.8.0）
@@ -163,7 +165,7 @@ Agent（Windows）能共用剪貼簿時，在 Capabilities 加上 `clipboard_tex
 
 ## 0.13.0 相容欄位與小檔
 
-StreamPrepare 與 StreamReady 可帶 profile 四元組 [寬, 高, fps, hevc]。預設省略，等同 [1920,1080,30,false]。只接受 1920×1080、2560×1440、3840×2160 和 30/60 fps，回覆必須一致。HEVC Annex B 每包須含 VPS、SPS、PPS、IDR。獨立游標位置沿用 1920×1080 正規化座標。
+StreamPrepare 與 StreamReady 可帶 profile 四元組 [寬, 高, fps, hevc]。預設省略，等同 [1920,1080,30,false]。只接受 1920×1080、2560×1440、3840×2160（接收端宣告 `any_aspect` 時另含上述自由尺寸）和 30/60 fps，回覆必須一致。HEVC Annex B 每包須含 VPS、SPS、PPS、IDR。獨立游標位置沿用 1920×1080 正規化座標。
 
 手動小檔使用文字通道，格式為 ShareScreen-File/1:標準Base64檔名:標準Base64內容，檔名 UTF-8 最多 1024 bytes，資料最多 184320 bytes。名稱只供顯示，接收方決定新路徑。符合此格式的文字亦視為待另存資料。沿用剪貼簿最新值語意，無送達回執或續傳。
 

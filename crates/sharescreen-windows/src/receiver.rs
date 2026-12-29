@@ -12,6 +12,7 @@ unsafe extern "C" {
         sh: u32,
         fps: u32,
         hevc: i32,
+        full_range: i32,
         error: *mut std::ffi::c_char,
         capacity: usize,
     ) -> *mut std::ffi::c_void;
@@ -43,10 +44,26 @@ impl VideoBackend for NativeReceiver {
     fn prepare(&self, monitor: &MonitorInfo) -> Result<(), String> {
         self.prepare_profile(monitor, sharescreen_session::video::STANDARD)
     }
+    /// H.264 and HEVC as before, plus (0.15) a picture at the screen's own shape and in 0–255.
+    fn capabilities(&self) -> sharescreen_protocol::VideoCapabilities {
+        let mut caps =
+            sharescreen_protocol::VideoCapabilities::legacy(true, false).with_any_aspect();
+        caps.color_ranges
+            .push(sharescreen_protocol::frames::RANGE_FULL.into());
+        caps
+    }
     fn prepare_profile(
         &self,
         monitor: &MonitorInfo,
+        profile: sharescreen_session::video::Profile,
+    ) -> Result<(), String> {
+        self.prepare_stream(monitor, profile, false)
+    }
+    fn prepare_stream(
+        &self,
+        monitor: &MonitorInfo,
         (sw, sh, fps, hevc): sharescreen_session::video::Profile,
+        full_range: bool,
     ) -> Result<(), String> {
         let mut guard = self.0.lock().map_err(|_| "receiver lock poisoned")?;
         if let Some(handle) = guard.take() {
@@ -67,6 +84,7 @@ impl VideoBackend for NativeReceiver {
                 sh,
                 fps,
                 hevc as i32,
+                full_range as i32,
                 error.as_mut_ptr(),
                 error.len(),
             )

@@ -123,7 +123,7 @@ void ss_session_string_free(char* pointer);
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* codec flags: bit 0 HEVC, bit 1 negotiated ordered IP. */
+/* codec flags: bit 0 HEVC, bit 1 negotiated ordered IP, bit 2 0-255 color range (peer declared "full"). */
 char *ss_prepare_profile(ss_session_handle_t *handle,const char *monitor,unsigned width,unsigned height,unsigned fps,int hevc);
 char *ss_stream_prepare(ss_session_handle_t *handle, const char *monitor);
 char *ss_stream_stop(ss_session_handle_t *handle);

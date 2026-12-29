@@ -60,7 +60,11 @@ extension AppState {
         if !retrying {
             lastCodecFailure = nil
             codecFallbacks = streamProfile.normalized.limited(wireless: wirelessRoute)
-                .candidates(receiver: peerVideoCaps)
+                .candidates(
+                    receiver: peerVideoCaps,
+                    screen: remoteMonitors.first(where: { $0.id == receiverMonitor }).map {
+                        CGSize(width: Double($0.width), height: Double($0.height))
+                    })
             retryLocalEncoder = false
         }
         let profile = codecFallbacks.isEmpty ? displayStream.profile : codecFallbacks.removeFirst()
@@ -87,7 +91,7 @@ extension AppState {
                         VirtualDisplayPlacement.MacDisplay(block: $0, native: native.bounds)
                     }
                 },
-                size: CGSize(width: profile.width, height: profile.height))
+                size: profile.points)
         }
         do {
             if displayStream.displayID == 0 { try displayStream.create() }

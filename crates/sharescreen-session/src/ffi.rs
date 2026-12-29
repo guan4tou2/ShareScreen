@@ -556,11 +556,13 @@ pub unsafe extern "C" fn ss_prepare_profile(
         let Some(id) = opt_str(monitor) else {
             return fail("null-monitor");
         };
-        match crate::video::prepare_mode(
+        // Bit 0: HEVC. Bit 1: ordered (inter) frames. Bit 2: 0–255 color range.
+        match crate::video::prepare_stream(
             &inner_of(handle),
             id.into(),
             (width, height, fps, hevc & 1 != 0),
             hevc & 2 != 0,
+            hevc & 4 != 0,
         ) {
             Ok(id) => to_c(json!({"ok":true,"stream_id":id}).to_string()),
             Err(e) => fail(&e.to_string()),

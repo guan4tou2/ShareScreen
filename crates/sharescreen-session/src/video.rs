@@ -48,9 +48,11 @@ fn check_frame(bytes: &[u8], p: Profile) -> Result<(), String> {
     }
     Ok(())
 }
+/// A size and rate some receiver can take. Whether this receiver takes a size other than the
+/// three 16:9 ones depends on its declared `any_aspect`, checked with the codec.
 pub fn valid_profile((w, h, fps, hevc): Profile) -> bool {
-    (w, h, fps, hevc) == JPEG
-        || matches!((w, h), (1920, 1080) | (2560, 1440) | (3840, 2160)) && matches!(fps, 30 | 60)
+    use sharescreen_protocol::frames::{free_size, standard_size};
+    (w, h, fps, hevc) == JPEG || (standard_size(w, h) || free_size(w, h)) && matches!(fps, 30 | 60)
 }
 pub trait VideoBackend: Send + Sync + 'static {
     fn jpeg(&self) -> bool {
@@ -65,6 +67,19 @@ pub trait VideoBackend: Send + Sync + 'static {
             return Err("unsupported video profile".into());
         }
         self.prepare(monitor)
+    }
+    /// Like `prepare_profile`, for a picture in 0–255 when `full_range` (0.15). Only a receiver
+    /// that declares `full` in its capabilities is asked for it.
+    fn prepare_stream(
+        &self,
+        monitor: &MonitorInfo,
+        profile: Profile,
+        full_range: bool,
+    ) -> Result<(), String> {
+        if full_range {
+            return Err("full color range unsupported".into());
+        }
+        self.prepare_profile(monitor, profile)
     }
     fn prepare(&self, monitor: &MonitorInfo) -> Result<(), String>;
     fn accepts_next(&self) -> bool {
@@ -497,6 +512,16 @@ pub fn prepare_mode(
     profile: Profile,
     inter: bool,
 ) -> Result<u64, Error> {
+    prepare_stream(inner, monitor, profile, inter, false)
+}
+/// `full_range` asks for a 0–255 picture; only a peer that declared `full` gets it.
+pub fn prepare_stream(
+    inner: &Arc<SessionInner>,
+    monitor: String,
+    profile: Profile,
+    inter: bool,
+    full_range: bool,
+) -> Result<u64, Error> {
     if inter && profile == JPEG {
         return Err(Error::State("JPEG requires independent frames".into()));
     }
@@ -512,6 +537,16 @@ pub fn prepare_mode(
     }
     if !peer_allows(inner, profile, inter) {
         return Err(Error::State("peer cannot receive this video format".into()));
+    }
+    if full_range
+        && !inner
+            .peer_video_caps
+            .read()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|c| c.full_range())
+    {
+        return Err(Error::State("peer cannot receive full color range".into()));
     }
     let info = inner
         .monitors()
@@ -532,6 +567,7 @@ pub fn prepare_mode(
         profile: (profile != STANDARD).then_some(profile),
         stream_id: id,
         monitor,
+        color_range: full_range.then(|| sharescreen_protocol::frames::RANGE_FULL.to_string()),
     })?;
     Ok(id)
 }
@@ -543,6 +579,7 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
             stream_id,
             monitor,
             profile,
+            color_range,
         } if !client => {
             let Some(backend) = &inner.video.backend else {
                 return Err("video receiver unsupported".into());
@@ -556,6 +593,15 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
                 return Err("unsupported stream target geometry".into());
             }
             let spec = profile.unwrap_or(STANDARD);
+            let full_range = match color_range.as_deref() {
+                None | Some(sharescreen_protocol::frames::RANGE_STUDIO) => false,
+                Some(sharescreen_protocol::frames::RANGE_FULL)
+                    if backend.capabilities().full_range() =>
+                {
+                    true
+                }
+                Some(_) => return Err("stream color range unsupported".into()),
+            };
             // This receiver judges by what it decodes, not by the sender's release.
             if !backend
                 .capabilities()
@@ -570,7 +616,7 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
                 return Err("codec mismatch".into());
             }
             inner.video.begin_profile(monitor, stream_id, spec)?;
-            if let Err(e) = backend.prepare_profile(&info, spec) {
+            if let Err(e) = backend.prepare_stream(&info, spec, full_range) {
                 return stream_error(inner, stream_id, e);
             }
             let token = grant();
@@ -1339,7 +1385,10 @@ mod profile_tests {
     fn profiles_and_hevc_access_units() {
         assert!(valid_profile(STANDARD));
         assert!(valid_profile((3840, 2160, 60, true)));
-        assert!(!valid_profile((3840, 1080, 60, true)));
+        assert!(valid_profile((3840, 1080, 60, true)));
+        assert!(valid_profile((1920, 1200, 60, false)));
+        assert!(!valid_profile((5120, 1440, 60, true)));
+        assert!(!valid_profile((1918, 1080, 60, true)));
         assert!(!valid_profile((1920, 1080, 120, false)));
         let packet = |kind| {
             [32u8, 33, 34, kind]

@@ -161,6 +161,10 @@ pub enum ControlMsg {
         profile: Option<(u32, u32, u32, bool)>,
         stream_id: u64,
         monitor: String,
+        /// `full` when the picture uses 0–255 (0.15). Sent only to receivers that declared
+        /// `full` in their Capabilities; absent means 16–235.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color_range: Option<String>,
     },
     StreamReady {
         inter: bool,
@@ -421,6 +425,26 @@ pub struct VideoCapabilities {
     pub max_fps: u32,
     #[serde(default)]
     pub color_ranges: Vec<String>,
+    /// The receiver takes any size inside `max_width` × `max_height` (0.15), not only
+    /// 1920×1080, 2560×1440 and 3840×2160, so the picture can match a 16:10, ultrawide or
+    /// portrait screen. Sizes must still pass `free_size`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub any_aspect: bool,
+}
+
+/// The three 16:9 sizes every receiver takes.
+pub fn standard_size(width: u32, height: u32) -> bool {
+    matches!((width, height), (1920, 1080) | (2560, 1440) | (3840, 2160))
+}
+/// A size a receiver with `any_aspect` takes: width a multiple of 16 (decoders pad the width
+/// to 16 and a receiver checks it exactly), height a multiple of 8, both from 480 to 4096,
+/// and no more pixels than 3840 × 2160.
+pub fn free_size(width: u32, height: u32) -> bool {
+    (480..=4096).contains(&width)
+        && (480..=4096).contains(&height)
+        && width.is_multiple_of(16)
+        && height.is_multiple_of(8)
+        && u64::from(width) * u64::from(height) <= 3840 * 2160
 }
 
 impl VideoCapabilities {
@@ -431,7 +455,13 @@ impl VideoCapabilities {
             max_height: max.1,
             max_fps: max.2,
             color_ranges: ranges.iter().map(|r| r.to_string()).collect(),
+            any_aspect: false,
         }
+    }
+    /// The same list, also taking any size that passes `free_size`.
+    pub fn with_any_aspect(mut self) -> Self {
+        self.any_aspect = true;
+        self
     }
     pub fn supports(&self, codec: &str) -> bool {
         self.codecs.iter().any(|c| c == codec)
@@ -442,6 +472,7 @@ impl VideoCapabilities {
             && width <= self.max_width
             && height <= self.max_height
             && fps <= self.max_fps
+            && (standard_size(width, height) || self.any_aspect && free_size(width, height))
     }
     pub fn full_range(&self) -> bool {
         self.color_ranges.iter().any(|r| r == RANGE_FULL)
@@ -482,6 +513,7 @@ impl VideoCapabilities {
                 .filter(|r| other.color_ranges.contains(r))
                 .cloned()
                 .collect(),
+            any_aspect: self.any_aspect && other.any_aspect,
         }
     }
 }

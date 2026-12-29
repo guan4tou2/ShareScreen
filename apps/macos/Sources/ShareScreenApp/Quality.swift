@@ -9,18 +9,62 @@ struct StreamProfile: Codable, Equatable {
     var adaptive = true
     // nil migrates existing preferences to auto. Runtime profiles are always explicit.
     var inter: Bool?
+    /// The picture's pixel size when it follows the receiving screen's shape (0.15). Nil keeps
+    /// 16:9 at `height`, which stays the quality tier the person chose.
+    var frame: Frame?
+    /// The picture uses 0–255 instead of 16–235. Only for a receiver that declared `full`.
+    var fullRange: Bool?
+    /// Retina-style virtual display: the Mac sees half the pixels as points, so text keeps its
+    /// usual size on a 1440p or 4K receiver. A saved preference; applies from 1440p.
+    var hiDPI: Bool?
+    struct Frame: Codable, Equatable {
+        var width: Int
+        var height: Int
+    }
     /// The one format a macOS receiver decodes: 1080p30 H.264 with inter frames.
     static let macReceiver = Self(height: 1080, fps: 30, hevc: false, adaptive: true, inter: true)
 
     /// Formats to try in order, best first, each fitted to what the receiver declared. Empty
     /// when the receiver declared nothing (not connected, or no video receiver).
-    func candidates(receiver: PeerVideoCapabilities?) -> [Self] {
+    /// `screen` is the receiving screen in pixels: a receiver that takes any size gets a picture
+    /// of the same shape instead of 16:9 with black bars.
+    func candidates(receiver: PeerVideoCapabilities?, screen: CGSize? = nil) -> [Self] {
         guard let receiver else { return [] }
         var result: [Self] = []
         for profile in preferred() {
-            if let fitted = receiver.fitted(profile), !result.contains(fitted) { result.append(fitted) }
+            guard var fitted = receiver.fitted(profile) else { continue }
+            if let screen, receiver.any_aspect == true, let shaped = fitted.shaped(to: screen),
+                receiver.allows(shaped)
+            {
+                fitted = shaped
+            }
+            if receiver.color_ranges.contains("full") { fitted.fullRange = true }
+            if !result.contains(fitted) { result.append(fitted) }
         }
         return result
+    }
+    /// This tier with the screen's shape: the screen's own size when it has at most 1.4 times the
+    /// tier's 16:9 pixels, otherwise scaled down to the tier's pixel count. Width rounds down to
+    /// 16 and height to 8 (what decoders and receivers take). Nil for a 16:9 screen or one too
+    /// small or odd to use.
+    func shaped(to screen: CGSize) -> Self? {
+        let tierWidth = Double(height * 16 / 9)
+        let tierHeight = Double(height)
+        let w = Double(screen.width)
+        let h = Double(screen.height)
+        guard w >= 480, h >= 480, w.isFinite, h.isFinite, abs(w / h - 16.0 / 9.0) > 0.01 else { return nil }
+        let scale = w * h <= tierWidth * tierHeight * 1.4 ? 1 : (tierWidth * tierHeight / (w * h)).squareRoot()
+        var width = Int(w * scale) / 16 * 16
+        var pictureHeight = Int(h * scale) / 8 * 8
+        // Keep inside 4096 and 4K's pixel count, the receivers' limits.
+        while width > 4096 || pictureHeight > 4096 || width * pictureHeight > 3840 * 2160 {
+            width = Int(Double(width) * 0.98) / 16 * 16
+            pictureHeight = Int(Double(pictureHeight) * 0.98) / 8 * 8
+        }
+        guard width >= 480, pictureHeight >= 480 else { return nil }
+        var profile = self
+        profile.frame = Frame(width: width, height: pictureHeight)
+        return profile
     }
     /// The formats this choice allows, best first: HEVC, then H.264, then independent frames as
     /// the automatic fallback. Independent frames are no longer a choice of their own; a saved
@@ -37,10 +81,23 @@ struct StreamProfile: Codable, Equatable {
         return hevc || inter != true ? [high, avc, independent] : [avc, independent]
     }
     static let responsive = Self(height: 1080, fps: 60, hevc: false, adaptive: true)
+    /// The saved choice: a known tier and rate. Shape and color range are decided per stream.
     var normalized: Self {
-        [1080, 1440, 2160].contains(height) && [30, 60].contains(fps) ? self : Self()
+        guard [1080, 1440, 2160].contains(height) && [30, 60].contains(fps) else { return Self() }
+        var profile = self
+        profile.frame = nil
+        profile.fullRange = nil
+        return profile
     }
-    var width: Int { height * 16 / 9 }
+    /// Pixel size of the picture; `height` alone is the tier.
+    var width: Int { frame?.width ?? height * 16 / 9 }
+    var pixelHeight: Int { frame?.height ?? height }
+    /// HiDPI applies from 1440p; below that half the pixels would be too few points to work in.
+    var usesHiDPI: Bool { hiDPI == true && height >= 1440 }
+    /// The virtual display's size in points.
+    var points: CGSize {
+        usesHiDPI ? CGSize(width: width / 2, height: pixelHeight / 2) : CGSize(width: width, height: pixelHeight)
+    }
     /// Frames between forced key frames. Ordered (low-latency) streams run over TCP and lose no
     /// frames, so a key frame is needed only when a receiver resets its decoder. A receiver
     /// that asks for one then (Windows, after its GPU-to-software fallback) gets a key frame
@@ -54,9 +111,12 @@ struct StreamProfile: Codable, Equatable {
         guard wireless, height > 1080 else { return self }
         var profile = self
         profile.height = 1080
+        profile.frame = nil
         return profile
     }
-    var label: String { "\(height)p，\(fps) fps，\(hevc ? "HEVC" : "H.264")，\(inter == true ? "低延遲" : "獨立幀")" }
+    var label: String {
+        "\(frame.map { "\($0.width)×\($0.height)" } ?? "\(height)p")，\(fps) fps，\(hevc ? "HEVC" : "H.264")，\(inter == true ? "低延遲" : "獨立幀")"
+    }
     var bitrate: Int {
         if inter == true {
             let mbps = height == 2160 ? 48 : height == 1440 ? 26 : 16
@@ -75,19 +135,32 @@ struct PeerVideoCapabilities: Codable, Equatable {
     var max_height = 0
     var max_fps = 0
     var color_ranges: [String] = []
+    /// Takes any size inside the limits, not only the three 16:9 ones (0.15).
+    var any_aspect: Bool? = nil
 
+    static func standardSize(_ width: Int, _ height: Int) -> Bool {
+        [(1920, 1080), (2560, 1440), (3840, 2160)].contains { $0 == (width, height) }
+    }
+    /// Same rule as the session's `free_size`.
+    static func freeSize(_ width: Int, _ height: Int) -> Bool {
+        (480...4096).contains(width) && (480...4096).contains(height) && width % 16 == 0 && height % 8 == 0
+            && width * height <= 3840 * 2160
+    }
     static func codec(_ profile: StreamProfile) -> String {
         profile.inter == true ? (profile.hevc ? "hevc_inter" : "h264_inter") : "h264_intra"
     }
     func allows(_ profile: StreamProfile) -> Bool {
-        codecs.contains(Self.codec(profile)) && profile.width <= max_width && profile.height <= max_height
+        codecs.contains(Self.codec(profile)) && profile.width <= max_width && profile.pixelHeight <= max_height
             && profile.fps <= max_fps
+            && (Self.standardSize(profile.width, profile.pixelHeight)
+                || any_aspect == true && Self.freeSize(profile.width, profile.pixelHeight))
     }
     /// The profile itself when allowed; otherwise the same format at the largest size and rate
     /// the receiver takes; nil when it does not take the format at all.
     func fitted(_ profile: StreamProfile) -> StreamProfile? {
         if allows(profile) { return profile }
         var smaller = profile
+        smaller.frame = nil
         guard
             let height = [2160, 1440, 1080].first(where: {
                 $0 <= profile.height && $0 <= max_height && $0 * 16 / 9 <= max_width
@@ -175,6 +248,12 @@ struct QualitySettings: View {
                     Text("自動，優先 HEVC").tag(0)
                     Text("H.264 低延遲").tag(1)
                 }
+                Toggle(
+                    "HiDPI 文字",
+                    isOn: Binding(
+                        get: { stream.profile.hiDPI == true }, set: { stream.profile.hiDPI = $0 ? true : nil })
+                ).disabled(stream.profile.height < 1440)
+                Hint("1440p 與 4K 可用，文字維持一般大小。")
                 Toggle("依延遲與丟幀調整位元率", isOn: $stream.profile.adaptive)
                 Hint("只會使用對方能接收的格式。自動模式會在 HEVC 無法啟動時改用 H.264。")
                 Button("流暢捲動，1080p 60 fps") { stream.profile = .responsive }

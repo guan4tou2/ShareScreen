@@ -30,7 +30,7 @@ static uint64_t perf_us() {
     return (uint64_t)now.QuadPart/frequency*1000000 + (uint64_t)now.QuadPart%frequency*1000000/frequency;
 }
 struct Receiver {
-    UINT sw,sh,fps; bool hevc; LONGLONG frameDuration;
+    UINT sw,sh,fps; bool hevc,full_range; LONGLONG frameDuration;
     volatile LONG refs,closed,stopping;
     volatile LONG gpu_fallback;
     // A new decoder shows a picture only from the next key frame. Set when the decoder is
@@ -223,7 +223,6 @@ static HRESULT replace_decoder(Receiver *r) {
     InterlockedExchange(&r->refresh_wanted,1);
     return switch_to_software(r);
 }
-static uint8_t clamp(int v){return(uint8_t)(v<0?0:v>255?255:v);}
 static HRESULT convert(Receiver *r,IMFSample *sample,uint64_t frame_id) {
     const uint64_t started=perf_us();
     IMFMediaBuffer *buffer=nullptr;HRESULT hr=sample->ConvertToContiguousBuffer(&buffer);if(FAILED(hr))return hr;
@@ -233,10 +232,8 @@ static HRESULT convert(Receiver *r,IMFSample *sample,uint64_t frame_id) {
     if(length<need){buffer->Unlock();buffer->Release();return E_INVALIDARG;}
     uint8_t *rgb=(uint8_t*)malloc(r->sw*r->sh*4);if(!rgb){buffer->Unlock();buffer->Release();return E_OUTOFMEMORY;}
     for(uint32_t y=0;y<r->sh;y++) for(uint32_t x=0;x<r->sw;x++) {
-        int l=data[(size_t)y*r->pitch+x]-16;
         const BYTE *uv=data+(size_t)r->pitch*r->output_h+(size_t)(y/2)*r->pitch+(x&~1u);
-        int u=uv[0]-128,v=uv[1]-128;size_t i=((size_t)y*r->sw+x)*4;
-        rgb[i]=clamp((298*l+541*u+128)>>8);rgb[i+1]=clamp((298*l-55*u-136*v+128)>>8);rgb[i+2]=clamp((298*l+459*v+128)>>8);rgb[i+3]=255;
+        sharescreen::yuv_to_bgra(data[(size_t)y*r->pitch+x],uv[0],uv[1],r->full_range,rgb+((size_t)y*r->sw+x)*4);
     }
     buffer->Unlock();buffer->Release();
     // Hand over to the window thread; an unconsumed older frame is replaced.
@@ -350,7 +347,7 @@ static LRESULT CALLBACK wndproc(HWND window,UINT msg,WPARAM w,LPARAM l) {
             // Repaint only where the cursor was and where it is now.
             InterlockedExchange(&r->cursor_posted,0);
             RECT client;GetClientRect(window,&client);
-            const auto content=sharescreen::aspect_fit(client.right-client.left,client.bottom-client.top);
+            const auto content=sharescreen::aspect_fit(client.right-client.left,client.bottom-client.top,(int)r->sw,(int)r->sh);
             EnterCriticalSection(&r->lock);
             const bool visible=r->cursor_visible;
             const auto full=sharescreen::cursor_rect(content,r->cursor_x,r->cursor_y,r->cursor_width,r->cursor_height,r->cursor_hot_x,r->cursor_hot_y);
@@ -368,7 +365,7 @@ static LRESULT CALLBACK wndproc(HWND window,UINT msg,WPARAM w,LPARAM l) {
             PAINTSTRUCT paint;HDC dc=BeginPaint(window,&paint);RECT client;GetClientRect(window,&client);
             const int width=client.right-client.left,height=client.bottom-client.top;
             if(width<=0||height<=0){EndPaint(window,&paint);return 0;}
-            const auto content=sharescreen::aspect_fit(width,height);
+            const auto content=sharescreen::aspect_fit(width,height,(int)r->sw,(int)r->sh) /* the picture's own shape (0.15: may differ from 16:9) */;
             if(r->gpu&&r->sample) {
                 uint8_t picture[sizeof(r->cursor_pixels)];
                 EnterCriticalSection(&r->lock);
@@ -510,6 +507,7 @@ static DWORD WINAPI worker(void *data) {
         wchar_t software[2]{};
         const bool force_software=GetEnvironmentVariableW(L"SHARESCREEN_SOFTWARE_VIDEO",software,2)==1&&software[0]==L'1';
         auto gpu=std::unique_ptr<GpuPresenter>(force_software?nullptr:new(std::nothrow) GpuPresenter);
+        if(gpu)gpu->full_range=r->full_range;
         if(gpu&&SUCCEEDED(gpu->initialize(r->sw,r->sh,r->fps))) {
             hr=initialize(r,gpu->device_manager());
             if(SUCCEEDED(hr))r->gpu=gpu.release();
@@ -559,11 +557,11 @@ static DWORD WINAPI worker(void *data) {
     if(joined&&r->decoder)r->decoder->Release();
     if(joined&&SUCCEEDED(start))MFShutdown();if(SUCCEEDED(com))CoUninitialize();SetEvent(r->done);release(r);return 0;
 }
-extern "C" void *ss_receiver_open(int x,int y,int width,int height,UINT sw,UINT sh,UINT fps,int hevc,char *error,size_t capacity) {
-    if(!((sw==1920&&sh==1080)||(sw==2560&&sh==1440)||(sw==3840&&sh==2160))||(fps!=30&&fps!=60))return nullptr;
+extern "C" void *ss_receiver_open(int x,int y,int width,int height,UINT sw,UINT sh,UINT fps,int hevc,int full_range,char *error,size_t capacity) {
+    if(!sharescreen::receivable_size(sw,sh)||(fps!=30&&fps!=60)){snprintf(error,capacity,"Unsupported stream size");return nullptr;}
     if(!sharescreen::backing_store_fits(width,height)||x>INT_MAX-width||y>INT_MAX-height){snprintf(error,capacity,"Invalid receiver target geometry or backing-store size");return nullptr;}
     Receiver *r=(Receiver*)calloc(1,sizeof(Receiver));if(!r)return nullptr;
-    r->sw=sw;r->sh=sh;r->fps=fps;r->frameDuration=10000000/fps;r->hevc=hevc!=0;
+    r->sw=sw;r->sh=sh;r->fps=fps;r->frameDuration=10000000/fps;r->hevc=hevc!=0;r->full_range=full_range!=0;
     r->perf_start=GetTickCount64();r->client_width=width;r->client_height=height;
     r->refs=2;r->ready=CreateEventW(nullptr,TRUE,FALSE,nullptr);r->done=CreateEventW(nullptr,TRUE,FALSE,nullptr);
     r->packet=CreateEventW(nullptr,FALSE,FALSE,nullptr);

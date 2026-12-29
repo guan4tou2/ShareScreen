@@ -597,3 +597,62 @@ fn hello_display_name_is_optional_and_filtered() {
         MAX_DISPLAY_NAME
     );
 }
+
+#[test]
+fn any_aspect_sizes_need_the_declaration_and_stay_inside_the_limits() {
+    use sharescreen_protocol::frames::*;
+    let old = VideoCapabilities::new(&[VIDEO_H264_INTER], (3840, 2160, 60), &[RANGE_STUDIO]);
+    assert!(old.allows(VIDEO_H264_INTER, 2560, 1440, 60));
+    assert!(!old.allows(VIDEO_H264_INTER, 1920, 1200, 60));
+    let new = old.clone().with_any_aspect();
+    for (w, h) in [
+        (1920, 1200),
+        (2560, 1080),
+        (1072, 1920),
+        (3440, 1440),
+        (1920, 1080),
+    ] {
+        assert!(new.allows(VIDEO_H264_INTER, w, h, 60), "{w}x{h}");
+    }
+    // Over the box, height not a multiple of 8, too small, too many pixels, or width not a
+    // multiple of 16.
+    for (w, h) in [
+        (4096, 2160),
+        (1920, 1201),
+        (472, 1080),
+        (3840, 2168),
+        (1080, 1920),
+    ] {
+        assert!(!new.allows(VIDEO_H264_INTER, w, h, 60), "{w}x{h}");
+    }
+    assert!(!free_size(4096, 4096));
+    // Both ends must declare it; a 0.14 receiver's JSON has no field and means false.
+    assert!(!new.intersect(&old).any_aspect);
+    assert!(new.intersect(&new).any_aspect);
+    let parsed: VideoCapabilities = serde_json::from_str(r#"{"codecs":["h264_inter"]}"#).unwrap();
+    assert!(!parsed.any_aspect);
+    assert!(!serde_json::to_string(&old).unwrap().contains("any_aspect"));
+}
+
+#[test]
+fn stream_prepare_color_range_is_optional() {
+    let old = r#"{"type":"stream-prepare","body":{"inter":true,"stream_id":1,"monitor":"m"}}"#;
+    let msg: ControlMsg = serde_json::from_str(old).unwrap();
+    assert!(matches!(
+        msg,
+        ControlMsg::StreamPrepare {
+            color_range: None,
+            ..
+        }
+    ));
+    let full = ControlMsg::StreamPrepare {
+        inter: true,
+        profile: None,
+        stream_id: 1,
+        monitor: "m".into(),
+        color_range: Some("full".into()),
+    };
+    assert!(serde_json::to_string(&full)
+        .unwrap()
+        .contains(r#""color_range":"full""#));
+}

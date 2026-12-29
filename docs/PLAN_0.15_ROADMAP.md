@@ -47,7 +47,7 @@
   - [x] Task 1.5：重連改採 Happy Eyeballs 平行探測（有線優先搶跑）與對端裝置名稱同步（已建置驗證，待實機）
 - [ ] **Phase 2：影像畫質、編碼與低延遲速度升級**
   - [x] Task 2.1：Mac 零拷貝 Annex-B 轉換 + `VTCompressionSession` 參數與長 GOP 優化（已建置驗證，待實機；長 GOP 沿用 1f1dbd3：可要求 IDR 的接收端 20 秒、不能要求的維持 2 秒）
-  - [ ] Task 2.2：文字清晰度升級（Full-Range／有線 HEVC 4:4:4、動態比例、HiDPI 與 HEVC flush 優化）
+  - [ ] Task 2.2：文字清晰度升級（Full-Range／有線 HEVC 4:4:4、動態比例、HiDPI 與 HEVC flush 優化）（部分完成，已建置驗證，待實機：Full-Range、動態長寬比、HiDPI 選項、flush 縮短；4:4:4、120 fps、10-bit 未做，需先在 Windows 實機確認 HEVC RExt 硬體解碼）
   - [ ] Task 2.3：Windows 接收端改用 `FLIP_DISCARD` Child HWND + 低延遲呈現（保留 GDI fallback）
   - [ ] Task 2.4：Windows → Mac 反向分享改為 DXGI Desktop Duplication + GPU NV12 + 硬體 MFT
   - [ ] Task 2.5：傳輸層調優（`TCP_NODELAY`／有界緩衝）與高靈敏度 `RateControl`
