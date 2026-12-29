@@ -112,7 +112,11 @@ extension AppState {
         let locked = snapshot.state == "connected" && snapshot.peer_locked == true
         if locked != peerLocked {
             peerLocked = locked
+            ConnectionLog.logger.notice(
+                "peer locked=\(locked, privacy: .public) controlling=\(self.controlling, privacy: .public) video=\(self.videoPhase, privacy: .public) resume=\(self.resumeAfterUnlock, privacy: .public)"
+            )
             if locked {
+                unlockResumeDeadline = nil
                 resumeAfterUnlock = controlling || videoPhase == "active"
                 if videoPhase == "active" { stopMacMode(resumeControl: false) }
                 if controlling { stopControl() }
@@ -121,10 +125,13 @@ extension AppState {
                 connectionMessage = "\(peerName)已解鎖"
                 if resumeAfterUnlock {
                     resumeAfterUnlock = false
-                    DispatchQueue.main.async { [weak self] in self?.startControl() }
+                    // Screens and the arrangement can settle a moment after an unlock: control
+                    // resumes once they are ready (resumeAfterUnlockIfReady).
+                    unlockResumeDeadline = Date().addingTimeInterval(15)
                 }
             } else {
                 resumeAfterUnlock = false
+                unlockResumeDeadline = nil
             }
         }
         if connectionState != snapshot.state { connectionState = snapshot.state }
@@ -211,6 +218,7 @@ extension AppState {
             if let proposal = snapshot.workspace_edit { receiveProposal(proposal) }
             if let action = snapshot.workspace_request, action != 0 { handleWorkspaceRequest(action) }
             resumeIfChosen()
+            resumeAfterUnlockIfReady()
         } else {
             // Decided at the moment the connection drops, from what was running then.
             if previousState == "connected" {
@@ -358,6 +366,31 @@ extension AppState {
     /// After an automatic reconnect, start again what was running before the drop, when the
     /// person chose that. Only for the same paired device with an unchanged arrangement (the
     /// cases that offer "continue") and never while the Mac is locked.
+    /// Resumes control that a Windows lock paused, once the connection and arrangement are
+    /// ready again. Gives up after 15 seconds and says so.
+    func resumeAfterUnlockIfReady() {
+        guard let deadline = unlockResumeDeadline else { return }
+        if controlling || peerLocked {
+            unlockResumeDeadline = nil
+            return
+        }
+        let ready = arrangementReady && ["off", "error", "active"].contains(videoPhase) && !switchingMode
+        guard ready else {
+            if Date() > deadline {
+                unlockResumeDeadline = nil
+                ConnectionLog.logger.notice(
+                    "unlock resume gave up ready=\(self.arrangementReady, privacy: .public) video=\(self.videoPhase, privacy: .public) monitors=\(self.remoteMonitors.count, privacy: .public)"
+                )
+                connectionMessage = "\(peerName)已解鎖，但鍵鼠控制沒有自動恢復：請重新開始控制"
+            }
+            return
+        }
+        unlockResumeDeadline = nil
+        startControl(activate: false)
+        ConnectionLog.logger.notice("unlock resume controlling=\(self.controlling, privacy: .public)")
+        if controlling { connectionMessage = "\(peerName)已解鎖，鍵鼠控制已恢復" }
+    }
+
     func resumeIfChosen() {
         if resumeAfterDrop {
             let report =

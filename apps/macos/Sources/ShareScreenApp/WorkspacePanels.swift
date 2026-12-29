@@ -35,6 +35,17 @@ struct SpeedControls: View {
                 Text("立即套用並保存，只影響\(app.peerName)上的游標與捲動。本機使用 macOS 自己的游標速度。").font(.caption).foregroundStyle(
                     .secondary)
             }
+            if app.sharedPeerInput {
+                HStack {
+                    Text("\(app.peerName)的滑鼠")
+                    Spacer()
+                    Text(String(format: "%.1f×", app.sharedMouseGain)).monospacedDigit()
+                }
+                Slider(value: $app.sharedMouseGain, in: InputTuning.sharedRange, step: 0.1)
+                    .accessibilityLabel("\(app.peerName)的滑鼠移動速度")
+                    .onChange(of: app.sharedMouseGain) { _ in app.updateInputTuning() }
+                Text("用\(app.peerName)的滑鼠操作這個游標時的速度。比觸控板快就調低。").font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 }

@@ -32,6 +32,8 @@ public struct StoredConfigV1: Codable, Equatable {
     public var extensionPointerGain: Double?
     public var pointerGain: Double?
     public var scrollGain: Double?
+    /// Speed of Windows's own mouse on the shared pointer. Missing means the default.
+    public var sharedMouseGain: Double?
     public var preferredMode: String?
     public var peerName: String?
     /// Share plain-text clipboard content with the paired Windows. Missing means on.
@@ -56,6 +58,7 @@ public struct StoredConfigV1: Codable, Equatable {
         case extensionPointerGain = "extension_pointer_gain"
         case pointerGain = "pointer_gain"
         case scrollGain = "scroll_gain"
+        case sharedMouseGain = "shared_mouse_gain"
         case preferredMode = "preferred_mode"
         case peerName = "peer_name"
         case clipboardOnly = "clipboard_only"

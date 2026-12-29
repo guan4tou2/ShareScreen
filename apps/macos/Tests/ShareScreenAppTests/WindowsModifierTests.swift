@@ -68,3 +68,34 @@ final class SharedAccelerationTests: XCTestCase {
             RemoteInputController.sharedAcceleration(dx: 8, dy: 0))
     }
 }
+
+final class SharedMouseSpeedTests: XCTestCase {
+    func testSpeedDefaultsAndStaysInRange() {
+        XCTAssertEqual(InputTuning.sharedGain(nil), InputTuning.sharedRecommended)
+        XCTAssertEqual(InputTuning.sharedGain(.nan), InputTuning.sharedRecommended)
+        XCTAssertEqual(InputTuning.sharedGain(9), InputTuning.sharedRange.upperBound)
+        XCTAssertEqual(InputTuning.sharedGain(0), InputTuning.sharedRange.lowerBound)
+        XCTAssertEqual(InputTuning.sharedGain(0.8), 0.8)
+    }
+
+    func testSlowMotionBelowOnePointAddsUpInsteadOfVanishing() {
+        var carry = 0.0
+        var sent: Int64 = 0
+        for _ in 0..<12 {
+            let (whole, rest) = RemoteInputController.wholePoints(0.25 + carry)
+            sent += whole
+            carry = rest
+        }
+        XCTAssertEqual(sent, 3)
+        XCTAssertEqual(RemoteInputController.wholePoints(-1.75).0, -1)
+        XCTAssertEqual(RemoteInputController.wholePoints(-1.75).1, -0.75, accuracy: 1e-9)
+    }
+
+    func testTheMouseSpeedIsSavedWithTheSettings() throws {
+        var config = StoredConfigV1()
+        config.sharedMouseGain = 0.7
+        let saved = try JSONEncoder().encode(config)
+        XCTAssertTrue(String(decoding: saved, as: UTF8.self).contains("\"shared_mouse_gain\":0.7"))
+        XCTAssertEqual(try JSONDecoder().decode(StoredConfigV1.self, from: saved).sharedMouseGain, 0.7)
+    }
+}

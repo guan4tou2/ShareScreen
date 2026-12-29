@@ -23,6 +23,7 @@ extension AppState {
         config.inputMethodShortcut = inputMethodShortcut.rawValue
         config.pointerGain = pointerGain
         config.scrollGain = scrollGain
+        config.sharedMouseGain = sharedMouseGain
         config.preferredMode = preferredMode
         config.peerName = String(peerDisplayName.prefix(64))
         config.clipboardSync = clipboardSync
@@ -104,6 +105,8 @@ extension AppState {
         let tuning = InputTuning(pointer: pointerGain, scroll: scrollGain)
         pointerGain = tuning.pointer
         scrollGain = tuning.scroll
+        sharedMouseGain = InputTuning.sharedGain(sharedMouseGain)
+        input.sharedGain = sharedMouseGain
         input.options = inputOptions
         input.crossingSettings = edgeCrossing
         input.setTuning(tuning)

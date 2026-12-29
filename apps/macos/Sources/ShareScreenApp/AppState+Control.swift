@@ -29,6 +29,7 @@ extension AppState {
         input.options = inputOptions
         input.crossingSettings = edgeCrossing
         input.setTuning(InputTuning(pointer: pointerGain, scroll: scrollGain))
+        input.sharedGain = sharedMouseGain
         controlGeneration &+= 1
         let generation = controlGeneration
         input.onStop = { [weak self] reason, disposition in

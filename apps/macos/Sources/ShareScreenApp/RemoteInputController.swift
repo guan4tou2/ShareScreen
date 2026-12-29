@@ -68,9 +68,13 @@ final class RemoteInputController {
     private var sharedKeys = Set<UInt16>()
     private var sharedButtons = Set<Bool>()
     private var sharedScroll = (horizontal: 0, vertical: 0)
+    /// Fractions of a point the scaled mouse motion has not yet sent.
+    private var sharedCarry = (x: 0.0, y: 0.0)
     /// The pointer is on Windows now.
     var pointerOnPeer: Bool { remote }
     private var motionScale = InputMotionScale()
+    /// Speed of Windows's own mouse, set from the settings (InputTuning.sharedGain).
+    var sharedGain = InputTuning.sharedRecommended
     func setTuning(_ tuning: InputTuning) {
         self.tuning = tuning
         motionScale.reset()
@@ -1082,6 +1086,7 @@ extension RemoteInputController {
         sharedKeys.removeAll()
         sharedButtons.removeAll()
         sharedScroll = (0, 0)
+        sharedCarry = (0, 0)
     }
 
     private var sharedFlags: CGEventFlags {
@@ -1105,8 +1110,9 @@ extension RemoteInputController {
 
     private func sharedMove(dx: Int, dy: Int) {
         let here = CGEvent(source: nil)?.location ?? point
-        let accelerated = Self.sharedAcceleration(dx: dx, dy: dy)
-        let gain = max(0.2, tuning.pointer) * accelerated
+        // On the Mac's screens the trackpad gets no extra gain, so neither does the mouse; on
+        // Windows the routing adds the pointer speed to both alike.
+        let gain = sharedGain * Self.sharedAcceleration(dx: dx, dy: dy)
         var target = CGPoint(x: here.x + CGFloat(dx) * gain, y: here.y + CGFloat(dy) * gain)
         // Like a real mouse, the pointer stops at the edge of the Mac's screens; the routing
         // still sees the push in the motion fields and crosses to Windows where the layout allows.
@@ -1127,10 +1133,19 @@ extension RemoteInputController {
         let event = CGEvent(
             mouseEventSource: nil, mouseType: type, mouseCursorPosition: target,
             mouseButton: type == .rightMouseDragged ? .right : .left)
-        // The routing applies the speed setting itself; it gets the accelerated motion.
-        event?.setIntegerValueField(.mouseEventDeltaX, value: Int64((Double(dx) * accelerated).rounded()))
-        event?.setIntegerValueField(.mouseEventDeltaY, value: Int64((Double(dy) * accelerated).rounded()))
+        // The routing applies the speed setting itself; it gets the scaled motion in whole
+        // points, and slow motion below one point is carried over rather than lost.
+        let (motionX, carryX) = Self.wholePoints(Double(dx) * gain + sharedCarry.x)
+        let (motionY, carryY) = Self.wholePoints(Double(dy) * gain + sharedCarry.y)
+        sharedCarry = (carryX, carryY)
+        event?.setIntegerValueField(.mouseEventDeltaX, value: motionX)
+        event?.setIntegerValueField(.mouseEventDeltaY, value: motionY)
         deliver(type, event)
+    }
+
+    static func wholePoints(_ value: Double) -> (Int64, Double) {
+        let whole = value.rounded(.towardZero)
+        return (Int64(whole), value - whole)
     }
 
     /// Raw mouse counts arrive about every 4 ms. Slow motion is scaled down for precision and

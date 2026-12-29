@@ -107,6 +107,8 @@ final class AppState: ObservableObject {
     @Published var windowsModifiers: WindowsModifierMode = .standard
     @Published var pointerGain = InputTuning.recommended.pointer
     @Published var scrollGain = InputTuning.recommended.scroll
+    /// How far Windows's own mouse moves the shared pointer, per raw mouse count.
+    @Published var sharedMouseGain = InputTuning.sharedRecommended
     @Published var linkMessage = "首次請手動輸入 Windows 位址並配對"
     @Published var checkingLink = false
     @Published var hardwareReport = HardwareReport()
@@ -117,6 +119,8 @@ final class AppState: ObservableObject {
     /// Windows is locked; control resumes on unlock when it was on before.
     @Published var peerLocked = false
     var resumeAfterUnlock = false
+    /// Set at an unlock that should resume control; cleared once it resumes or gives up.
+    var unlockResumeDeadline: Date?
     /// Peer OS reported in Hello; nil before connecting or for older peers.
     @Published var peerPlatform: String?
     @Published var resumeAvailable = false
@@ -323,6 +327,8 @@ final class AppState: ObservableObject {
             let tuning = InputTuning(pointer: config.pointerGain, scroll: config.scrollGain)
             pointerGain = tuning.pointer
             scrollGain = tuning.scroll
+            sharedMouseGain = InputTuning.sharedGain(config.sharedMouseGain)
+            input.sharedGain = sharedMouseGain
             preferredMode = config.preferredMode == "mac" ? "mac" : "windows"
             clipboardSync = config.clipboardSync ?? true
             clipboardOnly = config.clipboardOnly ?? false
