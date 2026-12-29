@@ -388,6 +388,12 @@ async fn handshake(
             vec![]
         },
         fullscreen_receiver: resolved.receive_video,
+        video: inner
+            .video
+            .backend
+            .as_ref()
+            .filter(|_| resolved.receive_video)
+            .map(|backend| backend.capabilities()),
         virtual_display: false,
         accessibility_granted: false,
         screen_recording_granted: false,

@@ -165,6 +165,7 @@ extension AppState {
             }
             if peerAppVersion != snapshot.peer_app_version { peerAppVersion = snapshot.peer_app_version }
             if peerPlatform != snapshot.peer_platform { peerPlatform = snapshot.peer_platform }
+            if peerVideoCaps != snapshot.peer_video_caps { peerVideoCaps = snapshot.peer_video_caps }
             routeFingerprint = snapshot.peer_fingerprint
             if let saved = receiverStableID, let match = snapshot.monitors.first(where: { $0.stable_id == saved }),
                 snapshot.monitors.filter({ $0.stable_id == saved }).count == 1, receiverMonitor != match.id
@@ -331,6 +332,7 @@ extension AppState {
         connectionRetries = 0
         peerAppVersion = nil
         peerPlatform = nil
+        peerVideoCaps = nil
         sessionRoles = nil
         recoveryBlocked = false
         cancelQuickPair()

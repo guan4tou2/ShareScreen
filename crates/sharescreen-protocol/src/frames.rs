@@ -383,6 +383,103 @@ pub struct Capabilities {
     /// The agent can hand its own mouse and keyboard to the controller (SharedPointer).
     #[serde(default)]
     pub shared_input: bool,
+    /// What this receiver decodes (0.15). Absent from older agents: the controller derives it
+    /// with `VideoCapabilities::legacy`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<VideoCapabilities>,
+}
+
+/// Video formats, named as in `VideoCapabilities::codecs`.
+pub const VIDEO_JPEG: &str = "jpeg";
+/// H.264 where every frame is a key frame (the compatibility format).
+pub const VIDEO_H264_INTRA: &str = "h264_intra";
+/// Ordered low-latency H.264 with predicted frames.
+pub const VIDEO_H264_INTER: &str = "h264_inter";
+/// Ordered low-latency HEVC 4:2:0.
+pub const VIDEO_HEVC_INTER: &str = "hevc_inter";
+/// Ordered low-latency HEVC 4:4:4 (sharp text over a wired link).
+pub const VIDEO_HEVC_444: &str = "hevc_444";
+/// Color ranges: 16–235 and 0–255.
+pub const RANGE_STUDIO: &str = "studio";
+pub const RANGE_FULL: &str = "full";
+
+/// What a video receiver can decode and show. A sender picks the best format both support
+/// instead of requiring the same release on both ends.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoCapabilities {
+    #[serde(default)]
+    pub codecs: Vec<String>,
+    #[serde(default)]
+    pub max_width: u32,
+    #[serde(default)]
+    pub max_height: u32,
+    #[serde(default)]
+    pub max_fps: u32,
+    #[serde(default)]
+    pub color_ranges: Vec<String>,
+}
+
+impl VideoCapabilities {
+    pub fn new(codecs: &[&str], max: (u32, u32, u32), ranges: &[&str]) -> Self {
+        Self {
+            codecs: codecs.iter().map(|c| c.to_string()).collect(),
+            max_width: max.0,
+            max_height: max.1,
+            max_fps: max.2,
+            color_ranges: ranges.iter().map(|r| r.to_string()).collect(),
+        }
+    }
+    pub fn supports(&self, codec: &str) -> bool {
+        self.codecs.iter().any(|c| c == codec)
+    }
+    /// The format at this size and rate fits what the receiver declared.
+    pub fn allows(&self, codec: &str, width: u32, height: u32, fps: u32) -> bool {
+        self.supports(codec)
+            && width <= self.max_width
+            && height <= self.max_height
+            && fps <= self.max_fps
+    }
+    pub fn full_range(&self) -> bool {
+        self.color_ranges.iter().any(|r| r == RANGE_FULL)
+    }
+    /// What a receiver from before 0.15 accepts. Ordered (inter) streams needed the same release
+    /// on both ends, so a different release gets only the formats that never checked it.
+    pub fn legacy(same_release: bool, jpeg_viewer: bool) -> Self {
+        match (jpeg_viewer, same_release) {
+            (true, true) => Self::new(
+                &[VIDEO_JPEG, VIDEO_H264_INTER],
+                (1920, 1080, 30),
+                &[RANGE_STUDIO],
+            ),
+            (true, false) => Self::new(&[VIDEO_JPEG], (1920, 1080, 24), &[RANGE_STUDIO]),
+            (false, true) => Self::new(
+                &[VIDEO_H264_INTRA, VIDEO_H264_INTER, VIDEO_HEVC_INTER],
+                (3840, 2160, 60),
+                &[RANGE_STUDIO],
+            ),
+            (false, false) => Self::new(&[VIDEO_H264_INTRA], (3840, 2160, 60), &[RANGE_STUDIO]),
+        }
+    }
+    /// Formats both lists share, at the smaller limits of the two.
+    pub fn intersect(&self, other: &Self) -> Self {
+        Self {
+            codecs: self
+                .codecs
+                .iter()
+                .filter(|c| other.supports(c))
+                .cloned()
+                .collect(),
+            max_width: self.max_width.min(other.max_width),
+            max_height: self.max_height.min(other.max_height),
+            max_fps: self.max_fps.min(other.max_fps),
+            color_ranges: self
+                .color_ranges
+                .iter()
+                .filter(|r| other.color_ranges.contains(r))
+                .cloned()
+                .collect(),
+        }
+    }
 }
 
 /// Operating system of this build, sent in Hello so each side can name its peer.

@@ -123,6 +123,8 @@ final class AppState: ObservableObject {
     var unlockResumeDeadline: Date?
     /// Peer OS reported in Hello; nil before connecting or for older peers.
     @Published var peerPlatform: String?
+    /// What the peer's video receiver decodes; picks the extended-desktop format.
+    @Published var peerVideoCaps: PeerVideoCapabilities?
     @Published var resumeAvailable = false
     /// The person chose to resume control by itself after an automatic reconnect.
     @Published var resumeControlAutomatically = false

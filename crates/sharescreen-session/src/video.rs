@@ -56,6 +56,10 @@ pub trait VideoBackend: Send + Sync + 'static {
     fn jpeg(&self) -> bool {
         false
     }
+    /// What this receiver decodes, declared to the sender in Capabilities.
+    fn capabilities(&self) -> sharescreen_protocol::VideoCapabilities {
+        sharescreen_protocol::VideoCapabilities::legacy(true, self.jpeg())
+    }
     fn prepare_profile(&self, monitor: &MonitorInfo, profile: Profile) -> Result<(), String> {
         if profile != STANDARD {
             return Err("unsupported video profile".into());
@@ -460,6 +464,25 @@ pub fn prepare_profile(
 ) -> Result<u64, Error> {
     prepare_mode(inner, monitor, profile, false)
 }
+/// The `VideoCapabilities` name of a stream with this profile and frame mode.
+pub fn codec_name(profile: Profile, inter: bool) -> &'static str {
+    use sharescreen_protocol::frames::*;
+    match (profile == JPEG && !inter, inter, profile.3) {
+        (true, ..) => VIDEO_JPEG,
+        (_, true, true) => VIDEO_HEVC_INTER,
+        (_, true, false) => VIDEO_H264_INTER,
+        _ => VIDEO_H264_INTRA,
+    }
+}
+/// The peer declared (or, before 0.15, implied) that it receives this format at this size.
+pub fn peer_allows(inner: &SessionInner, profile: Profile, inter: bool) -> bool {
+    inner
+        .peer_video_caps
+        .read()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|c| c.allows(codec_name(profile, inter), profile.0, profile.1, profile.2))
+}
 pub fn same_release(inner: &SessionInner) -> bool {
     inner
         .peer_app_version
@@ -474,9 +497,6 @@ pub fn prepare_mode(
     profile: Profile,
     inter: bool,
 ) -> Result<u64, Error> {
-    if inter && !same_release(inner) {
-        return Err(Error::State("stream version mismatch".into()));
-    }
     if inter && profile == JPEG {
         return Err(Error::State("JPEG requires independent frames".into()));
     }
@@ -489,6 +509,9 @@ pub fn prepare_mode(
     }
     if !inner.peer_video.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(Error::State("peer has no video receiver".into()));
+    }
+    if !peer_allows(inner, profile, inter) {
+        return Err(Error::State("peer cannot receive this video format".into()));
     }
     let info = inner
         .monitors()
@@ -532,10 +555,14 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
             if !valid_target(&info) {
                 return Err("unsupported stream target geometry".into());
             }
-            if inter && !same_release(inner) {
-                return Err("stream version mismatch".into());
-            }
             let spec = profile.unwrap_or(STANDARD);
+            // This receiver judges by what it decodes, not by the sender's release.
+            if !backend
+                .capabilities()
+                .allows(codec_name(spec, inter), spec.0, spec.1, spec.2)
+            {
+                return Err("stream format unsupported".into());
+            }
             if (inter && spec == JPEG)
                 || ((spec == JPEG) != backend.jpeg()
                     && !(backend.jpeg() && inter && spec == STANDARD))

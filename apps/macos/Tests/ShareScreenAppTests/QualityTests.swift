@@ -49,24 +49,71 @@ final class QualityTests: XCTestCase {
         XCTAssertNil(WindowsAVC.units(Data([0, 0, 0, 1, 103, 0, 0, 1])))
         XCTAssertNil(WindowsAVC.units(Data([1, 2, 3, 4, 5])))
     }
+    /// What a Windows receiver declares (the session's legacy default for one).
+    static let windows = PeerVideoCapabilities(
+        codecs: ["h264_intra", "h264_inter", "hevc_inter"], max_width: 3840, max_height: 2160, max_fps: 60,
+        color_ranges: ["studio"])
     func testCodecNegotiation() {
         let automatic = StreamProfile.responsive
-        let chain = automatic.candidates(peer: StreamProfile.release + "-dev")
+        let chain = automatic.candidates(receiver: Self.windows)
         guard chain.count == 3 else { return XCTFail("missing codec fallback") }
         XCTAssertEqual(chain.map(\.hevc), [true, false, false])
         XCTAssertEqual(chain.map(\.inter), [true, true, false])
         XCTAssertEqual(chain.map(\.bitrate), [12_000_000, 16_000_000, 72_000_000])
-        XCTAssertEqual(automatic.candidates(peer: "0.14.9"), [])
-        XCTAssertEqual(automatic.candidates(peer: nil), [])
-        XCTAssertEqual(chain[1].candidates(peer: StreamProfile.release), Array(chain.dropFirst()))
-        XCTAssertEqual(chain[2].candidates(peer: StreamProfile.release), [chain[2]])
+        XCTAssertEqual(automatic.candidates(receiver: nil), [])
+        XCTAssertEqual(chain[1].candidates(receiver: Self.windows), Array(chain.dropFirst()))
+        XCTAssertEqual(chain[2].candidates(receiver: Self.windows), [chain[2]])
+    }
+    func testWithoutHEVCTheBestCommonFormatIsH264() {
+        var noHEVC = Self.windows
+        noHEVC.codecs = ["h264_intra", "h264_inter"]
+        let chain = StreamProfile(height: 2160, fps: 60, hevc: true).candidates(receiver: noHEVC)
+        XCTAssertEqual(chain.map(\.hevc), [false, false])
+        XCTAssertEqual(chain.map(\.inter), [true, false])
+        XCTAssertEqual(chain.first?.height, 2160)
+    }
+    func testAnOlderReleaseGetsOnlyIndependentFrames() {
+        let older = PeerVideoCapabilities(
+            codecs: ["h264_intra"], max_width: 3840, max_height: 2160, max_fps: 60, color_ranges: ["studio"])
+        let chain = StreamProfile(height: 1440, fps: 60, hevc: true).candidates(receiver: older)
+        XCTAssertEqual(chain.count, 1)
+        XCTAssertEqual(chain.first?.inter, false)
+        XCTAssertEqual(chain.first?.height, 1440)
+        XCTAssertEqual(
+            StreamProfile(inter: true).candidates(receiver: PeerVideoCapabilities(codecs: ["jpeg"])), [])
+    }
+    func testAReceiverWithLowerLimitsGetsTheLargestSizeAndRateItTakes() {
+        var smaller = Self.windows
+        smaller.max_width = 2560
+        smaller.max_height = 1440
+        smaller.max_fps = 30
+        let chain = StreamProfile(height: 2160, fps: 60, hevc: true).candidates(receiver: smaller)
+        XCTAssertEqual(chain.map(\.height), [1440, 1440, 1440])
+        XCTAssertEqual(chain.map(\.fps), [30, 30, 30])
+        XCTAssertTrue(chain.allSatisfy { smaller.allows($0) })
+        var tiny = Self.windows
+        tiny.max_height = 720
+        XCTAssertEqual(StreamProfile().candidates(receiver: tiny), [])
+    }
+    func testReceiverCapabilitiesDecodeFromTheSessionStatus() throws {
+        let json = #"""
+            {"state":"connected","error":null,"peer_fingerprint":null,"monitors":[],
+             "peer_video_caps":{"codecs":["h264_inter"],"max_width":1920,"max_height":1080,"max_fps":30,
+             "color_ranges":["studio"]}}
+            """#
+        let snapshot = try JSONDecoder().decode(SessionSnapshot.self, from: Data(json.utf8))
+        XCTAssertEqual(snapshot.peer_video_caps?.codecs, ["h264_inter"])
+        XCTAssertEqual(snapshot.peer_video_caps?.max_fps, 30)
+        let older = try JSONDecoder().decode(
+            SessionSnapshot.self,
+            from: Data(#"{"state":"connected","error":null,"peer_fingerprint":null,"monitors":[]}"#.utf8))
+        XCTAssertNil(older.peer_video_caps)
     }
     func testQuality() {
-        XCTAssertFalse(StreamProfile().compatible(nil))
         let high = StreamProfile(height: 2160, fps: 60, hevc: true)
         XCTAssertEqual(high.width, 3840)
-        XCTAssertFalse(high.compatible("0.12.0"))
-        XCTAssertTrue(high.compatible(StreamProfile.release + "-dev"))
+        XCTAssertTrue(Self.windows.allows(high))
+        XCTAssertFalse(PeerVideoCapabilities().allows(high))
         XCTAssertEqual(StreamProfile(height: 123).normalized, StreamProfile())
         var rate = RateControl()
         var current = 100
@@ -133,7 +180,6 @@ extension QualityTests {
         XCTAssertEqual(p.fps, 60)
         XCTAssertEqual(p.width, 1920)
         XCTAssertEqual(p.normalized, p)
-        XCTAssertTrue(p.compatible(StreamProfile.release + "-dev"))
-        XCTAssertFalse(p.compatible("0.12.0"))
+        XCTAssertEqual(p.candidates(receiver: Self.windows).map(\.fps), [60, 60, 60])
     }
 }

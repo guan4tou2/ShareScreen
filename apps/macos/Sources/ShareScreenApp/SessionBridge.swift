@@ -79,6 +79,8 @@ struct SessionSnapshot: Decodable {
     var video: VideoSnapshot? = nil
     var video_supported: Bool? = nil
     var peer_app_version: String? = nil
+    /// What the peer's video receiver decodes; nil until connected or without a receiver.
+    var peer_video_caps: PeerVideoCapabilities? = nil
     var update: PeerUpdate? = nil
     /// Windows is locked: control and screens pause, the connection stays.
     var peer_locked: Bool? = nil

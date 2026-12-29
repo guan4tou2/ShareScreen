@@ -230,6 +230,14 @@ async fn connect_flow(
                 inner
                     .peer_video
                     .store(resolved.send_video, std::sync::atomic::Ordering::SeqCst);
+                *inner.peer_video_caps.write().unwrap() = resolved.send_video.then(|| {
+                    caps.video.clone().unwrap_or_else(|| {
+                        sharescreen_protocol::VideoCapabilities::legacy(
+                            crate::video::same_release(inner),
+                            inner.peer_jpeg.load(std::sync::atomic::Ordering::SeqCst),
+                        )
+                    })
+                });
                 inner
                     .clipboard
                     .peer_supported

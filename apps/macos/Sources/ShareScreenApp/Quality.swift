@@ -12,9 +12,18 @@ struct StreamProfile: Codable, Equatable {
     /// The one format a macOS receiver decodes: 1080p30 H.264 with inter frames.
     static let macReceiver = Self(height: 1080, fps: 30, hevc: false, adaptive: true, inter: true)
 
-    func candidates(peer: String?, platform: String? = nil) -> [Self] {
-        guard compatible(peer) else { return [] }
-        if platform == "macos" { return [Self.macReceiver] }
+    /// Formats to try in order, best first, each fitted to what the receiver declared. Empty
+    /// when the receiver declared nothing (not connected, or no video receiver).
+    func candidates(receiver: PeerVideoCapabilities?) -> [Self] {
+        guard let receiver else { return [] }
+        var result: [Self] = []
+        for profile in preferred() {
+            if let fitted = receiver.fitted(profile), !result.contains(fitted) { result.append(fitted) }
+        }
+        return result
+    }
+    /// The formats this choice allows, best first: HEVC, then H.264, then independent frames.
+    private func preferred() -> [Self] {
         var independent = self
         independent.inter = false
         independent.hevc = false
@@ -55,11 +64,38 @@ struct StreamProfile: Codable, Equatable {
         let base = height == 2160 ? 144 : height == 1440 ? 80 : 48
         return base * (fps == 60 ? 15 : 10) * (hevc ? 75_000 : 100_000)
     }
-    func compatible(_ peer: String?) -> Bool {
-        guard let version = AppRelease(peer),
-            let local = AppRelease(String(cString: ss_stream_release()))
-        else { return false }
-        return version == local
+}
+
+/// What the peer's video receiver decodes, from its Capabilities (0.15) or, for older peers,
+/// derived by the session from its release. Field names follow the session's JSON.
+struct PeerVideoCapabilities: Codable, Equatable {
+    var codecs: [String] = []
+    var max_width = 0
+    var max_height = 0
+    var max_fps = 0
+    var color_ranges: [String] = []
+
+    static func codec(_ profile: StreamProfile) -> String {
+        profile.inter == true ? (profile.hevc ? "hevc_inter" : "h264_inter") : "h264_intra"
+    }
+    func allows(_ profile: StreamProfile) -> Bool {
+        codecs.contains(Self.codec(profile)) && profile.width <= max_width && profile.height <= max_height
+            && profile.fps <= max_fps
+    }
+    /// The profile itself when allowed; otherwise the same format at the largest size and rate
+    /// the receiver takes; nil when it does not take the format at all.
+    func fitted(_ profile: StreamProfile) -> StreamProfile? {
+        if allows(profile) { return profile }
+        var smaller = profile
+        guard
+            let height = [2160, 1440, 1080].first(where: {
+                $0 <= profile.height && $0 <= max_height && $0 * 16 / 9 <= max_width
+            }),
+            let fps = [60, 30].first(where: { $0 <= profile.fps && $0 <= max_fps })
+        else { return nil }
+        smaller.height = height
+        smaller.fps = fps
+        return allows(smaller) ? smaller : nil
     }
 }
 

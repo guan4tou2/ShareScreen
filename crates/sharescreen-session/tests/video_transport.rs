@@ -33,8 +33,15 @@ struct Receiver {
     cursor_images: Mutex<Vec<CursorPicture>>,
     /// Simulates a decoder that was replaced and needs a key frame.
     wants_refresh: AtomicBool,
+    /// What the receiver declares instead of the default for its kind.
+    declared: Option<sharescreen_protocol::VideoCapabilities>,
 }
 impl VideoBackend for Receiver {
+    fn capabilities(&self) -> sharescreen_protocol::VideoCapabilities {
+        self.declared
+            .clone()
+            .unwrap_or_else(|| sharescreen_protocol::VideoCapabilities::legacy(true, self.jpeg()))
+    }
     fn take_refresh(&self) -> bool {
         self.wants_refresh.swap(false, Ordering::SeqCst)
     }
@@ -849,6 +856,74 @@ async fn mac_receiver_rejects_profiles_it_cannot_decode() {
             "{profile:?} inter={inter} must be refused"
         );
     }
+    tx.send(true).unwrap();
+    let _ = task.await;
+}
+
+/// A receiver that declares no HEVC: the controller sees what it declared, HEVC is refused
+/// before anything is sent, and H.264 opens. The receiver also refuses a format it did not
+/// declare even when the controller asks for it anyway.
+#[tokio::test]
+async fn the_controller_offers_only_what_the_receiver_declared() {
+    use sharescreen_protocol::frames::{VIDEO_H264_INTER, VIDEO_H264_INTRA, VIDEO_HEVC_INTER};
+    let declared = sharescreen_protocol::VideoCapabilities::new(
+        &[VIDEO_H264_INTRA, VIDEO_H264_INTER],
+        (2560, 1440, 60),
+        &["studio"],
+    );
+    let receiver = Arc::new(Receiver {
+        declared: Some(declared.clone()),
+        ordered: true,
+        ..Default::default()
+    });
+    let mac = setup_identity("caps-mac");
+    let win = setup_identity("caps-win");
+    trust_peer(&win, &mac);
+    let limits = default_limits();
+    let server = AgentServer {
+        identity: win.identity.clone(),
+        trust: Arc::new(TrustStore::open(&win.dir).unwrap()),
+        backend: Arc::new(RecorderBackend::new(default_monitors())),
+        monitors: vec![monitor(ID2, "Dell", 0, 0, 2560, 1440, 100)],
+        limits: limits.clone(),
+        video: Some(receiver.clone()),
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn(async move {
+        let _ = server.run_at(listener, rx).await;
+    });
+    let session = connect_client(&mac, &win.fp_hex, &address, limits).unwrap();
+    wait_state(&session, "connected", Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(*session.peer_video_caps.read().unwrap(), Some(declared));
+    let status: serde_json::Value = serde_json::from_str(&session.status_json()).unwrap();
+    assert_eq!(status["peer_video_caps"]["codecs"][1], VIDEO_H264_INTER);
+    use sharescreen_session::video::{peer_allows, prepare_mode};
+    assert!(!peer_allows(&session, (2560, 1440, 60, true), true));
+    assert!(prepare_mode(&session, ID2.into(), (2560, 1440, 60, true), true).is_err());
+    assert!(!peer_allows(&session, (3840, 2160, 30, false), true));
+    assert!(peer_allows(&session, (2560, 1440, 60, false), true));
+    // A controller that ignores the declaration is refused by the receiver itself.
+    session
+        .peer_video_caps
+        .write()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .codecs
+        .push(VIDEO_HEVC_INTER.into());
+    prepare_mode(&session, ID2.into(), (1920, 1080, 30, true), true).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !session.is_breaking_down() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the receiver refuses HEVC it did not declare");
+    assert!(receiver.prepared.lock().unwrap().is_none());
     tx.send(true).unwrap();
     let _ = task.await;
 }

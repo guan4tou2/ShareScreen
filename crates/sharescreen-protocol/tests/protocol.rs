@@ -171,6 +171,7 @@ fn all_documented_types_serialize() {
             build: "1766563200-0123456789ab".into(),
             update_receiver: true,
             shared_input: true,
+            video: Some(VideoCapabilities::legacy(true, false)),
         }),
         ControlMsg::PrepareMode(PrepareMode {
             width: 1920,
@@ -476,4 +477,66 @@ fn shared_pointer_messages_keep_their_wire_form() {
             down: true
         })
     );
+}
+
+#[test]
+fn video_capabilities_are_optional_and_old_capabilities_still_parse() {
+    // A 0.14 agent's Capabilities carry no `video`.
+    let old = r#"{"max_protocol":[1,0],"codecs":["h264"],"fullscreen_receiver":true,
+        "virtual_display":false,"accessibility_granted":false,"screen_recording_granted":false}"#;
+    let caps: Capabilities = serde_json::from_str(old).unwrap();
+    assert_eq!(caps.video, None);
+    // A new agent's field round-trips, and an old reader ignores it.
+    let declared = VideoCapabilities::new(
+        &[VIDEO_H264_INTER, VIDEO_HEVC_444],
+        (2560, 1440, 60),
+        &[RANGE_STUDIO, RANGE_FULL],
+    );
+    let json = serde_json::to_value(Capabilities {
+        video: Some(declared.clone()),
+        ..caps.clone()
+    })
+    .unwrap();
+    assert_eq!(json["video"]["codecs"][1], "hevc_444");
+    let back: Capabilities = serde_json::from_value(json).unwrap();
+    assert_eq!(back.video, Some(declared));
+    assert!(serde_json::to_value(&caps).unwrap().get("video").is_none());
+}
+
+#[test]
+fn video_capabilities_allow_only_declared_formats_within_limits() {
+    let windows = VideoCapabilities::legacy(true, false);
+    assert!(windows.allows(VIDEO_HEVC_INTER, 3840, 2160, 60));
+    assert!(!windows.allows(VIDEO_HEVC_444, 1920, 1080, 30));
+    assert!(!windows.allows(VIDEO_H264_INTER, 5120, 2880, 60));
+    // A different release before 0.15 rejected ordered streams: only key frames are left.
+    let other = VideoCapabilities::legacy(false, false);
+    assert!(other.allows(VIDEO_H264_INTRA, 1920, 1080, 30));
+    assert!(!other.allows(VIDEO_H264_INTER, 1920, 1080, 30));
+    let mac = VideoCapabilities::legacy(true, true);
+    assert!(mac.allows(VIDEO_H264_INTER, 1920, 1080, 30));
+    assert!(!mac.allows(VIDEO_H264_INTER, 1920, 1080, 60));
+    assert!(VideoCapabilities::legacy(false, true).allows(VIDEO_JPEG, 1920, 1080, 24));
+    assert!(!mac.full_range());
+}
+
+#[test]
+fn video_capability_intersection_keeps_the_shared_formats_and_smaller_limits() {
+    let sender = VideoCapabilities::new(
+        &[VIDEO_H264_INTER, VIDEO_HEVC_INTER, VIDEO_HEVC_444],
+        (3840, 2160, 60),
+        &[RANGE_STUDIO, RANGE_FULL],
+    );
+    let receiver = VideoCapabilities::new(
+        &[VIDEO_H264_INTRA, VIDEO_H264_INTER, VIDEO_HEVC_INTER],
+        (2560, 1440, 60),
+        &[RANGE_STUDIO],
+    );
+    let both = sender.intersect(&receiver);
+    assert_eq!(both.codecs, ["h264_inter", "hevc_inter"]);
+    assert_eq!(
+        (both.max_width, both.max_height, both.max_fps),
+        (2560, 1440, 60)
+    );
+    assert_eq!(both.color_ranges, ["studio"]);
 }

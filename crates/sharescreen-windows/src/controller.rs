@@ -415,8 +415,10 @@ impl Outgoing {
                     && (1..=32768).contains(&m.height)
             })
             .ok_or("螢幕已變更")?;
-        if !video::same_release(&s) {
-            return Err("請將兩端更新到相同版本再分享畫面".into());
+        // The Mac declares what it decodes: H.264 when it can, JPEG otherwise.
+        let peer_avc = video::peer_allows(&s, video::STANDARD, true);
+        if !peer_avc && !video::peer_allows(&s, video::JPEG, false) {
+            return Err("對方的 ShareScreen 不支援接收這台電腦的畫面，請更新對方".into());
         }
         let generation = self
             .video_epoch
@@ -425,7 +427,11 @@ impl Outgoing {
         let epoch = self.video_epoch.clone();
         let (started, ready) = std::sync::mpsc::sync_channel(0);
         std::thread::spawn(move || {
-            let mut encoder = Encoder(unsafe { ss_avc_open() });
+            let mut encoder = Encoder(if peer_avc {
+                unsafe { ss_avc_open() }
+            } else {
+                std::ptr::null_mut()
+            });
             let avc = !encoder.0.is_null();
             crate::stall::note(&format!(
                 "share started encoder={}",

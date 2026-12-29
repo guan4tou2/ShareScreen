@@ -60,12 +60,12 @@ extension AppState {
         if !retrying {
             lastCodecFailure = nil
             codecFallbacks = streamProfile.normalized.limited(wireless: wirelessRoute)
-                .candidates(peer: peerAppVersion, platform: peerPlatform)
+                .candidates(receiver: peerVideoCaps)
             retryLocalEncoder = false
         }
         let profile = codecFallbacks.isEmpty ? displayStream.profile : codecFallbacks.removeFirst()
-        guard profile.compatible(peerAppVersion) else {
-            videoMessage = "請將兩端更新到相同版本再分享畫面"
+        guard peerVideoCaps?.allows(profile) == true else {
+            videoMessage = "\(peerName)不支援這種畫面格式。請更新\(peerName)的 ShareScreen，或改用較低的畫質"
             return
         }
         if !retrying {

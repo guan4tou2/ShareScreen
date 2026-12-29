@@ -163,6 +163,8 @@ pub struct SessionInner {
     pub monitors: RwLock<Vec<MonitorInfo>>,
     pub peer_fingerprint: RwLock<Option<String>>,
     pub peer_app_version: RwLock<Option<String>>,
+    /// What the peer's video receiver decodes; None until its Capabilities arrive.
+    pub peer_video_caps: RwLock<Option<sharescreen_protocol::VideoCapabilities>>,
     pub update: crate::peer_update::Update,
     pub shared: crate::shared::Shared,
     /// Agent: the controller handles AgentLocked, so a lock pauses the session instead of ending it.
@@ -235,6 +237,7 @@ impl SessionInner {
             monitors: RwLock::new(monitors),
             peer_fingerprint: RwLock::new(None),
             peer_app_version: RwLock::new(None),
+            peer_video_caps: RwLock::new(None),
             update: Default::default(),
             shared: Default::default(),
             peer_lock_aware: AtomicBool::new(false),
@@ -333,6 +336,7 @@ impl SessionInner {
             "error": error,
             "peer_fingerprint": self.peer_fingerprint.read().unwrap().clone(),
             "peer_app_version": self.peer_app_version.read().unwrap().clone(),
+            "peer_video_caps": self.peer_video_caps.read().unwrap().clone(),
             "update": self.update.status_json(),
             "peer_locked": self.agent_locked.load(Ordering::SeqCst),
             "peer_platform": *self.peer_platform.read().unwrap(),
