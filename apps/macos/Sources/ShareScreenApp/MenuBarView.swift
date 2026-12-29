@@ -68,7 +68,10 @@ struct MenuBarView: View {
             }
         }
         Button("開啟工作區") { show("connection") }
-        Button("排列螢幕") { show("arrange") }
+        Button("排列螢幕") {
+            app.requestedTab = .displays
+            show("connection")
+        }
         Button("連線詳情") { show("connection-status") }
         Divider()
         Button(WorkspaceUI.checkUpdates) { ReleasePage.open() }

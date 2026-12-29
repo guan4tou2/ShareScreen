@@ -197,6 +197,10 @@ extension AppState {
                 raw: monitor.name, windows: true,
                 internalDisplay: monitor.is_internal, external: monitor.is_internal == false, hostName: "")
     }
+    /// The screen belongs to this Mac.
+    func isLocal(_ block: Block) -> Bool { displaySource(for: block) == "本機桌面" }
+    /// The screen shows the extended desktop now.
+    func isExtending(_ block: Block) -> Bool { block.id == receiverMonitor && videoPhase == .active }
     func displaySource(for block: Block) -> String {
         if block.id == receiverMonitor && videoPhase == .active { return WorkspaceUI.macMode }
         if remoteMonitors.contains(where: { $0.id == block.id }) || displayBindings.values.contains(block.id)

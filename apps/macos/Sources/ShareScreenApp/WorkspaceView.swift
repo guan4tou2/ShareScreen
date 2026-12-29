@@ -33,7 +33,7 @@ struct WorkspaceView: View {
                         }
                     case .displays:
                         page(WorkspaceUI.displays, action: AnyView(Button("識別 Mac 螢幕") { identifyScreens() })) {
-                            ArrangementCard(app: app, openArrangement: openArrangement)
+                            ArrangementEditor(app: app)
                         }
                     case .settings:
                         page(WorkspaceUI.settings) {
@@ -53,6 +53,23 @@ struct WorkspaceView: View {
             if !app.controlling { app.refreshPermissionsInBackground() }
         }
         .onChange(of: app.pairingPhase) { phase in if phase == .complete { showPairing = false } }
+        .onChange(of: tab) { next in
+            // The canvas loads the other computer's screens when it opens.
+            if next == .displays && !app.controlling && app.videoPhase.isIdle { app.loadRemoteLayout() }
+        }
+        .onReceive(app.$requestedTab) { next in
+            guard let next else { return }
+            tab = next
+            app.requestedTab = nil
+        }
+        .alert(
+            item: Binding(
+                get: { app.alertMessage.map { AlertItem(msg: $0) } },
+                set: { app.alertMessage = $0?.msg }
+            )
+        ) { a in
+            Alert(title: Text("ShareScreen"), message: Text(a.msg))
+        }
     }
 
     /// A scrolling page with the shared title row.
@@ -153,7 +170,7 @@ struct WorkspaceView: View {
     private static var initialTab: WorkspaceTab {
         #if DEBUG
             switch ProcessInfo.processInfo.environment["SHARESCREEN_UI_TAB"] {
-            case "displays": return .displays
+            case "displays", "arrange": return .displays
             case "settings", "advanced": return .settings
             default: return .workspace
             }
@@ -188,10 +205,7 @@ struct WorkspaceView: View {
         }
     }
 
-    private func openArrangement() {
-        if !app.controlling && app.videoPhase.isIdle { app.loadRemoteLayout() }
-        openWindow(id: "arrange")
-    }
+    private func openArrangement() { tab = .displays }
 
     private func perform(_ issue: WorkspaceIssue) {
         switch issue.action {

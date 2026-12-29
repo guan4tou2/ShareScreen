@@ -184,6 +184,8 @@ final class AppState: ObservableObject {
     @Published var standbyVideo = false
     /// Short notices at the top of the screen and the ring where the pointer lands (0.15).
     @Published var statusHints = true
+    /// The menu bar asks the workspace window to show this tab.
+    @Published var requestedTab: WorkspaceTab?
     let hud = StatusHUD()
     let ripple = CursorRipple()
     /// An older peer (0.14) opened a clipboard-only connection: control and screens are not offered.
