@@ -35,7 +35,7 @@ extension RemoteInputController {
         }
         let code = UInt16(clamping: event.getIntegerValueField(.keyboardEventKeycode))
         if type == .keyDown && KeyMapping.isEmergency(code: code, flags: event.flags) {
-            stop(reason: "已緊急停止遠端控制")
+            stop(reason: Self.emergencyReason)
             return nil
         }
         if tap != nil && type == .keyDown && KeyMapping.isPointerLock(code: code, flags: event.flags) {
@@ -206,6 +206,11 @@ extension RemoteInputController {
             handoffBarrier.positioned(at: positioned)
             if let traceIndex { trace?.setPositioned(positioned, at: traceIndex) }
             if returning && !restoreMacCursor() { return nil }
+            if returning {
+                // Never draw inside the tap callback.
+                let landing = warp
+                DispatchQueue.main.async { [weak self] in self?.onReturnToMac?(landing) }
+            }
             Self.endWarpSuppression()
             if let handoffStarted {
                 routingStats.recordReturn(nanoseconds: DispatchTime.now().uptimeNanoseconds - handoffStarted)

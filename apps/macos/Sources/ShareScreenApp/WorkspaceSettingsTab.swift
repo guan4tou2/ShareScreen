@@ -80,6 +80,16 @@ struct SettingsTab: View {
                     })
             ).disabled(app.standbyMode == .off)
             Hint("沒有控制其他電腦時，已配對的電腦可以連入控制這台 Mac。未配對的電腦一律拒絕。")
+            Toggle(
+                "狀態提示",
+                isOn: Binding(
+                    get: { app.statusHints },
+                    set: {
+                        app.statusHints = $0
+                        app.saveConnectionSettings()
+                    })
+            )
+            Hint("鎖定游標、暫停、停止與延伸桌面開關時，在螢幕上方短暫顯示；游標回到 Mac 時標出落點。")
             LabeledContent("對方裝置名稱") {
                 TextField("這台裝置的名稱", text: $app.peerDisplayName)
                     .onChange(of: app.peerDisplayName) { value in

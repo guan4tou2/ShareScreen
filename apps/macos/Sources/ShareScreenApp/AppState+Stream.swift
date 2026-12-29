@@ -176,6 +176,7 @@ extension AppState {
                 startupElapsedMS = (DispatchTime.now().uptimeNanoseconds - began) / 1_000_000
             }
             videoPhase = .active
+            notify(.extendedDesktop(on: true))
             videoMessage = "所選螢幕已顯示延伸桌面"
             startCursorOverlay(enabled: snapshot.cursor_overlay == true)
             startControl(activate: false)
@@ -263,6 +264,7 @@ extension AppState {
         cancelStreamStartup()
         guard streamRequest != nil || displayStream.displayID != 0 else { return }
         stopCursorOverlay()
+        if videoPhase == .active { notify(.extendedDesktop(on: false)) }
         resumeWindowsControl = resumeControl && controlling && videoPhase == .active
         if resumeWindowsControl { rememberModePointer() }
         stopControl(preservingMode: resumeWindowsControl)

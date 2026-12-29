@@ -18,6 +18,7 @@ extension AppState {
         config.lastAddress = remoteAddress
         config.standbyMode = standbyMode.rawValue
         config.standbyVideo = standbyVideo
+        config.statusHints = statusHints
         config.automaticConnection = automaticConnection
         config.resumeControlAutomatically = resumeControlAutomatically
         config.sharedPeerInput = sharedPeerInput

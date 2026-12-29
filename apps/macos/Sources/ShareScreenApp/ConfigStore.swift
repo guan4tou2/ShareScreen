@@ -42,6 +42,8 @@ public struct StoredConfigV1: Codable, Equatable {
     public var standbyMode: String?
     /// Standby also accepts the other computer's screen. Missing means off.
     public var standbyVideo: Bool?
+    /// Status notices and the landing ring. Missing means on.
+    public var statusHints: Bool?
 
     var deviceProfiles: [String: DeviceProfile]?
     var streamProfile: StreamProfile?
@@ -67,6 +69,7 @@ public struct StoredConfigV1: Codable, Equatable {
         case clipboardSync = "clipboard_sync"
         case standbyMode = "standby_mode"
         case standbyVideo = "standby_video"
+        case statusHints = "status_hints"
         case savedAt = "saved_at"
         case layout, deviceProfiles, streamProfile, inputOptions
     }

@@ -41,6 +41,11 @@ extension AppState {
         input.onPointerLock = { [weak self] locked, remote in
             guard let self else { return }
             self.connectionMessage = Self.pointerLockMessage(locked: locked, remote: remote, peer: self.peerName)
+            self.notify(.pointerLock(locked: locked, remote: remote))
+        }
+        input.onReturnToMac = { [weak self] point in
+            guard let self, self.statusHints else { return }
+            self.ripple.play(at: point)
         }
         input.onOwnership = { [weak self] remote in
             self?.remoteOwnership = remote
@@ -78,7 +83,14 @@ extension AppState {
         }
     }
 
+    /// Shows a status notice unless the person switched them off.
+    func notify(_ event: HUDEvent) {
+        // Unit tests never put panels on the screen.
+        guard statusHints, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        hud.show(event)
+    }
     func handleInputStop(reason: String, disposition: InputStopDisposition) {
+        if let event = HUDEvent.forStop(reason: reason) { notify(event) }
         setWorkspaceAccess(false)
         controlling = false
         remoteOwnership = false

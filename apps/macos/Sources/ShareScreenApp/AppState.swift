@@ -182,6 +182,10 @@ final class AppState: ObservableObject {
     /// Who may connect in and control this Mac while it is not controlling another computer.
     @Published var standbyMode = StandbyMode.ask
     @Published var standbyVideo = false
+    /// Short notices at the top of the screen and the ring where the pointer lands (0.15).
+    @Published var statusHints = true
+    let hud = StatusHUD()
+    let ripple = CursorRipple()
     /// An older peer (0.14) opened a clipboard-only connection: control and screens are not offered.
     var peerClipboardOnly: Bool { connectionState == .connected && sessionRoles?.textOnly == true }
     @Published var clipboardSupported = false
@@ -314,6 +318,7 @@ final class AppState: ObservableObject {
             clipboardSync = config.clipboardSync ?? true
             standbyMode = StandbyMode(rawValue: config.standbyMode ?? "") ?? .ask
             standbyVideo = config.standbyVideo ?? false
+            statusHints = config.statusHints ?? true
             peerDisplayName = String((config.peerName ?? "").prefix(64))
 
             deviceProfiles = config.deviceProfiles ?? [:]

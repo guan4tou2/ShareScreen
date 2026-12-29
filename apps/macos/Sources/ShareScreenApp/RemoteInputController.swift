@@ -53,6 +53,9 @@ final class RemoteInputController {
     var lockKeyHeld = false
     /// Locked, and whether the pointer is on the other computer.
     var onPointerLock: ((Bool, Bool) -> Void)?
+    /// The pointer came back from the other computer, at this global point.
+    var onReturnToMac: ((CGPoint) -> Void)?
+    static let emergencyReason = "已緊急停止遠端控制"
     /// The front app fills a Mac display; asked at most once a second per display.
     var fullScreenCache: (display: CGRect, time: UInt64, value: Bool)?
     var tuning = InputTuning.recommended
