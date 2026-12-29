@@ -67,7 +67,7 @@
   - [ ] Task 5.3：對齊新版雙主題色票、頂部緊急停止列、首頁瘦身與 `controller.cpp` 體驗統一——部分完成，已建置驗證，待實機：管理視窗跟隨 `AppsUseLightTheme` 並在 `WM_SETTINGCHANGE` 切換（4.1 已做，主題讀取移到 `manager_theme.hpp` 共用）；頂部「停止」按鈕在每頁都是紅色；側欄 3 頁（4.2）；分享確認的 `\\n` 誤寫已修正；傳送檔案改為先選檔，再以實際檔名與大小確認（拖放同樣）；控制視窗套用雙主題色票與深色標題列，右上新增「收合為右側邊緣（F8）」，Windows 拒絕前景切換時藍邊展開 2 秒顯示「點一下開始控制」。未做：首頁已配對裝置改為卡片（仍為下拉選單）。`check_distribution.py` 因 `dist/` 為舊封裝而失敗，於 6.3 重新封裝後驗證。
 - [ ] **Phase 6：SSDLC 安全測試、實機驗收清單重整與全量驗證**
   - [x] Task 6.1：補齊協定與影像封包 Fuzzing / 屬性測試，以及 C++ 原生測試編譯靜態檢查——已完成：`sharescreen-protocol/tests/malformed.rs`（5 項）與 `video.rs` `malformed_tests`（3 項）以固定種子產生超長長度、截斷 NALU、非法 UTF-8、深層巢狀、極端解析度、亂序與溢位序號、SSVIDEO1 標頭等輸入，全數回傳錯誤且無 panic；`scripts/check_receiver_geometry.sh` 以 ASan＋UBSan 執行 7 個 C++ 主機測試。0.15 未新增相依套件，`deny.toml` 不需變更；本機未安裝 cargo-deny，由 CI 執行。`docs/THREAT_MODEL.md` 已同步 0.15 實作（該檔為未追蹤檔案，未納入提交）。
-  - [ ] Task 6.2：精簡 `HARDWARE_ACCEPTANCE.md` 為常駐回歸矩陣並加入 0.15 畫質／延遲驗收項
+  - [x] Task 6.2：精簡 `HARDWARE_ACCEPTANCE.md` 為常駐回歸矩陣並加入 0.15 畫質／延遲驗收項——已完成：0.6.6 至 0.14.2 的版本專屬清單併入版本無關的第 10–13 節（游標軌跡與方向鍵、效能量測方法、剪貼簿與檔案、共用游標與 Windows 主控），移除已刪除的「僅剪貼簿」與手動角色流程；新增第 14 節「0.15 新增驗收項」（P0 安全、影像與編碼基準、連線與待機、前端與日常體驗）。第 1 節矩陣有他人未提交的修改，本次未動。
   - [ ] Task 6.3：執行 `scripts/verify.sh` 與 `scripts/build_all.sh` 並更新文件
 
 ---
