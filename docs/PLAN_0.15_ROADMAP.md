@@ -68,7 +68,7 @@
 - [ ] **Phase 6：SSDLC 安全測試、實機驗收清單重整與全量驗證**
   - [x] Task 6.1：補齊協定與影像封包 Fuzzing / 屬性測試，以及 C++ 原生測試編譯靜態檢查——已完成：`sharescreen-protocol/tests/malformed.rs`（5 項）與 `video.rs` `malformed_tests`（3 項）以固定種子產生超長長度、截斷 NALU、非法 UTF-8、深層巢狀、極端解析度、亂序與溢位序號、SSVIDEO1 標頭等輸入，全數回傳錯誤且無 panic；`scripts/check_receiver_geometry.sh` 以 ASan＋UBSan 執行 7 個 C++ 主機測試。0.15 未新增相依套件，`deny.toml` 不需變更；本機未安裝 cargo-deny，由 CI 執行。`docs/THREAT_MODEL.md` 已同步 0.15 實作（該檔為未追蹤檔案，未納入提交）。
   - [x] Task 6.2：精簡 `HARDWARE_ACCEPTANCE.md` 為常駐回歸矩陣並加入 0.15 畫質／延遲驗收項——已完成：0.6.6 至 0.14.2 的版本專屬清單併入版本無關的第 10–13 節（游標軌跡與方向鍵、效能量測方法、剪貼簿與檔案、共用游標與 Windows 主控），移除已刪除的「僅剪貼簿」與手動角色流程；新增第 14 節「0.15 新增驗收項」（P0 安全、影像與編碼基準、連線與待機、前端與日常體驗）。第 1 節矩陣有他人未提交的修改，本次未動。
-  - [ ] Task 6.3：執行 `scripts/verify.sh` 與 `scripts/build_all.sh` 並更新文件
+  - [x] Task 6.3：執行 `scripts/verify.sh` 與 `scripts/build_all.sh` 並更新文件——已完成（2026-12-29）：`verify.sh` 全部 PASS（Swift 357 項、Rust、C++ ASan＋UBSan、Windows UI 測試編譯、sim demo）；因上一版使用本機自簽身分，以 `scripts/build_update.sh`（沿用「ShareScreen Local Development」）完成 Windows 安裝包、Mac App、DMG 與 `check_distribution.py`，雜湊見 `dist/SHA256SUMS`。過程中修正 `tests/workspace.cpp` 跟上 4.1 色票與 5.1 RPC 變更。CHANGELOG 未實機項目均標「尚未實機驗收」。
 
 ---
 
