@@ -816,7 +816,7 @@ static void refresh(bool explicitReport=false){retime();auto status=call("{\"op\
     EnableWindow(GetDlgItem(window,38),flag(status,"can_share"));
     set(GetDlgItem(window,38),sending?"停止分享本機畫面":"分享本機畫面…");
     auto monitors=field(status,"details");
-    if(busy)monitors=sending?"正在傳送選定的本機畫面：1080p，H.264 最高 30 fps／JPEG 最高 24 fps":"請選「分享本機畫面」並確認要分享的螢幕。 "+field(status,"send_error");
+    if(busy)monitors=sending?"正在傳送選定的本機畫面：1080p，H.264 最高 60 fps（舊版 Mac 為 30 fps）／JPEG 最高 24 fps":"請選「分享本機畫面」並確認要分享的螢幕。 "+field(status,"send_error");
     if(flag(status,"out_connected")&&!videoAllowed)monitors="本次未開放畫面分享。請對方在「接受控制」勾選接收畫面，重新共享後再連線。";
     if(startNotice){
         const auto state=field(status,"state");
