@@ -35,14 +35,30 @@ final class WorkspaceStateTests: XCTestCase {
             let (x, y) = (luminance(a), luminance(b))
             return (max(x, y) + 0.05) / (min(x, y) + 0.05)
         }
-        for surface in [WorkspaceUI.colorWindow, WorkspaceUI.colorCard, WorkspaceUI.colorWell] {
-            XCTAssertGreaterThanOrEqual(ratio(WorkspaceUI.colorInk, surface), 4.5)
-            XCTAssertGreaterThanOrEqual(ratio(WorkspaceUI.colorMuted, surface), 4.5)
-            XCTAssertGreaterThanOrEqual(ratio(WorkspaceUI.colorAccentInk, surface), 4.5)
-            XCTAssertGreaterThanOrEqual(ratio(WorkspaceUI.colorDangerInk, surface), 4.5)
+        typealias Theme = (
+            window: Int, card: Int, well: Int, ink: Int, muted: Int, accentInk: Int, dangerInk: Int, accent: Int,
+            danger: Int
+        )
+        let dark: Theme = (
+            WorkspaceUI.colorWindow, WorkspaceUI.colorCard, WorkspaceUI.colorWell, WorkspaceUI.colorInk,
+            WorkspaceUI.colorMuted, WorkspaceUI.colorAccentInk, WorkspaceUI.colorDangerInk, WorkspaceUI.colorAccent,
+            WorkspaceUI.colorDanger
+        )
+        let light: Theme = (
+            WorkspaceUI.colorWindowLight, WorkspaceUI.colorCardLight, WorkspaceUI.colorWellLight,
+            WorkspaceUI.colorInkLight, WorkspaceUI.colorMutedLight, WorkspaceUI.colorAccentInkLight,
+            WorkspaceUI.colorDangerInkLight, WorkspaceUI.colorAccentLight, WorkspaceUI.colorDangerLight
+        )
+        for theme in [dark, light] {
+            for surface in [theme.window, theme.card, theme.well] {
+                XCTAssertGreaterThanOrEqual(ratio(theme.ink, surface), 4.5)
+                XCTAssertGreaterThanOrEqual(ratio(theme.muted, surface), 4.5)
+                XCTAssertGreaterThanOrEqual(ratio(theme.accentInk, surface), 4.5)
+                XCTAssertGreaterThanOrEqual(ratio(theme.dangerInk, surface), 4.5)
+            }
+            XCTAssertGreaterThanOrEqual(ratio(0xFFFFFF, theme.accent), 4.5)
+            XCTAssertGreaterThanOrEqual(ratio(0xFFFFFF, theme.danger), 4.5)
         }
-        XCTAssertGreaterThanOrEqual(ratio(0xFFFFFF, WorkspaceUI.colorAccent), 4.5)
-        XCTAssertGreaterThanOrEqual(ratio(0xFFFFFF, WorkspaceUI.colorDanger), 4.5)
     }
 }
 

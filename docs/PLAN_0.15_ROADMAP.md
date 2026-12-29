@@ -56,7 +56,7 @@
   - [x] Task 3.2：剪貼簿圖片自動轉碼（TIFF/DIB → PNG、記住偏好免重開）與串流化多檔傳輸——已建置驗證，待實機。圖片轉碼與跟隨共用剪貼簿開關的圖片同步在 0.14 已存在，本次未改；檔案上限 256 MiB 以 Hello `large-files` 協商。
   - [ ] Task 3.3：跨螢幕游標落點漣漪（Cursor Ripple）與輕量狀態 HUD——部分完成，已建置驗證，待實機：Mac HUD（鎖定游標、安全輸入暫停、延伸桌面開關、緊急停止）、游標返回 Mac 的 280 ms 漣漪、減少動態效果與「狀態提示」開關。未做：Windows HUD。
 - [ ] **Phase 4：前端設計重構 — 設計系統與 Mac SwiftUI**
-  - [ ] Task 4.1：升級雙端語意化 Design Token 與 Light／Dark 雙主題
+  - [x] Task 4.1：升級雙端語意化 Design Token 與 Light／Dark 雙主題——已建置驗證，待實機。偏差：暗色 accent 維持 `0x2F6FE0`（規劃書的 `0x3B82F6` 上白字只有 3.68:1，未達 AA）；側邊欄維持色票底色，未加 `.ultraThinMaterial`。
   - [ ] Task 4.2：側邊欄 5 頁減為 3 頁（首頁／螢幕／設定）、`SessionCard` 瘦身與 `SetupCard` 精靈化
   - [ ] Task 4.3：「螢幕」分頁內嵌互動式 `ArrangeView` 與右側 Inspector
   - [ ] Task 4.4：`ConnectionDiagram` 即時畫質膠囊與 `MenuBarExtra(.window)` Popover 化

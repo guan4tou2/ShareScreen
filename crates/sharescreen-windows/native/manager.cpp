@@ -139,24 +139,32 @@ static sharescreen::Connection link;static int stageAt=0;static bool linkReceive
 static std::wstring heroText();
 static COLORREF canvasColor,panelColor,inkColor,mutedColor,lineColor,accentColor;
 static COLORREF rgb24(unsigned rgb){return RGB(rgb>>16,(rgb>>8)&255,rgb&255);}
+// The colour set that matches Windows' app theme (0.15); high contrast still wins.
+static const WorkspaceUI::Palette* palette=&WorkspaceUI::darkPalette;
+static bool systemLight(){
+    DWORD light=0,size=sizeof(light);
+    return RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&size)==ERROR_SUCCESS&&light!=0;
+}
 static void applyPalette(HWND h){
     HIGHCONTRASTW contrast{};contrast.cbSize=sizeof(contrast);
     systemContrast=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(contrast),&contrast,0)&&(contrast.dwFlags&HCF_HIGHCONTRASTON);
-    // Dark only, the same as the Mac app; Windows high contrast still wins.
-    darkUI=!systemContrast;
+    // Follows the Windows app theme, the same as the Mac app; high contrast still wins.
+    const bool light=systemLight();
+    palette=light?&WorkspaceUI::lightPalette:&WorkspaceUI::darkPalette;
+    darkUI=!systemContrast&&!light;
     auto color=[](unsigned value,int system){return systemContrast?GetSysColor(system):rgb24(value);};
     using namespace WorkspaceUI;
-    canvasColor=color(colorWindow,COLOR_WINDOW);
-    panelColor=color(colorCard,COLOR_WINDOW);
-    inkColor=color(colorInk,COLOR_WINDOWTEXT);
-    mutedColor=color(colorMuted,COLOR_GRAYTEXT);
-    lineColor=color(colorLine,COLOR_WINDOWTEXT);
-    accentColor=color(colorAccent,COLOR_HIGHLIGHT);
+    canvasColor=color(palette->window,COLOR_WINDOW);
+    panelColor=color(palette->card,COLOR_WINDOW);
+    inkColor=color(palette->ink,COLOR_WINDOWTEXT);
+    mutedColor=color(palette->muted,COLOR_GRAYTEXT);
+    lineColor=color(palette->line,COLOR_WINDOWTEXT);
+    accentColor=color(palette->accent,COLOR_HIGHLIGHT);
     if(canvasBrush)DeleteObject(canvasBrush);
     if(panelBrush)DeleteObject(panelBrush);
     if(sideBrush)DeleteObject(sideBrush);
     canvasBrush=CreateSolidBrush(canvasColor);panelBrush=CreateSolidBrush(panelColor);
-    sideBrush=CreateSolidBrush(color(colorSidebar,COLOR_WINDOW));
+    sideBrush=CreateSolidBrush(color(palette->sidebar,COLOR_WINDOW));
     if(auto dll=LoadLibraryExW(L"dwmapi.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32)){
         using SetAttribute=HRESULT(WINAPI*)(HWND,DWORD,LPCVOID,DWORD);
         BOOL enabled=darkUI;
@@ -219,13 +227,13 @@ static void drawSidebarTab(const DRAWITEMSTRUCT& item){
  const bool selected=page==int(item.CtlID)-40;
  FillRect(dc,&rect,sideBrush);
  if(selected||(item.itemState&ODS_SELECTED)){
-   auto tint=CreateSolidBrush(systemContrast?accentColor:rgb24(WorkspaceUI::colorAccentTint));
+   auto tint=CreateSolidBrush(systemContrast?accentColor:rgb24(palette->accentTint));
    SelectObject(dc,tint);SelectObject(dc,GetStockObject(NULL_PEN));
    RoundRect(dc,rect.left,rect.top,rect.right+1,rect.bottom+1,S(WorkspaceUI::radiusControl*2),S(WorkspaceUI::radiusControl*2));
    RestoreDC(dc,saved);saved=SaveDC(dc);DeleteObject(tint);
  }
  SetBkMode(dc,TRANSPARENT);SelectObject(dc,font);
- SetTextColor(dc,systemContrast&&selected?GetSysColor(COLOR_HIGHLIGHTTEXT):selected?rgb24(WorkspaceUI::colorAccentInk):inkColor);
+ SetTextColor(dc,systemContrast&&selected?GetSysColor(COLOR_HIGHLIGHTTEXT):selected?rgb24(palette->accentInk):inkColor);
  RECT label=rect;label.left+=S(12);label.right-=S(12);
  auto title=text(item.hwndItem);
  DrawTextW(dc,title.c_str(),-1,&label,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
@@ -240,7 +248,7 @@ static void drawRoleSegment(const DRAWITEMSTRUCT& item){
  auto dc=item.hDC;RECT rect=item.rcItem;int saved=SaveDC(dc);
  const bool selected=receive_selected==(item.CtlID==46);
  const bool disabled=item.itemState&ODS_DISABLED;
- auto well=CreateSolidBrush(systemContrast?canvasColor:rgb24(WorkspaceUI::colorWell));
+ auto well=CreateSolidBrush(systemContrast?canvasColor:rgb24(palette->well));
  FillRect(dc,&rect,well);DeleteObject(well);
  if(selected||(item.itemState&ODS_SELECTED)){
    auto fill=CreateSolidBrush(selected?accentColor:lineColor);
@@ -868,9 +876,9 @@ static std::wstring computerName(){wchar_t name[MAX_COMPUTERNAME_LENGTH+1]{};DWO
 // get its text, "連線圖：…", the same as the Mac app's label.
 static void paintHero(HDC dc,const RECT& heroBox){
     using namespace WorkspaceUI;
-    const COLORREF hero=systemContrast?canvasColor:rgb24(colorHero);
-    const COLORREF ok=systemContrast?inkColor:rgb24(colorOk),accentInk=systemContrast?inkColor:rgb24(colorAccentInk);
-    const COLORREF idle=systemContrast?mutedColor:rgb24(colorIdle);
+    const COLORREF hero=systemContrast?canvasColor:rgb24(palette->hero);
+    const COLORREF ok=systemContrast?inkColor:rgb24(palette->ok),accentInk=systemContrast?inkColor:rgb24(palette->accentInk);
+    const COLORREF idle=systemContrast?mutedColor:rgb24(palette->idle);
     const float radius=float(S(radiusCard)),line=float(S(1));
     const int devices=S(170),cx1=heroBox.left+S(20)+devices/2,cx2=heroBox.right-S(20)-devices/2;
     const int iconTop=heroBox.top+S(22),lineY=heroBox.top+S(64);
@@ -966,7 +974,7 @@ static void updateAnimation(){
 static void paintWorkspace(HDC dc,const RECT& client){
     using namespace WorkspaceUI;
     const int left=S(SIDE)+S(10),right=client.right-S(10);
-    const COLORREF side=systemContrast?canvasColor:rgb24(colorSidebar);
+    const COLORREF side=systemContrast?canvasColor:rgb24(palette->sidebar);
     const float radius=float(S(radiusCard)),line=float(S(1));
     {
         Gdiplus::Graphics g(dc);g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
@@ -991,7 +999,7 @@ static void paintWorkspace(HDC dc,const RECT& client){
         if(page==0&&!workspace_live)card(226+shift,(pairForm?506:460)+shift,false);
         // The well behind the two role segments.
         if(page==0&&!workspace_live){
-            const COLORREF well=systemContrast?canvasColor:rgb24(colorWell);
+            const COLORREF well=systemContrast?canvasColor:rgb24(palette->well);
             roundShape(g,box(S(SIDE+20),S(147+HERO_SHIFT),S(SIDE+20+309),S(183+HERO_SHIFT)),float(S(9)),&well,lineColor,line);
         }
     }

@@ -46,17 +46,47 @@ for key, value in items.items():
     literal = json.dumps(value, ensure_ascii=False)
     swift += f"    static let {key}" + (": CGFloat" if isinstance(value,int) else "") + f" = {literal}\n"
     cpp += f"inline constexpr auto {key} = " + ("L" if isinstance(value,str) else "") + literal + ";\n"
-# Dark only, in neutral mid grays rather than near-black. Grays follow Tailwind zinc
-# (800 #27272a, 700 #3f3f46) and Apple's dark system grays (#2C2C2E, #3A3A3C).
-# Names say what a colour is for. Win32 draws without alpha, so tints are pre-blended.
-palette = dict(window=0x323236, sidebar=0x3A3A3F, card=0x3A3A3F, hero=0x37373C, well=0x45454B,
-               ink=0xF7F7F8, muted=0xC8C8D0, line=0x56565E, hover=0x404046,
-               accent=0x2F6FE0, accentHover=0x3B7BEB, accentInk=0xA8CAFF, accentTint=0x3C4C6C,
-               ok=0x3DBE7A, warn=0xE0A030, danger=0xC93A3A, dangerInk=0xFFB3AD, idle=0x85858F)
-for key, rgb in palette.items():
+# Two themes with the same names (0.15). Names say what a colour is for; both apps pick the
+# set that matches the system appearance, and system high contrast still wins. Win32 draws
+# without alpha, so tints are pre-blended over the card colour.
+dark = dict(window=0x1C1D21, sidebar=0x22242A, card=0x262830, hero=0x22252E, well=0x2F323C,
+            ink=0xF5F6F8, muted=0x9CA0AE, line=0x3A3D48, hover=0x2C2F38,
+            accent=0x2F6FE0, accentHover=0x3B7BEB, accentInk=0xA8CAFF, accentTint=0x1E3A66,
+            ok=0x3DBE7A, warn=0xE0A030, danger=0xC93A3A, dangerInk=0xFFB3AD, idle=0x85858F)
+light = dict(window=0xF4F5F7, sidebar=0xECEEF2, card=0xFFFFFF, hero=0xF8F9FB, well=0xE6E9EF,
+             ink=0x181A20, muted=0x5E6472, line=0xD8DCE4, hover=0xE9ECF1,
+             accent=0x2563EB, accentHover=0x1D4ED8, accentInk=0x1D4ED8, accentTint=0xDCE7FD,
+             ok=0x1E8E50, warn=0xB7791F, danger=0xC62828, dangerInk=0xB42318, idle=0x7A7F8C)
+assert dark.keys() == light.keys()
+def luminance(rgb):
+    def channel(c):
+        c /= 255
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+    return 0.2126 * channel(rgb >> 16) + 0.7152 * channel((rgb >> 8) & 255) + 0.0722 * channel(rgb & 255)
+def contrast(a, b):
+    high, low = sorted((luminance(a), luminance(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+# WCAG AA for text: 4.5:1 on every surface it is drawn on. The dark accent stays #2F6FE0
+# rather than a lighter blue so white button text keeps 4.5:1.
+for theme_name, theme in (("dark", dark), ("light", light)):
+    for text, surfaces in (("ink", ("window", "sidebar", "card", "hero", "well")),
+                           ("muted", ("window", "sidebar", "card", "hero", "well")),
+                           ("accentInk", ("accentTint", "card", "well", "window")),
+                           ("dangerInk", ("card", "well", "window"))):
+        for surface in surfaces:
+            ratio = contrast(theme[text], theme[surface])
+            if ratio < 4.5:
+                sys.exit(f"{theme_name} {text} on {surface} is {ratio:.2f}:1, below WCAG AA")
+    for fill in ("accent", "danger"):
+        if contrast(0xFFFFFF, theme[fill]) < 4.5:
+            sys.exit(f"{theme_name} white on {fill} is below WCAG AA")
+for key in dark:
     name = "color" + key[0].upper() + key[1:]
-    swift += f"    static let {name} = 0x{rgb:06X}\n"
-    cpp += f"inline constexpr unsigned {name} = 0x{rgb:06X};\n"
+    swift += f"    static let {name} = 0x{dark[key]:06X}\n"
+    swift += f"    static let {name}Light = 0x{light[key]:06X}\n"
+cpp += "struct Palette { unsigned " + ", ".join(dark) + "; };\n"
+for theme_name, theme in (("dark", dark), ("light", light)):
+    cpp += f"inline constexpr Palette {theme_name}Palette{{" + ", ".join(f"0x{theme[k]:06X}" for k in dark) + "};\n"
 metrics = dict(radiusWindow=14, radiusCard=12, radiusControl=8, fontCaption=12, fontBody=14, fontTitle=24,
                cardPadding=20, sectionGap=16)
 for key, value in metrics.items():

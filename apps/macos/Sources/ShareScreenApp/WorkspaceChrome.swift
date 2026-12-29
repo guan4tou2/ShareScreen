@@ -127,7 +127,7 @@ struct WorkspaceSidebar: View {
                     .foregroundStyle(selected ? WorkspacePalette.accentInk : Color.primary)
                     .background(
                         RoundedRectangle(cornerRadius: WorkspaceUI.radiusControl)
-                            .fill(selected ? WorkspacePalette.color(WorkspaceUI.colorAccentTint) : .clear)
+                            .fill(selected ? WorkspacePalette.accentTint : .clear)
                     )
                     .contentShape(Rectangle())
                 }
@@ -318,11 +318,12 @@ struct ConnectionDiagram: View {
 }
 
 extension WorkspacePalette {
-    static let sidebar = color(WorkspaceUI.colorSidebar)
-    static let hero = color(WorkspaceUI.colorHero)
-    static let well = color(WorkspaceUI.colorWell)
-    static let ok = color(WorkspaceUI.colorOk)
-    static let danger = color(WorkspaceUI.colorDanger)
+    static let sidebar = themed(WorkspaceUI.colorSidebar, WorkspaceUI.colorSidebarLight)
+    static let hero = themed(WorkspaceUI.colorHero, WorkspaceUI.colorHeroLight)
+    static let well = themed(WorkspaceUI.colorWell, WorkspaceUI.colorWellLight)
+    static let ok = themed(WorkspaceUI.colorOk, WorkspaceUI.colorOkLight)
+    static let danger = themed(WorkspaceUI.colorDanger, WorkspaceUI.colorDangerLight)
+    static let accentTint = themed(WorkspaceUI.colorAccentTint, WorkspaceUI.colorAccentTintLight)
 }
 
 /// Page title with an optional action on the right, the same on every tab.
