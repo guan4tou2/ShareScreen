@@ -817,7 +817,7 @@ static void refresh(bool explicitReport=false){retime();auto status=call("{\"op\
     set(GetDlgItem(window,38),sending?"停止分享本機畫面":"分享本機畫面…");
     auto monitors=field(status,"details");
     if(busy)monitors=sending?"正在傳送選定的本機畫面：1080p，H.264 最高 30 fps／JPEG 最高 24 fps":"請選「分享本機畫面」並確認要分享的螢幕。 "+field(status,"send_error");
-    if(flag(status,"out_connected")&&!videoAllowed)monitors="本次未開放畫面分享。請在接收端的「接受控制」勾選接收畫面，重新開始共享後再連線。";
+    if(flag(status,"out_connected")&&!videoAllowed)monitors="本次未開放畫面分享。請對方在「接受控制」勾選接收畫面，重新共享後再連線。";
     if(startNotice){
         const auto state=field(status,"state");
         if(sharing&&!state.empty()&&state!="starting"){startNotice=false;set(notice,"");}
@@ -841,10 +841,10 @@ static void refresh(bool explicitReport=false){retime();auto status=call("{\"op\
     std::string next=field(status,"next_step");
     if(next.empty()){
         if(sharing&&!stopping)next="共享進行中；要恢復本機操作請按「停止共享」。";
-        else if(!field(status,"pair_request").empty())next="有裝置要求配對。確認這是你剛剛在另一台電腦發起的要求，再按「允許此裝置」；未允許不會連線。";
+        else if(!field(status,"pair_request").empty())next="有裝置要求配對。確認是你剛在另一台電腦發起的，再按「允許此裝置」。";
         else if(field(status,"pair_status")=="正在完成配對")next="正在完成配對；完成後即可開始共享。";
         else if(field(status,"pair_status")=="配對完成")next="配對完成；之後按「開始共享」即可。";
-        else if(!paired)next="下一步：按「顯示配對碼」，在另一台電腦輸入這六位數字，再回到這裡按「允許此裝置」。";
+        else if(!paired)next="下一步：按「顯示配對碼」，在另一台輸入後，回到這裡按「允許此裝置」。";
         else next="下一步：按「開始共享」，再到主控電腦按「連線到裝置」。";
     }
     if(!session_busy&&!pairing_open&&!fatal){
@@ -1141,7 +1141,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         for(int i=4;i<7;i++)control(L"BUTTON",groups[i],60+i,20,146,100,30,0,WS_TABSTOP|BS_OWNERDRAW);
         sectionDisplay=control(L"STATIC",WorkspaceUI::displayTitle,0,36,205,680,24,0,SS_NOPREFIX);
         sectionNote=control(L"STATIC",L"配對、選擇或移除裝置都在首頁；選好裝置會自動尋找位址。",0,36,250,680,44,0,SS_NOPREFIX);
-        displayNote=control(L"STATIC",L"在「螢幕」選擇要分享的本機桌面。接收延伸桌面時，請在主控端的「設定」調整解析度、更新率和編碼。",0,36,250,680,44,0,SS_NOPREFIX);
+        displayNote=control(L"STATIC",L"在「螢幕」選擇要分享的桌面；延伸桌面的畫質在主控端的「設定」調整。",0,36,250,680,44,0,SS_NOPREFIX);
         const wchar_t* metrics[]={WorkspaceUI::rtt,WorkspaceUI::sent,WorkspaceUI::received,WorkspaceUI::painted};
         for(int i=0;i<4;i++){
             control(L"STATIC",metrics[i],87+i,36+170*i,235,163,23,0);
@@ -1267,7 +1267,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         refresh();updateAccessibility();updateAnimation();
         return 0;
     }
-    if(msg==WM_APP+1){if(lp==WM_LBUTTONDBLCLK||lp==WM_LBUTTONUP){ShowWindow(h,SW_RESTORE);SetForegroundWindow(h);}if(lp==WM_RBUTTONUP){POINT p;GetCursorPos(&p);auto menu=CreatePopupMenu();AppendMenuW(menu,MF_STRING,20,L"開啟 ShareScreen");AppendMenuW(menu,MF_STRING,2,L"停止並釋放輸入");AppendMenuW(menu,MF_STRING,11,L"離開");SetForegroundWindow(h);int selected=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,h,nullptr);DestroyMenu(menu);if(selected==20){ShowWindow(h,SW_RESTORE);SetForegroundWindow(h);}else if(selected)SendMessageW(h,WM_COMMAND,selected,0);}return 0;}
+    if(msg==WM_APP+1){if(lp==WM_LBUTTONDBLCLK||lp==WM_LBUTTONUP){ShowWindow(h,SW_RESTORE);SetForegroundWindow(h);}if(lp==WM_RBUTTONUP){POINT p;GetCursorPos(&p);auto menu=CreatePopupMenu();AppendMenuW(menu,MF_STRING,20,L"開啟 ShareScreen");AppendMenuW(menu,MF_STRING,2,L"停止並釋放輸入");AppendMenuW(menu,MF_STRING,11,WorkspaceUI::quitApp);SetForegroundWindow(h);int selected=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,h,nullptr);DestroyMenu(menu);if(selected==20){ShowWindow(h,SW_RESTORE);SetForegroundWindow(h);}else if(selected)SendMessageW(h,WM_COMMAND,selected,0);}return 0;}
     if(msg==WM_APP+2){ // 背景安裝／解除安裝／開啟完成（或失敗）；指標由此唯一接收點釋放
         auto* p=(Pending*)lp;std::string reply=p?p->result:std::string();delete p;
         op_active=false;restore_setup_buttons();result(reply);refresh();
@@ -1401,7 +1401,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_CLOSE){
         cancel_role();
         if(setup){if(op_active){set(notice,"動作仍在執行，無法關閉；請等待完成或失敗訊息。");return 0;}DestroyWindow(h);return 0;}
-        if(!tray_hint){tray_hint=true;tray.uFlags|=NIF_INFO;wcscpy_s(tray.szInfo,L"ShareScreen 已縮小到通知區；共享與配對持續運作。要完全離開，請在視窗或通知區選「離開」。");wcscpy_s(tray.szInfoTitle,L"ShareScreen");tray.dwInfoFlags=NIIF_INFO;Shell_NotifyIconW(NIM_MODIFY,&tray);}
+        if(!tray_hint){tray_hint=true;tray.uFlags|=NIF_INFO;wcscpy_s(tray.szInfo,L"ShareScreen 已縮小到通知區，共享與配對持續運作。要完全離開，請選「結束 ShareScreen」。");wcscpy_s(tray.szInfoTitle,L"ShareScreen");tray.dwInfoFlags=NIIF_INFO;Shell_NotifyIconW(NIM_MODIFY,&tray);}
         ShowWindow(h,SW_HIDE);return 0;
     }
     if(!setup&&!systemContrast&&msg==WM_NOTIFY&&lp&&(wp==80||wp==81)){

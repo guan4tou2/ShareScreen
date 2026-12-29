@@ -222,3 +222,50 @@ struct DiagnosticCopyView: View {
         }
     }
 }
+
+/// The four numbers the diagnostics card shows at a glance; "—" when there is no recent sample.
+enum DiagnosticKPI {
+    struct Item: Equatable, Identifiable {
+        let label: String
+        let value: String
+        var id: String { label }
+    }
+    static func items(
+        connected: Bool, snapshot: NetworkSnapshot?, streamID: UInt64?, encodeMS: Double
+    ) -> [Item] {
+        let live = connected ? snapshot : nil
+        func number(_ value: Double?, _ unit: String, digits: Int = 1) -> String {
+            guard let value, value.isFinite else { return "—" }
+            return String(format: "%.\(digits)f \(unit)", value)
+        }
+        let receiver = live?.receiver.flatMap { $0.stream_id == streamID && streamID != nil ? $0 : nil }
+        return [
+            Item(label: "往返延遲", value: number(live?.rtt_ms, "ms")),
+            Item(label: "影像速率", value: number(streamID == nil ? nil : live?.video_mbps, "Mbps")),
+            Item(
+                label: "Windows 顯示",
+                value: number(receiver.map { Double($0.painted_fps_milli) / 1000 }, "fps")),
+            Item(label: "Mac 編碼", value: number(streamID == nil || encodeMS <= 0 ? nil : encodeMS, "ms")),
+        ]
+    }
+}
+
+/// Sampled with the rest of the telemetry; only these four labels redraw.
+struct DiagnosticKPIRow: View {
+    @ObservedObject var app: AppState
+    var body: some View {
+        let items = DiagnosticKPI.items(
+            connected: app.connectionState == .connected, snapshot: app.networkSnapshot,
+            streamID: app.activeStreamID, encodeMS: app.streamPerformance.averageEncodeMS)
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(items) { item in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.label).font(.caption).foregroundStyle(.secondary)
+                    Text(item.value).monospacedDigit()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+}

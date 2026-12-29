@@ -91,3 +91,28 @@ final class DiagnosticSummaryTests: XCTestCase {
         XCTAssertFalse(summary.contains("PRIVATE_VERSION"))
     }
 }
+
+final class DiagnosticKPITests: XCTestCase {
+    func snapshot(stream: UInt64) -> NetworkSnapshot {
+        var value = NetworkSnapshot(
+            supported: true, local_endpoint: "a", peer_endpoint: "b", rtt_ms: 1.26, rtt_age_ms: 0, remote: nil,
+            report_age_ms: 0, video_mbps: 42)
+        value.receiver = ReceiverPerformance(
+            stream_id: stream, received_fps_milli: 30_000, painted_fps_milli: 29_500, decode_us: 0, convert_us: 0,
+            paint_us: 0, width: 1920, height: 1080, overwritten_fps_milli: 0)
+        return value
+    }
+    func testLiveStreamShowsAllFour() {
+        let items = DiagnosticKPI.items(connected: true, snapshot: snapshot(stream: 7), streamID: 7, encodeMS: 3.04)
+        XCTAssertEqual(items.map(\.value), ["1.3 ms", "42.0 Mbps", "29.5 fps", "3.0 ms"])
+    }
+    func testNoStreamOrOldStreamShowsDashes() {
+        let idle = DiagnosticKPI.items(connected: true, snapshot: snapshot(stream: 7), streamID: nil, encodeMS: 0)
+        XCTAssertEqual(idle.map(\.value), ["1.3 ms", "—", "—", "—"])
+        let other = DiagnosticKPI.items(connected: true, snapshot: snapshot(stream: 6), streamID: 7, encodeMS: 2)
+        XCTAssertEqual(other[2].value, "—", "a sample from an earlier stream is not shown")
+        let offline = DiagnosticKPI.items(connected: false, snapshot: snapshot(stream: 7), streamID: 7, encodeMS: 2)
+        XCTAssertEqual(offline.map(\.value).prefix(3), ["—", "—", "—"])
+    }
+}
+

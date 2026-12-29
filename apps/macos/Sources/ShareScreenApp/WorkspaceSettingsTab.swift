@@ -315,6 +315,7 @@ struct AdvancedTab: View {
                     app.refreshNetwork()
                 }
             }
+            DiagnosticKPIRow(app: app)
             Text(app.connectionMessage).textSelection(.enabled)
             Text(app.videoMessage).textSelection(.enabled)
             DiagnosticCopyView(app: app, alwaysVisible: true)
