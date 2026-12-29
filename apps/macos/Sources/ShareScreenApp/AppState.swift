@@ -394,6 +394,18 @@ final class AppState: ObservableObject {
             videoPhase == .error ? videoMessage : connectionMessage,
             wireless: !attemptedAddress.hasPrefix("169.254.") && localNetwork.onWiFiOnly)
     }
+    /// "有線，2 ms，1080p60 HEVC" while the extended desktop runs, for the connection diagram.
+    var liveQuality: String? {
+        guard videoPhase == .active, let network = networkSnapshot else { return nil }
+        let rtt = (network.rtt_age_ms ?? .max) <= 15_000 ? network.rtt_ms : nil
+        return Self.liveQuality(wireless: wirelessRoute, rtt: rtt, profile: displayStream.profile)
+    }
+    static func liveQuality(wireless: Bool, rtt: Double?, profile: StreamProfile) -> String {
+        var parts = [wireless ? "Wi-Fi" : "有線"]
+        if let rtt { parts.append(rtt < 1 ? "<1 ms" : "\(Int(rtt.rounded())) ms") }
+        parts.append("\(profile.pixelHeight)p\(profile.fps) \(profile.hevc ? "HEVC" : "H.264")")
+        return parts.joined(separator: "，")
+    }
     /// The connected session runs over Wi-Fi on this Mac or on the other computer.
     var wirelessRoute: Bool {
         guard let network = networkSnapshot else { return false }

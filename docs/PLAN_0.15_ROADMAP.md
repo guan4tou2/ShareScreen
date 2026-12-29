@@ -59,7 +59,7 @@
   - [x] Task 4.1：升級雙端語意化 Design Token 與 Light／Dark 雙主題——已建置驗證，待實機。偏差：暗色 accent 維持 `0x2F6FE0`（規劃書的 `0x3B82F6` 上白字只有 3.68:1，未達 AA）；側邊欄維持色票底色，未加 `.ultraThinMaterial`。
   - [ ] Task 4.2：側邊欄 5 頁減為 3 頁（首頁／螢幕／設定）、`SessionCard` 瘦身與 `SetupCard` 精靈化——部分完成，已建置驗證，待實機：雙端 3 頁側邊欄（⌘／Ctrl＋1–3；裝置併入首頁、診斷併入設定）、設定精靈收合、首頁 SessionCard 移除速度與說明折疊、檔案傳輸移到首頁、3 個畫質情境、3 段斷線後選單。未做：首頁已配對裝置「卡片列」視覺、選單列傳檔（Task 4.4）、「銳利」只到 1440p。
   - [ ] Task 4.3：「螢幕」分頁內嵌互動式 `ArrangeView` 與右側 Inspector——部分完成，已建置驗證，待實機：排列畫布內嵌「螢幕」頁、移除獨立排列視窗（選單列改切到「螢幕」頁）、右側 Inspector（窄時折到下方：名稱、來源、尺寸、設為延伸目標、畫質）、兩台電腦不同色相與角落系統圖示、延伸中螢幕高亮與畫質標籤、空狀態。未做：縫隙中點浮動「貼齊此邊」（仍在畫布下方列出）、控制中游標位置圓點。
-  - [ ] Task 4.4：`ConnectionDiagram` 即時畫質膠囊與 `MenuBarExtra(.window)` Popover 化
+  - [x] Task 4.4：`ConnectionDiagram` 即時畫質膠囊與 `MenuBarExtra(.window)` Popover 化——已建置驗證，待實機。膠囊以全形逗號分隔（例：有線，2 ms，1080p60 HEVC），不用中間點。
   - [ ] Task 4.5：細節打磨（檔案另存保留安全原檔名與拖放高亮、配對碼分組倒數、診斷收進設定頁、極簡文案瘦身）
 - [ ] **Phase 5：Windows 管理視窗重構與雙端對齊**
   - [ ] Task 5.1：拆分 `manager.cpp` 並導入 Stack/Flex Layout Helper（消除硬編碼座標）

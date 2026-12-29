@@ -37,6 +37,7 @@ struct ShareScreenApp: App {
         } label: {
             MenuBarLabel(app: app)
         }
+        .menuBarExtraStyle(.window)
         Window(WorkspaceUI.details, id: "connection-status") {
             ConnectionStatusView(app: app).modifier(WorkspaceTheme())
         }

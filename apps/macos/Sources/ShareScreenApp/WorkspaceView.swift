@@ -130,7 +130,9 @@ struct WorkspaceView: View {
                 Spacer()
                 StageRow(stages: stages)
             }
-            ConnectionDiagram(model: connectionModel)
+            ConnectionDiagram(
+                model: connectionModel, quality: app.receiverVisible ? nil : app.liveQuality,
+                openDetails: { openWindow(id: "connection-status") })
             StandbyBanner(app: app, host: app.hostReceiver)
             if !app.receiverVisible, let update = app.peerUpdate, let message = update.message {
                 DashboardCard {

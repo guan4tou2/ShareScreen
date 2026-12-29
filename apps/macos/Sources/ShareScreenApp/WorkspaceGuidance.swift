@@ -179,6 +179,10 @@ enum RecoveryPolicy {
 enum SpeedPreset: String, CaseIterable, Identifiable {
     case slow = "慢", standard = "標準", fast = "快"
     var id: String { rawValue }
+    /// The preset these gains came from, or nil for custom speeds.
+    static func matching(pointer: Double, scroll: Double) -> Self? {
+        allCases.first { abs($0.pointer - pointer) < 0.001 && abs($0.scroll - scroll) < 0.001 }
+    }
     var pointer: Double {
         Double([WorkspaceUI.pointerSlow, WorkspaceUI.pointerStandard, WorkspaceUI.pointerFast][index]) / 10
     }

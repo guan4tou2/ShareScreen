@@ -230,6 +230,9 @@ struct StageRow: View {
 
 struct ConnectionDiagram: View {
     let model: ConnectionModel
+    /// Route, delay and stream while the extended desktop runs; a click opens the details.
+    var quality: String? = nil
+    var openDetails: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var phase: CGFloat = 0
 
@@ -241,7 +244,15 @@ struct ConnectionDiagram: View {
             )
             .frame(width: 180)
             VStack(spacing: 10) {
-                Text(model.label).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                if let quality {
+                    Button(action: { openDetails?() }) {
+                        Text(quality).font(.caption).monospacedDigit().padding(.horizontal, 8).padding(.vertical, 2)
+                            .background(Capsule().fill(WorkspacePalette.accentTint))
+                            .foregroundStyle(WorkspacePalette.accentInk)
+                    }.buttonStyle(.plain).help("開啟連線詳情")
+                } else {
+                    Text(model.label).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
                 link.frame(height: 24)
                 Text(model.hint).font(.caption).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity)
