@@ -1,0 +1,55 @@
+// Host test for the manager window's flow layout, theme choice and JSON quoting (Task 5.1).
+#include "../manager_layout.hpp"
+#include "../manager_rpc.hpp"
+#include "../manager_theme.hpp"
+#include <cassert>
+#include <cstdio>
+int main() {
+    using namespace sharescreen;
+    // The flow column reproduces the settings positions the window used before 0.15.
+    assert(layout::settingsTop(layout::settingsGeneral) == 104);
+    assert(layout::settingsTop(layout::settingsInput) == 300);
+    assert(layout::settingsTop(layout::settingsDisplay) == 677);
+    assert(layout::settingsTop(layout::settingsFiles) == 839);
+    assert(layout::settingsEnd() == 1037);
+    // Cards never overlap.
+    for (int i = 0; i + 1 < layout::settingsCount; ++i)
+        assert(layout::settingsTop(layout::SettingsSection(i)) + layout::settingsCardHeight[i] <
+               layout::settingsTop(layout::SettingsSection(i + 1)));
+    // Equal columns: same as the inline formula they replace, and they fill the row exactly.
+    for (unsigned dpi : {96u, 120u, 144u}) {
+        for (int right : {540, 760, 1013, 1920}) {
+            const int width = layout::scale(right, dpi);
+            for (int count : {3, 4, 5}) {
+                const int left = layout::scale(20, dpi), gap = layout::scale(4, dpi);
+                const auto row = layout::hstack(left, width - 2 * left, gap, count);
+                assert((int)row.size() == count);
+                const int span = width - 2 * left + gap;
+                for (int i = 0; i < count; ++i) {
+                    assert(row[i].x == left + span * i / count);
+                    assert(row[i].width == left + span * (i + 1) / count - row[i].x - gap);
+                    assert(row[i].width > 0);
+                    if (i) assert(row[i].x == row[i - 1].x + row[i - 1].width + gap);
+                }
+                assert(row.back().x + row.back().width == width - left);
+            }
+        }
+    }
+    assert(layout::hstack(0, 100, 4, 0).empty());
+    // 100%, 125% and 150%: rounds like MulDiv.
+    assert(layout::scale(10, 96) == 10 && layout::scale(10, 120) == 13 && layout::scale(10, 144) == 15);
+    assert(layout::scale(1, 120) == 1 && layout::scale(2, 120) == 3 && layout::scale(-2, 120) == -3);
+    assert(layout::scale(1037, 144) == 1556);
+    // Theme: app theme picks the palette, high contrast switches to system colours.
+    assert(theme::choose(true, false).palette == &WorkspaceUI::lightPalette);
+    assert(theme::choose(false, false).palette == &WorkspaceUI::darkPalette && theme::choose(false, false).dark);
+    assert(!theme::choose(false, true).dark && theme::choose(false, true).systemColors);
+    assert(!theme::choose(true, false).dark);
+    assert(theme::rgb24(0x2F6FE0) == 0xE06F2Ful);
+    // Commands built for Rust stay valid JSON.
+    assert(rpc::quote("a\"b\\c\nd\te\x01") == "\"a\\\"b\\\\c\\nd\\te\"");
+    rpc::Client empty;
+    assert(rpc::field(empty.call("{}"), "error") == "無法取得結果");
+    assert(rpc::flag("{\"ok\":true}", "ok") && !rpc::flag("{\"x\":{\"ok\":true}}", "ok"));
+    std::puts("manager layout ok");
+}

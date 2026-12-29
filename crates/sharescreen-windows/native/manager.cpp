@@ -26,13 +26,16 @@ namespace Gdiplus{using std::min;using std::max;}
 #include <initguid.h>
 #include <oleacc.h>
 #include "connection_model.hpp"
-#include "json_view.hpp"
+#include "manager_layout.hpp"
+#include "manager_rpc.hpp"
+#include "manager_theme.hpp"
 #include <memory>
-using Action=char*(*)(const char*);using Free=void(*)(char*);
+using sharescreen::rpc::Action;using sharescreen::rpc::Free;
+namespace layout=sharescreen::layout;
 #ifndef WM_DPICHANGED
 #define WM_DPICHANGED 0x02E0
 #endif
-static Action action;static Free free_result;static HWND window;static UINT dpi=96;
+static sharescreen::rpc::Client rpc;static HWND window;static UINT dpi=96;
 static bool outbound=false;
 static constexpr auto optionsPath=L"Software\\ShareScreen";
 static void speedSettings(HWND h,int pointer,int scroll,bool save){
@@ -77,14 +80,12 @@ static std::vector<std::string> peer_fps; // 完整指紋清單，索引對應�
 static std::vector<std::string> peer_names; // 對方在 Hello 回報的電腦名稱，索引對應 peer_fps；空字串代表未知
 static std::string last_trusted;
 static std::string shown_request; // 目前畫面上顯示的待確認要求權杖；允許／拒絕只使用這個值
-static std::string call(const std::string& input){char* p=action(input.c_str());std::string result=p?p:"{\"error\":\"無法取得結果\"}";if(p)free_result(p);return result;}
+static std::string call(const std::string& input){return rpc.call(input);}
 static std::string utf8(const std::wstring& s){int n=WideCharToMultiByte(CP_UTF8,0,s.c_str(),(int)s.size(),nullptr,0,nullptr,nullptr);std::string out(n,0);if(n)WideCharToMultiByte(CP_UTF8,0,s.c_str(),(int)s.size(),out.data(),n,nullptr,nullptr);return out;}
 static std::wstring wide(const std::string& s){int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.c_str(),(int)s.size(),nullptr,0);std::wstring out(n,0);if(n)MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.c_str(),(int)s.size(),out.data(),n);return out;}
-static std::string quote(const std::string& text){std::string out="\"";for(unsigned char c:text){if(c=='"'||c=='\\'){out+='\\';out+=(char)c;}else if(c=='\n')out+="\\n";else if(c=='\r')out+="\\r";else if(c=='\t')out+="\\t";else if(c>=32)out+=(char)c;}return out+'"';}
+using sharescreen::rpc::quote;
 // Top-level members of an agent reply. One reply is parsed once, however many members are read.
-static const sharescreen::JsonView& view(const std::string& json){static std::string last;static std::unique_ptr<sharescreen::JsonView> parsed;if(!parsed||json!=last){last=json;parsed=std::make_unique<sharescreen::JsonView>(last);}return *parsed;}
-static std::string field(const std::string& json,const char* key){return view(json).str(key);}
-static bool flag(const std::string& json,const char* key){return view(json).flag(key);}
+using sharescreen::rpc::view;using sharescreen::rpc::field;using sharescreen::rpc::flag;
 static std::wstring text(HWND h){int n=GetWindowTextLengthW(h);std::wstring s(n+1,0);GetWindowTextW(h,s.data(),n+1);s.resize(n);return s;}
 // 文字沒變就不重設：狀態每秒輪詢一次，重設相同文字會讓標籤每秒閃一下。
 static void set(HWND h,const std::string& s){
@@ -138,7 +139,7 @@ static constexpr int SIDE=224,HERO_TOP=100,HERO_HEIGHT=124,HERO_SHIFT=100;
 static sharescreen::Connection link;static int stageAt=0;static bool linkReceiver=false;
 static std::wstring heroText();
 static COLORREF canvasColor,panelColor,inkColor,mutedColor,lineColor,accentColor;
-static COLORREF rgb24(unsigned rgb){return RGB(rgb>>16,(rgb>>8)&255,rgb&255);}
+static COLORREF rgb24(unsigned rgb){return (COLORREF)sharescreen::theme::rgb24(rgb);}
 // The colour set that matches Windows' app theme (0.15); high contrast still wins.
 static const WorkspaceUI::Palette* palette=&WorkspaceUI::darkPalette;
 static bool systemLight(){
@@ -149,9 +150,8 @@ static void applyPalette(HWND h){
     HIGHCONTRASTW contrast{};contrast.cbSize=sizeof(contrast);
     systemContrast=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(contrast),&contrast,0)&&(contrast.dwFlags&HCF_HIGHCONTRASTON);
     // Follows the Windows app theme, the same as the Mac app; high contrast still wins.
-    const bool light=systemLight();
-    palette=light?&WorkspaceUI::lightPalette:&WorkspaceUI::darkPalette;
-    darkUI=!systemContrast&&!light;
+    const auto choice=sharescreen::theme::choose(systemLight(),systemContrast);
+    palette=choice.palette;darkUI=choice.dark;
     auto color=[](unsigned value,int system){return systemContrast?GetSysColor(system):rgb24(value);};
     using namespace WorkspaceUI;
     canvasColor=color(palette->window,COLOR_WINDOW);
@@ -213,7 +213,9 @@ static HWND roles[2],home_pair,screen_hint,detail_button;
 static HWND badge,heroView,displayNote;
 // Settings is one page of four cards, the same as the Mac app. Positions are 96-DPI units from
 // the top of the page, before scrolling.
-enum{SET_GENERAL=104,SET_INPUT=300,SET_DISPLAY=677,SET_FILES=839,SET_END=1037};
+// Tops of the settings cards come from a flow column (manager_layout.hpp), not typed pixels.
+static const int SET_GENERAL=layout::settingsTop(layout::settingsGeneral),SET_INPUT=layout::settingsTop(layout::settingsInput),
+    SET_DISPLAY=layout::settingsTop(layout::settingsDisplay),SET_FILES=layout::settingsTop(layout::settingsFiles),SET_END=layout::settingsEnd();
 static int settingsScroll=0;
 static std::vector<HWND> clippedControls;
 static HWND lastFocus=nullptr;
@@ -465,13 +467,12 @@ static void relayout(){
             if(p.c==diag_edit){ /* already inset */ }
             else if(id==45||id==46){ /* the role switch stays at the left edge */ }
             else if(id>=60&&id<=66){
-                int i=id<64?id-60:id-64;
-                int count=id<64?4:3,span=r.right-2*S(20)+S(4);
-                x=S(20)+span*i/count;width=S(20)+span*(i+1)/count-x-S(4);
+                const int i=id<64?id-60:id-64;
+                const auto row=layout::hstack(S(20),r.right-2*S(20),S(4),id<64?4:3);
+                x=row[i].x;width=row[i].width;
             }else if(id>=40&&id<=44){
-                int span=r.right-2*S(20)+S(4);
-                x=S(20)+span*(id-40)/5;
-                width=S(20)+span*(id-39)/5-x-S(4);
+                const auto row=layout::hstack(S(20),r.right-2*S(20),S(4),5);
+                x=row[id-40].x;width=row[id-40].width;
             }else if(id==34||id==35||id==37){
                 width=(r.right-2*S(20)-S(WorkspaceUI::gutter))/2;
                 x=(id==46||id==35||id==37)?r.right-S(20)-width:S(20);
@@ -992,8 +993,10 @@ static void paintWorkspace(HDC dc,const RECT& client){
         if(page==3){
             int top,bottom;settingsView(client,top,bottom);
             g.SetClip(Gdiplus::Rect(left,top,right-left,bottom-top));
-            const int sections[][2]={{SET_GENERAL,150},{SET_INPUT,365},{SET_DISPLAY,150},{SET_FILES,186}};
-            for(auto& s:sections)card(s[0]-settingsScroll,s[0]+s[1]-settingsScroll,true);
+            for(int i=0;i<layout::settingsCount;++i){
+                const int top=layout::settingsTop(layout::SettingsSection(i));
+                card(top-settingsScroll,top+layout::settingsCardHeight[i]-settingsScroll,true);
+            }
             g.ResetClip();
             // A thin bar on the right shows where the page is scrolled to.
             if(const int most=settingsMax();most>0){
@@ -1365,7 +1368,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_DESTROY){if(canvasBrush)DeleteObject(canvasBrush);if(panelBrush)DeleteObject(panelBrush);if(sideBrush)DeleteObject(sideBrush);canvasBrush=panelBrush=sideBrush=nullptr;if(accProps){accProps->Release();accProps=nullptr;}KillTimer(h,1);if(!setup)Shell_NotifyIconW(NIM_DELETE,&tray);if(font)DeleteObject(font);if(head)DeleteObject(head);if(big)DeleteObject(big);if(title)DeleteObject(title);PostQuitMessage(0);return 0;}
     return DefWindowProcW(h,msg,wp,lp);
 }
-extern "C" int ss_manager_show(Action a,Free f,int is_setup,int hidden){action=a;free_result=f;setup=is_setup!=0;quiet=hidden!=0;diag=false;tray_hint=false;op_active=false;pairing_open=false;state_colour=inkColor;announced_request.clear();tray_state.clear();tray={};enable_visual_styles();placements.clear();quick_controls.clear();peer_fps.clear();last_trusted.clear();const wchar_t* cls=setup?L"ShareScreenSetup":L"ShareScreenManager";if(HWND old=FindWindowW(cls,nullptr)){ShowWindow(old,SW_RESTORE);SetForegroundWindow(old);return 0;}WNDCLASSW c={};c.lpfnWndProc=proc;c.hInstance=GetModuleHandleW(nullptr);c.lpszClassName=cls;c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hIcon=app_icon(SM_CXICON,SM_CYICON);c.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);RegisterClassW(&c);
+extern "C" int ss_manager_show(Action a,Free f,int is_setup,int hidden){rpc.action=a;rpc.release=f;setup=is_setup!=0;quiet=hidden!=0;diag=false;tray_hint=false;op_active=false;pairing_open=false;state_colour=inkColor;announced_request.clear();tray_state.clear();tray={};enable_visual_styles();placements.clear();quick_controls.clear();peer_fps.clear();last_trusted.clear();const wchar_t* cls=setup?L"ShareScreenSetup":L"ShareScreenManager";if(HWND old=FindWindowW(cls,nullptr)){ShowWindow(old,SW_RESTORE);SetForegroundWindow(old);return 0;}WNDCLASSW c={};c.lpfnWndProc=proc;c.hInstance=GetModuleHandleW(nullptr);c.lpszClassName=cls;c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hIcon=app_icon(SM_CXICON,SM_CYICON);c.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);RegisterClassW(&c);
     DWORD style=WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN;RECT rc={0,0,setup?760:760+SIDE,setup?470:780};AdjustWindowRectEx(&rc,style,FALSE,0);
     font=nullptr;head=nullptr;big=nullptr;title=nullptr;
     HWND h=CreateWindowW(cls,setup?L"ShareScreen 安裝程式":WorkspaceUI::workspaceTitle,style,CW_USEDEFAULT,CW_USEDEFAULT,rc.right-rc.left,rc.bottom-rc.top,nullptr,nullptr,c.hInstance,nullptr);if(!h)return 1;SendMessageW(h,WM_SETICON,ICON_SMALL,(LPARAM)app_icon(SM_CXSMICON,SM_CYSMICON));

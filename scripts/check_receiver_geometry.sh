@@ -21,3 +21,6 @@ trap 'rm -rf "$task_geometry_dir"' EXIT
 "${SHARESCREEN_HOST_CXX:-c++}" -std=c++17 -Wall -Wextra -Werror \
   crates/sharescreen-windows/native/tests/share_policy.cpp -o "$task_geometry_dir/share_policy"
 "$task_geometry_dir/share_policy"
+"${SHARESCREEN_HOST_CXX:-c++}" -std=c++17 -Wall -Wextra -Werror \
+  crates/sharescreen-windows/native/tests/manager_layout.cpp -o "$task_geometry_dir/manager_layout"
+"$task_geometry_dir/manager_layout"

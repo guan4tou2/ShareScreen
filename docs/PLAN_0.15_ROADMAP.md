@@ -62,7 +62,7 @@
   - [x] Task 4.4：`ConnectionDiagram` 即時畫質膠囊與 `MenuBarExtra(.window)` Popover 化——已建置驗證，待實機。膠囊以全形逗號分隔（例：有線，2 ms，1080p60 HEVC），不用中間點。
   - [ ] Task 4.5：細節打磨（檔案另存保留安全原檔名與拖放高亮、配對碼分組倒數、診斷收進設定頁、極簡文案瘦身）——部分完成，已建置驗證，待實機：另存預設檔名與大小格式、拖放高亮、行內傳送確認（取代 NSAlert，傳送在右）、接收卡片顯示裝置名稱並移出撤銷配對、確認對話框補取消、配對碼 XXX XXX 分組／複製／120 秒倒數、頂部狀態點擊改捲到設定的診斷區、Mac 13 段常駐長說明改短句加滑鼠提示、alert 移到主視窗（排列視窗已移除）。未做：ConnectionStatusView 的 KPI 完整搬進診斷區（仍以「連線詳情」視窗呈現技術細節）、Windows manager.cpp 文案瘦身。
 - [ ] **Phase 5：Windows 管理視窗重構與雙端對齊**
-  - [ ] Task 5.1：拆分 `manager.cpp` 並導入 Stack/Flex Layout Helper（消除硬編碼座標）
+  - [ ] Task 5.1：拆分 `manager.cpp` 並導入 Stack/Flex Layout Helper（消除硬編碼座標）——部分完成，已建置驗證，待實機：新增 `manager_layout.hpp`（`vstack`／`hstack`／`scale`）、`manager_rpc.hpp`（JSON 呼叫、跳脫與解析快取）、`manager_theme.hpp`（主題選擇與色值轉換）；設定頁四張卡片的起點與等分列（側欄分頁、裝置分頁）改由流式排版計算，主機測試確認與舊座標逐點相同，並涵蓋 100%／125%／150% DPI。未做：首頁、裝置頁的 `relayout()` 個別條件座標仍是手寫數字；DWM 與 owner-draw 繪製仍在 manager.cpp。
   - [ ] Task 5.2：狀態更新改由 Rust 事件推送（取代 1 秒輪詢）
   - [ ] Task 5.3：對齊新版雙主題色票、頂部緊急停止列、首頁瘦身與 `controller.cpp` 體驗統一
 - [ ] **Phase 6：SSDLC 安全測試、實機驗收清單重整與全量驗證**

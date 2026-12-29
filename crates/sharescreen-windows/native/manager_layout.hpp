@@ -1,0 +1,60 @@
+#pragma once
+// Flow layout for the manager window (0.15): rows and columns are computed from heights,
+// widths and gaps in 96-DPI units, then scaled, instead of hand-typed pixel positions.
+#include <initializer_list>
+#include <vector>
+namespace sharescreen::layout {
+// The same rounding as MulDiv(value, dpi, 96).
+inline int scale(int value, unsigned dpi) {
+    const long long product = (long long)value * (long long)dpi;
+    return (int)(product >= 0 ? (product + 48) / 96 : -((-product + 48) / 96));
+}
+struct Item {
+    int height;
+    int gapAfter;
+};
+// Tops of items placed one under another from `start`, and where the stack ends.
+struct Column {
+    std::vector<int> tops;
+    int end = 0;
+};
+inline Column vstack(int start, std::initializer_list<Item> items) {
+    Column column;
+    int at = start;
+    for (const auto& item : items) {
+        column.tops.push_back(at);
+        at += item.height + item.gapAfter;
+    }
+    column.end = at;
+    return column;
+}
+struct Span {
+    int x, width;
+};
+// `count` equal columns across `width` from `left`, `gap` apart; the last one takes the
+// rounding remainder so the row always ends exactly at `left + width`.
+inline std::vector<Span> hstack(int left, int width, int gap, int count) {
+    std::vector<Span> spans;
+    if (count <= 0) return spans;
+    const int span = width + gap;
+    for (int i = 0; i < count; ++i) {
+        const int x = left + span * i / count;
+        const int next = left + span * (i + 1) / count;
+        spans.push_back({x, next - x - gap});
+    }
+    return spans;
+}
+// The settings page: General, Input, Display and Files cards, in 96-DPI units.
+enum SettingsSection { settingsGeneral, settingsInput, settingsDisplay, settingsFiles, settingsCount };
+inline constexpr int settingsCardHeight[settingsCount] = {150, 365, 150, 186};
+inline const Column& settingsColumn() {
+    static const Column column = vstack(
+        104, {{settingsCardHeight[settingsGeneral], 46},
+              {settingsCardHeight[settingsInput], 12},
+              {settingsCardHeight[settingsDisplay], 12},
+              {settingsCardHeight[settingsFiles], 12}});
+    return column;
+}
+inline int settingsTop(SettingsSection section) { return settingsColumn().tops[section]; }
+inline int settingsEnd() { return settingsColumn().end; }
+}  // namespace sharescreen::layout

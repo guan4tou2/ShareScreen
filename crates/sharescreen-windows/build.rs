@@ -151,6 +151,9 @@ fn main() {
         }
     }
     println!("cargo:rerun-if-changed=native/workspace_ui.hpp");
+    println!("cargo:rerun-if-changed=native/manager_layout.hpp");
+    println!("cargo:rerun-if-changed=native/manager_rpc.hpp");
+    println!("cargo:rerun-if-changed=native/manager_theme.hpp");
     println!("cargo:rerun-if-changed=native/input_options.hpp");
     println!("cargo:rerun-if-changed=native/controller.cpp");
     println!("cargo:rerun-if-changed=native/capture.cpp");
