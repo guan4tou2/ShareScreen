@@ -510,29 +510,32 @@ static void relayout(){
                 if(page==0&&!p.bottom&&y>=S(136))y+=S(HERO_SHIFT);
             }
         }
-        SetWindowPos(p.c,nullptr,x,y,width,height,SWP_NOZORDER|SWP_NOACTIVATE);
         // Cut settings controls at the edges of the scrolling area, so they never cover the
-        // page header or the footer.
+        // page header or the footer. The cut is set before the move, and the move copies no
+        // old pixels: otherwise a control scrolled under the header leaves its picture there.
         const bool clipped=contains(clippedControls,p.c);
         if(settingsItem){
             const int top=std::max(0,viewTop-y),bottom=std::max(top,std::min(height,viewBottom-y));
             if(top==0&&bottom==height){
-                if(clipped){SetWindowRgn(p.c,nullptr,TRUE);clippedControls.erase(std::find(clippedControls.begin(),clippedControls.end(),p.c));}
+                if(clipped){SetWindowRgn(p.c,nullptr,FALSE);clippedControls.erase(std::find(clippedControls.begin(),clippedControls.end(),p.c));}
             }else{
-                SetWindowRgn(p.c,CreateRectRgn(0,top,width,bottom),TRUE);
+                SetWindowRgn(p.c,CreateRectRgn(0,top,width,bottom),FALSE);
                 if(!clipped)clippedControls.push_back(p.c);
             }
         }else if(clipped){
-            SetWindowRgn(p.c,nullptr,TRUE);
+            SetWindowRgn(p.c,nullptr,FALSE);
             clippedControls.erase(std::find(clippedControls.begin(),clippedControls.end(),p.c));
         }
+        SetWindowPos(p.c,nullptr,x,y,width,height,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS);
     }
+    // Cuts changed without a redraw above: repaint the page and every control once.
+    RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
 }
 static void scrollSettings(int to){
     to=std::clamp(to,0,settingsMax());
     if(to==settingsScroll)return;
     settingsScroll=to;relayout();
-    RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+    RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
 }
 // Keyboard users: scroll the focused settings control into view.
 static void revealSetting(HWND c){
