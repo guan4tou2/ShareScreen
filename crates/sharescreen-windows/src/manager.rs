@@ -19,6 +19,7 @@ unsafe extern "C" {
         hidden: i32,
     ) -> i32;
     fn ss_manager_focus() -> i32;
+    fn ss_manager_notify();
     pub fn ss_startup(exe: *const u16, mode: i32) -> i32;
     pub fn ss_install_registration(dir: *const u16, remove: i32) -> i32;
 }
@@ -65,6 +66,23 @@ impl Drop for PairHost {
     }
 }
 static STATE: OnceLock<State> = OnceLock::new();
+/// Tells the window that the status changed, so it refreshes now instead of at its next
+/// fallback tick (Task 5.2). Safe from any thread: the window only receives a posted message.
+fn notify() {
+    unsafe { ss_manager_notify() }
+}
+/// Stores a new worker report and tells the window when it differs from the last one.
+fn store_report(report: &Mutex<(Value, Instant)>, value: Value) {
+    let changed = {
+        let mut current = report.lock().unwrap();
+        let changed = current.0 != value;
+        *current = (value, Instant::now());
+        changed
+    };
+    if changed {
+        notify();
+    }
+}
 fn report() -> Value {
     STATE.get().unwrap().report.lock().unwrap().0.clone()
 }
@@ -233,6 +251,7 @@ fn restart_after_failure(stop: Arc<Mutex<Option<Instant>>>, why: &str) {
                 Instant::now(),
             );
         }
+        notify();
     });
 }
 fn launch() -> Result<(), String> {
@@ -305,7 +324,7 @@ fn launch() -> Result<(), String> {
                 }
                 value["file_notice"] = notice.clone();
                 if value["state_label"].is_string() && reader_stop.lock().unwrap().is_none() {
-                    *reader_report.lock().unwrap() = (value, Instant::now());
+                    store_report(&reader_report, value);
                 }
             }
         }
@@ -353,6 +372,7 @@ fn launch() -> Result<(), String> {
         if let Some(why) = failure {
             restart_after_failure(deadline, why);
         }
+        notify();
     });
     *slot = Some(Worker {
         process,

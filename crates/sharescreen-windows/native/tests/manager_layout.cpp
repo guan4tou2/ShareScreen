@@ -2,8 +2,11 @@
 #include "../manager_layout.hpp"
 #include "../manager_rpc.hpp"
 #include "../manager_theme.hpp"
+#include <atomic>
 #include <cassert>
 #include <cstdio>
+#include <thread>
+#include <vector>
 int main() {
     using namespace sharescreen;
     // The flow column reproduces the settings positions the window used before 0.15.
@@ -51,5 +54,24 @@ int main() {
     rpc::Client empty;
     assert(rpc::field(empty.call("{}"), "error") == "無法取得結果");
     assert(rpc::flag("{\"ok\":true}", "ok") && !rpc::flag("{\"x\":{\"ok\":true}}", "ok"));
+    // Task 5.2: notices from many threads coalesce into one queued message.
+    {
+        rpc::StateNotice notice;
+        std::atomic<int> posted{0};
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 8; ++t)
+            threads.emplace_back([&] {
+                for (int i = 0; i < 1000; ++i) notice.request([&] { posted.fetch_add(1); return true; });
+            });
+        for (auto& t : threads) t.join();
+        assert(posted == 1);
+        notice.handled();
+        assert(notice.request([] { return true; }));
+        notice.handled();
+        // A failed post (window gone) does not block later notices.
+        assert(!notice.request([] { return false; }));
+        assert(notice.request([] { return true; }));
+    }
+    assert(rpc::refreshInterval(true) == 1000 && rpc::refreshInterval(false) == 5000);
     std::puts("manager layout ok");
 }

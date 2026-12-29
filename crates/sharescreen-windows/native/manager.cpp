@@ -35,7 +35,11 @@ namespace layout=sharescreen::layout;
 #ifndef WM_DPICHANGED
 #define WM_DPICHANGED 0x02E0
 #endif
-static sharescreen::rpc::Client rpc;static HWND window;static UINT dpi=96;
+static sharescreen::rpc::Client rpc;static HWND window;
+// Task 5.2: Rust posts WM_STATE_CHANGED instead of the window asking every second.
+static constexpr UINT WM_STATE_CHANGED=WM_APP+3;
+static std::atomic<HWND> noticeWindow{nullptr};static sharescreen::rpc::StateNotice stateNotice;
+static UINT refreshEvery=0;static UINT dpi=96;
 static bool outbound=false;
 static constexpr auto optionsPath=L"Software\\ShareScreen";
 static void speedSettings(HWND h,int pointer,int scroll,bool save){
@@ -647,7 +651,13 @@ static void paint(const DRAWITEMSTRUCT& item){
     RestoreDC(dc,saved);DeleteObject(fill);DeleteObject(pen);
 }
 }
-static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"status\"}");set(state_label,field(status,"state_label"));
+// Polls quickly only while something Rust cannot announce is in progress (Task 5.2).
+static void retime(){
+    if(!window)return;
+    const UINT every=sharescreen::rpc::refreshInterval(pairing_open||outbound||switching.deadline!=0||op_active||setup);
+    if(every!=refreshEvery){refreshEvery=every;SetTimer(window,1,every,nullptr);}
+}
+static void refresh(bool explicitReport=false){retime();auto status=call("{\"op\":\"status\"}");set(state_label,field(status,"state_label"));
     if(setup){ // 安裝模式：標題由 Rust 依 fresh/update/--uninstall 給予；這裡只填細節與按鈕可見性
         auto error=field(status,"error");set(details,error.empty()?field(status,"details"):error);
         bool installed=flag(status,"installed");
@@ -1165,7 +1175,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         control(L"BUTTON",WorkspaceUI::quitApp,11,570,0,170,32,12,WS_TABSTOP);
         applyPalette(h);
         CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);accSetup();
-        apply_view();tray_add();SetTimer(h,1,1000,nullptr);refresh();return 0;
+        apply_view();tray_add();refreshEvery=0;noticeWindow=h;refresh();return 0;
     }
     if(msg==WM_SETTINGCHANGE&&!setup&&canvasBrush){applyPalette(h);refresh();return 0;}
     if(msg==WM_ERASEBKGND&&!setup&&canvasBrush){RECT r;GetClientRect(h,&r);FillRect((HDC)wp,&r,canvasBrush);return TRUE;}
@@ -1189,7 +1199,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_SIZE){if(wp!=SIZE_MINIMIZED)relayout();DefWindowProcW(h,msg,wp,lp);return 0;}
     if(msg==WM_DPICHANGED){UINT nd=HIWORD(wp);if(nd){dpi=nd;update_fonts();relayout();if(lp){auto rect=(RECT*)lp;SetWindowPos(h,nullptr,rect->left,rect->top,rect->right-rect->left,rect->bottom-rect->top,SWP_NOZORDER|SWP_NOACTIVATE);}}return 0;}
     if(msg==WM_TIMER&&wp==2){InvalidateRect(heroView,nullptr,FALSE);return 0;}
-    if(msg==WM_TIMER){
+    if(msg==WM_TIMER||msg==WM_STATE_CHANGED){
+        if(msg==WM_STATE_CHANGED)stateNotice.handled();
         refresh();updateAccessibility();updateAnimation();
         return 0;
     }
@@ -1365,7 +1376,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         return 0;
     }
     if(msg==WM_GETMINMAXINFO){auto info=(MINMAXINFO*)lp;info->ptMinTrackSize=setup?POINT{S(700),S(420)}:POINT{S(776+SIDE),S(800)};return 0;}
-    if(msg==WM_DESTROY){if(canvasBrush)DeleteObject(canvasBrush);if(panelBrush)DeleteObject(panelBrush);if(sideBrush)DeleteObject(sideBrush);canvasBrush=panelBrush=sideBrush=nullptr;if(accProps){accProps->Release();accProps=nullptr;}KillTimer(h,1);if(!setup)Shell_NotifyIconW(NIM_DELETE,&tray);if(font)DeleteObject(font);if(head)DeleteObject(head);if(big)DeleteObject(big);if(title)DeleteObject(title);PostQuitMessage(0);return 0;}
+    if(msg==WM_DESTROY){noticeWindow=nullptr;if(canvasBrush)DeleteObject(canvasBrush);if(panelBrush)DeleteObject(panelBrush);if(sideBrush)DeleteObject(sideBrush);canvasBrush=panelBrush=sideBrush=nullptr;if(accProps){accProps->Release();accProps=nullptr;}KillTimer(h,1);if(!setup)Shell_NotifyIconW(NIM_DELETE,&tray);if(font)DeleteObject(font);if(head)DeleteObject(head);if(big)DeleteObject(big);if(title)DeleteObject(title);PostQuitMessage(0);return 0;}
     return DefWindowProcW(h,msg,wp,lp);
 }
 extern "C" int ss_manager_show(Action a,Free f,int is_setup,int hidden){rpc.action=a;rpc.release=f;setup=is_setup!=0;quiet=hidden!=0;diag=false;tray_hint=false;op_active=false;pairing_open=false;state_colour=inkColor;announced_request.clear();tray_state.clear();tray={};enable_visual_styles();placements.clear();quick_controls.clear();peer_fps.clear();last_trusted.clear();const wchar_t* cls=setup?L"ShareScreenSetup":L"ShareScreenManager";if(HWND old=FindWindowW(cls,nullptr)){ShowWindow(old,SW_RESTORE);SetForegroundWindow(old);return 0;}WNDCLASSW c={};c.lpfnWndProc=proc;c.hInstance=GetModuleHandleW(nullptr);c.lpszClassName=cls;c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hIcon=app_icon(SM_CXICON,SM_CYICON);c.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);RegisterClassW(&c);
@@ -1412,3 +1423,8 @@ if(remove){if(ss_startup(exe.c_str(),0)<0)return 0;LONG deleted=RegDeleteTreeW(H
 }
 
 extern "C" int ss_manager_focus(){HWND h=FindWindowW(L"ShareScreenManager",nullptr);if(!h)return 0;ShowWindow(h,SW_RESTORE);SetForegroundWindow(h);return 1;}
+// Called by Rust from any thread when the status it reports has changed (Task 5.2).
+extern "C" void ss_manager_notify(){
+    HWND target=noticeWindow.load();
+    if(target)stateNotice.request([&]{return PostMessageW(target,WM_STATE_CHANGED,0,0)!=0;});
+}
