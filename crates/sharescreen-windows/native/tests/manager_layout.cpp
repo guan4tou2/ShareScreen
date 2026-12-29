@@ -19,6 +19,15 @@ int main() {
     for (int i = 0; i + 1 < layout::settingsCount; ++i)
         assert(layout::settingsTop(layout::SettingsSection(i)) + layout::settingsCardHeight[i] <
                layout::settingsTop(layout::SettingsSection(i + 1)));
+    // Home rows reproduce the hand-typed positions they replace, and never overlap.
+    assert(layout::homeTop(layout::homePeers) == 268 && layout::homeTop(layout::homeManual) == 316);
+    assert(layout::homeTop(layout::homeAddress) == 363 && layout::homeTop(layout::homeInfo) == 406);
+    assert(layout::homeInfoAutomatic() == 358);
+    for (int i = 0; i + 1 < layout::homeRowCount; ++i)
+        assert(layout::homeTop(layout::HomeRow(i)) + layout::homeRowHeight[i] <=
+               layout::homeTop(layout::HomeRow(i + 1)));
+    assert(layout::homeTop(layout::homePeers) + layout::homeRowHeight[layout::homePeers] <=
+           layout::homeTop(layout::homeManual));
     // Equal columns: same as the inline formula they replace, and they fill the row exactly.
     for (unsigned dpi : {96u, 120u, 144u}) {
         for (int right : {540, 760, 1013, 1920}) {

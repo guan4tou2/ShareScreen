@@ -500,12 +500,12 @@ static void relayout(){
                 if(!pairForm&&hasPeers&&p.y>=298)y-=S(44);
             }
             if(!pairForm&&hasPeers){
-                if(p.c==out_peer||p.c==out_controls[5]||id==27)y=S(268);
-                if(p.c==out_ip||p.c==out_controls[0])y=S(363);
-                if(p.c==out_info){y=S(manual?406:358);width=S(720);}
+                if(p.c==out_peer||p.c==out_controls[5]||id==27)y=S(layout::homeTop(layout::homePeers));
+                if(p.c==out_ip||p.c==out_controls[0])y=S(layout::homeTop(layout::homeAddress));
+                if(p.c==out_info){y=S(manual?layout::homeTop(layout::homeInfo):layout::homeInfoAutomatic());width=S(720);}
             }
-            if(GetDlgCtrlID(p.c)==49)y=S(pairForm?410:316);
-            if(p.c==out_info&&pairForm)y=S(458);
+            if(GetDlgCtrlID(p.c)==49||p.c==manualAddress)y=S(pairForm?layout::homeFormPairToggle:layout::homeTop(layout::homeManual));
+            if(p.c==out_info&&pairForm)y=S(layout::homeFormInfo);
             if(p.c==transfer_state&&page==0&&pairForm)y=S(507);
             if(contains(quick_controls,p.c))y+=S(16);
             if(p.c==peers||p.c==btn_revoke)y=S(p.c==peers?268:266);

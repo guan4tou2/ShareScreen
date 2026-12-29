@@ -57,4 +57,20 @@ inline const Column& settingsColumn() {
 }
 inline int settingsTop(SettingsSection section) { return settingsColumn().tops[section]; }
 inline int settingsEnd() { return settingsColumn().end; }
+// Home, "控制其他電腦" with paired devices and the pairing form closed: the device cards, the
+// address switch, the typed address, then the status line.
+enum HomeRow { homePeers, homeManual, homeAddress, homeInfo, homeRowCount };
+inline constexpr int homeRowHeight[homeRowCount] = {40, 32, 32, 46};
+inline const Column& homeColumn() {
+    static const Column column = vstack(268, {{homeRowHeight[homePeers], 8},
+                                              {homeRowHeight[homeManual], 15},
+                                              {homeRowHeight[homeAddress], 11},
+                                              {homeRowHeight[homeInfo], 0}});
+    return column;
+}
+inline int homeTop(HomeRow row) { return homeColumn().tops[row]; }
+// Without a typed address the status line follows the address switch directly.
+inline int homeInfoAutomatic() { return homeTop(homeManual) + homeRowHeight[homeManual] + 10; }
+// With the pairing form open, the form takes the top and these follow it.
+inline constexpr int homeFormPairToggle = 410, homeFormInfo = 458;
 }  // namespace sharescreen::layout
