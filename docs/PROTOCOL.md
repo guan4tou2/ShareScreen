@@ -106,6 +106,8 @@ N bytes  H.264 Annex B (SPS + PPS + IDR) or HEVC Annex B (VPS + SPS + PPS + IDR)
 
 Hello.body.platform 為可選字串，值為 macos 或 windows，0.14.11 起送出。接收端只接受這兩個值，其他值與缺省都視為未知，不據此推論功能。探索廣播的 TXT 另帶 os 提示，只供裝置清單顯示，信任與功能仍以 TLS 身分與 Hello 為準。
 
+Hello.body.display_name 為可選字串（0.15 起），是送出端的電腦名稱。接收端先過濾控制字元、零寬與雙向覆寫字元，合併空白，最多保留 48 字；過濾後為空就視為未提供。名稱只供裝置清單顯示，信任一律以指紋為準。沒有名稱時欄位不送出，0.14 對端看到的 Hello 與以前相同；0.14 對端送來的 Hello 沒有名稱，清單照舊顯示指紋前 8 碼。
+
 Hello.body.network_diagnostics 與 Capabilities.body.network_diagnostics 缺省 false；Capabilities.network 可缺省 null。MonitorInfo.connector 缺省 null，為 OS 訊號類型。新 client 與舊 Agent 只使用既有心跳，不送未協商的新訊息。
 
 - LinkPing `{token:u64}` / LinkPong `{token:u64,network:NetworkInventory|null,video_stats?:VideoStats}`：沿用控制通道 seq、nonce/generation、防重播與上限。Server 回應 read-only inventory，Client 只接受自己 pending token 的資料。

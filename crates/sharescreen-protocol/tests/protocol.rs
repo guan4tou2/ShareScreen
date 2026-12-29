@@ -19,6 +19,7 @@ fn hello_env(seq: u64) -> Envelope {
             public_id: "fp-secret".into(),
             app_version: "0.1.0".into(),
             platform: None,
+            display_name: None,
             features: Vec::new(),
         },
     }
@@ -155,6 +156,7 @@ fn all_documented_types_serialize() {
             public_id: "a".into(),
             app_version: "b".into(),
             platform: None,
+            display_name: None,
             features: Vec::new(),
         },
         ControlMsg::Capabilities(Capabilities {
@@ -539,4 +541,59 @@ fn video_capability_intersection_keeps_the_shared_formats_and_smaller_limits() {
         (2560, 1440, 60)
     );
     assert_eq!(both.color_ranges, ["studio"]);
+}
+
+#[test]
+fn hello_display_name_is_optional_and_filtered() {
+    use sharescreen_protocol::frames::{display_name, MAX_DISPLAY_NAME};
+    // A 0.14 peer sends no name; a 0.15 peer sends one. Both decode.
+    let old = br#"{"protocol":[0,1],"session_id":1,"generation":1,"seq":1,"type":"hello","body":{"public_id":"peer","app_version":"0.14.11","platform":"windows"}}"#;
+    let ControlMsg::Hello {
+        display_name: none, ..
+    } = sharescreen_protocol::decode(old).unwrap().payload
+    else {
+        panic!("hello")
+    };
+    assert_eq!(none, None);
+    let new = br#"{"protocol":[0,1],"session_id":1,"generation":1,"seq":1,"type":"hello","body":{"public_id":"peer","app_version":"0.15.0","display_name":"MacBook Pro"}}"#;
+    let ControlMsg::Hello {
+        display_name: name, ..
+    } = sharescreen_protocol::decode(new).unwrap().payload
+    else {
+        panic!("hello")
+    };
+    assert_eq!(name.as_deref(), Some("MacBook Pro"));
+    // Encoding leaves the field out when there is no name, so 0.14 peers see the same Hello.
+    let env = Envelope {
+        protocol: PROTOCOL_CURRENT,
+        session_id: 1,
+        generation: 1,
+        seq: 1,
+        payload: ControlMsg::Hello {
+            roles: None,
+            input_target: None,
+            network_diagnostics: false,
+            public_id: "peer".into(),
+            app_version: "0.15.0".into(),
+            platform: None,
+            display_name: None,
+            features: Vec::new(),
+        },
+    };
+    let bytes = sharescreen_protocol::encode(&env).unwrap();
+    assert!(!String::from_utf8_lossy(&bytes).contains("display_name"));
+    // Filtering: control, zero-width and bidi-override characters go; spaces collapse.
+    assert_eq!(
+        display_name("  Guan\u{202E}'s\tMac\n\u{200B} "),
+        Some("Guan's Mac".into())
+    );
+    assert_eq!(display_name("\u{0007}\u{2066}\u{FEFF}  "), None);
+    assert_eq!(
+        display_name("書桌 Windows").as_deref(),
+        Some("書桌 Windows")
+    );
+    assert_eq!(
+        display_name(&"字".repeat(80)).unwrap().chars().count(),
+        MAX_DISPLAY_NAME
+    );
 }

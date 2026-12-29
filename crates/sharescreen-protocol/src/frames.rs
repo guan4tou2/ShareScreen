@@ -94,6 +94,10 @@ pub enum ControlMsg {
         /// before 0.14.11; the UI then names the peer without assuming its OS.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         platform: Option<String>,
+        /// The sender's computer name for the other side's device list. Absent from peers before
+        /// 0.15; receivers pass it through [`display_name`] before showing or saving it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        display_name: Option<String>,
         /// Optional messages the sender understands, such as `FEATURE_AGENT_LOCKED`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         features: Vec<String>,
@@ -494,6 +498,27 @@ pub fn local_platform() -> &'static str {
 }
 
 /// Accepts only known platform names from a peer; anything else is unknown.
+/// Longest computer name kept, in characters.
+pub const MAX_DISPLAY_NAME: usize = 48;
+
+/// A computer name safe to show and save: control, zero-width and bidirectional-override
+/// characters removed, runs of whitespace collapsed to one space, at most
+/// [`MAX_DISPLAY_NAME`] characters. `None` when nothing printable remains.
+pub fn display_name(raw: &str) -> Option<String> {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
+    };
+    let words: Vec<String> = raw
+        .split(|c: char| c.is_whitespace())
+        .map(|w| w.chars().filter(|c| !hidden(*c)).collect::<String>())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let name: String = words.join(" ").chars().take(MAX_DISPLAY_NAME).collect();
+    let name = name.trim_end().to_string();
+    (!name.is_empty()).then_some(name)
+}
+
 pub fn known_platform(value: Option<&str>) -> Option<&'static str> {
     match value? {
         "macos" => Some("macos"),

@@ -78,6 +78,11 @@ ss_session_handle_t* ss_session_connect(const char* directory, const char* addre
 /* Nonblocking authenticated read-only probe of a recently advertised endpoint.
    Probe handle is independent; free exactly once, on the same controller thread. */
 void* ss_discovery_probe_start(const char* directory, const char* address, const char* fingerprint);
+/* 平行探測已配對電腦的候選位址（JSON [{"address","wired"}]），有線先行 100 ms，最快通過指紋驗證者勝出。
+ * 以 ss_link_probe_status 讀取、ss_link_probe_free 釋放。 */
+/* 設定 Hello 送出的本機電腦名稱（過濾控制與雙向覆寫字元，最多 48 字）。保留名稱時回傳 1。 */
+int32_t ss_set_display_name(const char* name);
+void* ss_link_race_start(const char* directory, const char* candidates, const char* fingerprint);
 void* ss_link_probe_start(ss_session_handle_t* handle, const char* address);
 char* ss_link_probe_status(void* probe);
 void ss_link_probe_free(void* probe);

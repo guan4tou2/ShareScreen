@@ -296,6 +296,7 @@ async fn handshake(
         network_diagnostics,
         app_version,
         platform,
+        display_name,
         features,
     } = env.payload
     else {
@@ -317,6 +318,9 @@ async fn handshake(
     *inner.peer_app_version.write().unwrap() = Some(app_version.chars().take(40).collect());
     *inner.peer_platform.write().unwrap() =
         sharescreen_protocol::frames::known_platform(platform.as_deref());
+    *inner.peer_display_name.write().unwrap() = display_name
+        .as_deref()
+        .and_then(sharescreen_protocol::frames::display_name);
     *inner.nonce.write().unwrap() = env.session_id;
     inner.session_locked.store(true, Ordering::SeqCst);
     inner.peer_lock_aware.store(
@@ -420,6 +424,7 @@ async fn handshake(
             public_id: inner.fingerprint_hex.clone(),
             app_version: env!("SHARESCREEN_APP_VERSION").into(),
             platform: Some(sharescreen_protocol::frames::local_platform().into()),
+            display_name: crate::peer_names::local(),
             features: Vec::new(),
         },
         ControlMsg::Capabilities(caps),

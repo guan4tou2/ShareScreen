@@ -269,3 +269,168 @@ async fn discovered_address_requires_pairing_and_never_creates_control() {
     task.await.unwrap().unwrap();
     cleanup(&[&mac, &win]);
 }
+
+/// A receiver that answers link probes (0.12 and later report their network).
+fn probe_limits() -> sharescreen_session::session::SessionLimits {
+    let mut limits = default_limits();
+    limits.network_inventory = Some(Arc::new(|| NetworkInventory {
+        adapters: vec![],
+        listeners: vec![],
+        error: None,
+    }));
+    limits
+}
+
+fn race_config(mac: &Endpoint, win: &Endpoint) -> Arc<rustls::ClientConfig> {
+    let pin = sharescreen_session::trust::hex_to_32(&win.fp_hex).unwrap();
+    Arc::new(
+        sharescreen_session::tls_config::client_config(
+            [pin].into_iter().collect(),
+            &reload(mac).identity,
+        )
+        .unwrap(),
+    )
+}
+
+/// Happy Eyeballs: a candidate that never answers neither delays nor blocks the one that does,
+/// and it is cancelled (its socket closes) once the race has a winner.
+#[tokio::test]
+async fn race_takes_the_first_answer_and_cancels_the_rest() {
+    use sharescreen_session::link_probe::race_config as race;
+    use tokio::io::AsyncReadExt;
+    let mac = setup_identity("mac-race");
+    let win = setup_identity("win-race");
+    trust_peer(&win, &mac);
+    let live = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let good = live.local_addr().unwrap();
+    // Accepts TCP but never answers TLS, like a stale address on a dead route.
+    let stuck = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let silent = stuck.local_addr().unwrap();
+    let server = AgentServer {
+        video: None,
+        identity: reload(&win).identity,
+        trust: Arc::new(TrustStore::open(&win.dir).unwrap()),
+        backend: Arc::new(RecorderBackend::new(default_monitors())),
+        monitors: default_monitors(),
+        limits: probe_limits(),
+    };
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn(server.run_at(live, rx));
+    let started = std::time::Instant::now();
+    let (reply, accepted) = tokio::join!(
+        race(
+            race_config(&mac, &win),
+            vec![(silent, true), (good, false)],
+            win.fp_hex.clone(),
+            Duration::from_millis(100),
+        ),
+        stuck.accept()
+    );
+    let reply = reply.unwrap();
+    assert_eq!(reply["address"], good.to_string());
+    // One probe times out after 3 s; the race must not wait for it.
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+    let (mut socket, _) = accepted.unwrap();
+    let mut buffer = [0u8; 4096];
+    let closed = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            match socket.read(&mut buffer).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => continue,
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the losing probe kept its socket open");
+    tx.send(true).unwrap();
+    task.await.unwrap().unwrap();
+    cleanup(&[&mac, &win]);
+}
+
+/// A wired candidate starts first, so it wins when both paths work.
+#[tokio::test]
+async fn race_prefers_a_wired_candidate_that_answers() {
+    use sharescreen_session::link_probe::race_config as race;
+    let mac = setup_identity("mac-race-wired");
+    let win = setup_identity("win-race-wired");
+    trust_peer(&win, &mac);
+    let a = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let b = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (wifi, cable) = (a.local_addr().unwrap(), b.local_addr().unwrap());
+    let server = AgentServer {
+        video: None,
+        identity: reload(&win).identity,
+        trust: Arc::new(TrustStore::open(&win.dir).unwrap()),
+        backend: Arc::new(RecorderBackend::new(default_monitors())),
+        monitors: default_monitors(),
+        limits: probe_limits(),
+    };
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn(server.run_with_listeners(vec![a, b], rx));
+    let config = race_config(&mac, &win);
+    for _ in 0..3 {
+        let reply = race(
+            config.clone(),
+            vec![(wifi, false), (cable, true)],
+            win.fp_hex.clone(),
+            Duration::from_millis(100),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply["address"], cable.to_string());
+    }
+    tx.send(true).unwrap();
+    task.await.unwrap().unwrap();
+    cleanup(&[&mac, &win]);
+}
+
+/// Only the paired computer can win: another trusted device fails its probe, and a race in which
+/// nobody answers reports an error.
+#[tokio::test]
+async fn race_never_picks_a_different_device() {
+    use sharescreen_session::link_probe::race_config as race;
+    let mac = setup_identity("mac-race-pin");
+    let win = setup_identity("win-race-pin");
+    let other = setup_identity("other-race-pin");
+    trust_peer(&other, &mac);
+    let wrong = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = wrong.local_addr().unwrap();
+    let server = AgentServer {
+        video: None,
+        identity: reload(&other).identity,
+        trust: Arc::new(TrustStore::open(&other.dir).unwrap()),
+        backend: Arc::new(RecorderBackend::new(default_monitors())),
+        monitors: default_monitors(),
+        limits: probe_limits(),
+    };
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn(server.run_at(wrong, rx));
+    let error = race(
+        race_config(&mac, &win),
+        vec![(address, true), ("0.0.0.0:1".parse().unwrap(), false)],
+        win.fp_hex.clone(),
+        Duration::from_millis(100),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        error.contains("rejected") || error.contains("differs"),
+        "{error}"
+    );
+    let none = race(
+        race_config(&mac, &win),
+        vec![],
+        win.fp_hex.clone(),
+        Duration::ZERO,
+    )
+    .await
+    .unwrap_err();
+    assert!(none.contains("no usable candidate"), "{none}");
+    tx.send(true).unwrap();
+    task.await.unwrap().unwrap();
+    cleanup(&[&mac, &win, &other]);
+}

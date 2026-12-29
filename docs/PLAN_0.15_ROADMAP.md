@@ -44,7 +44,7 @@
   - [x] Task 1.2：Mac `AppState` 狀態 Enum 化與子 Store 拆分（已建置驗證，待實機）
   - [x] Task 1.3：`RemoteInputController.swift` 責任拆檔（已建置驗證，待實機）
   - [x] Task 1.4：輸入熱路徑改用定型 C Struct FFI（移除每事件 JSON 編解碼）（已建置驗證，待實機）
-  - [ ] Task 1.5：重連改採 Happy Eyeballs 平行探測（有線優先搶跑）與對端裝置名稱同步
+  - [x] Task 1.5：重連改採 Happy Eyeballs 平行探測（有線優先搶跑）與對端裝置名稱同步（已建置驗證，待實機）
 - [ ] **Phase 2：影像畫質、編碼與低延遲速度升級**
   - [ ] Task 2.1：Mac 零拷貝 Annex-B 轉換 + `VTCompressionSession` 參數與長 GOP 優化
   - [ ] Task 2.2：文字清晰度升級（Full-Range／有線 HEVC 4:4:4、動態比例、HiDPI 與 HEVC flush 優化）

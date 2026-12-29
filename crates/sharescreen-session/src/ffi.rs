@@ -919,6 +919,67 @@ pub unsafe extern "C" fn ss_discovery_probe_start(
     })
 }
 
+/// Sets the computer name this app sends in Hello (filtered, at most 48 characters). Returns 1
+/// when a name was kept, 0 when nothing printable remained.
+#[no_mangle]
+pub unsafe extern "C" fn ss_set_display_name(name: *const c_char) -> i32 {
+    guard(
+        || 0,
+        || {
+            crate::peer_names::set_local(opt_str(name).unwrap_or(""));
+            crate::peer_names::local().is_some() as i32
+        },
+    )
+}
+
+/// Races the paired computer's candidate addresses (`[{"address":"ip:port","wired":bool}]`) and
+/// reports the first that answers as that computer; read it with `ss_link_probe_status`, free it
+/// with `ss_link_probe_free`. The pin must already exist in local trust.
+#[no_mangle]
+pub unsafe extern "C" fn ss_link_race_start(
+    directory: *const c_char,
+    candidates: *const c_char,
+    fingerprint: *const c_char,
+) -> *mut std::ffi::c_void {
+    guard(std::ptr::null_mut, || {
+        let (Some(dir), Some(candidates), Some(expected)) = (
+            opt_str(directory),
+            opt_str(candidates)
+                .and_then(|s| serde_json::from_str::<Vec<serde_json::Value>>(s).ok()),
+            opt_str(fingerprint),
+        ) else {
+            return std::ptr::null_mut();
+        };
+        let candidates: Vec<(std::net::SocketAddr, bool)> = candidates
+            .iter()
+            .filter_map(|c| {
+                Some((
+                    c["address"].as_str()?.parse().ok()?,
+                    c["wired"].as_bool().unwrap_or(false),
+                ))
+            })
+            .collect();
+        let dir = PathBuf::from(dir);
+        let Ok(identity) = Identity::load(&dir, crate::store::default_store()) else {
+            return std::ptr::null_mut();
+        };
+        let Ok(pins) = TrustStore::open(&dir).and_then(|s| s.pinned_leaf_fingerprints()) else {
+            return std::ptr::null_mut();
+        };
+        let expected = expected.to_ascii_lowercase();
+        let result = Arc::new(std::sync::Mutex::new(None));
+        let output = result.clone();
+        let task = crate::session::runtime::shared().spawn(async move {
+            let reply = match crate::link_probe::race(identity, pins, candidates, expected).await {
+                Ok(v) => v,
+                Err(e) => json!({"ok":false,"state":"error","error":e}),
+            };
+            *output.lock().unwrap() = Some(reply);
+        });
+        Box::into_raw(Box::new(LinkProbeHandle { result, task })).cast()
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn ss_attachment_offer(
     handle: *mut SessionInner,

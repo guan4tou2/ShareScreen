@@ -15,6 +15,8 @@ const void* const ss_abi_check_symbols[] = {
     (const void*)&ss_session_status,
     (const void*)&ss_link_probe_start,
     (const void*)&ss_discovery_probe_start,
+    (const void*)&ss_link_race_start,
+    (const void*)&ss_set_display_name,
     (const void*)&ss_link_probe_status,
     (const void*)&ss_link_probe_free,
     (const void*)&ss_session_send,

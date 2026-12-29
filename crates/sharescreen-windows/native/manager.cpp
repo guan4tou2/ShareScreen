@@ -74,6 +74,7 @@ static HWND pair_code_edit,btn_pair_show,btn_pair_enter,btn_pair_cancel,pair_pee
 static HWND details,btn_install,btn_uninstall,btn_close,btn_launch;
 static std::vector<HWND> quick_controls;
 static std::vector<std::string> peer_fps; // 完整指紋清單，索引對應下拉選單；撤銷一律使用完整指紋
+static std::vector<std::string> peer_names; // 對方在 Hello 回報的電腦名稱，索引對應 peer_fps；空字串代表未知
 static std::string last_trusted;
 static std::string shown_request; // 目前畫面上顯示的待確認要求權杖；允許／拒絕只使用這個值
 static std::string call(const std::string& input){char* p=action(input.c_str());std::string result=p?p:"{\"error\":\"無法取得結果\"}";if(p)free_result(p);return result;}
@@ -118,8 +119,9 @@ static bool copy(const std::wstring& s){
 }
 static void rebuild_peers(int keep=-1){ // 下拉：快速檢視顯示短標籤，撤銷永遠用 peer_fps 的完整指紋
     SendMessageW(peers,CB_RESETCONTENT,0,0);int index=0,restore=0;
-    for(const auto& fp:peer_fps){
-        std::string label="裝置 "+fp.substr(0,std::min<size_t>(8,fp.size()));
+    for(size_t i=0;i<peer_fps.size();i++){
+        const auto& fp=peer_fps[i];const auto name=i<peer_names.size()?peer_names[i]:std::string();
+        std::string label=name.empty()?"裝置 "+fp.substr(0,std::min<size_t>(8,fp.size())):name+"（"+fp.substr(0,std::min<size_t>(8,fp.size()))+"）";
         SendMessageW(peers,CB_ADDSTRING,0,(LPARAM)wide(label).c_str());
         if(index==keep)restore=index;index++;
     }SendMessageW(peers,CB_SETCURSEL,restore,0);
@@ -772,11 +774,14 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
         }
     }
     EnableWindow(startup,paired?TRUE:FALSE); // 未配對時不提供自動啟動勾選；不因操作配對而改動啟動偏好
-    if(trusted!=last_trusted){last_trusted=trusted;int selected=(int)SendMessageW(peers,CB_GETCURSEL,0,0);std::string old=(selected>=0&&selected<(int)peer_fps.size())?peer_fps[(size_t)selected]:"";peer_fps.clear();size_t start=0;
+    const auto trusted_names=field(status,"trusted_names");
+    if(trusted+"\x1f"+trusted_names!=last_trusted){last_trusted=trusted+"\x1f"+trusted_names;
+        peer_names.clear();for(size_t p=0;;){auto e=trusted_names.find('\n',p);peer_names.push_back(trusted_names.substr(p,e==std::string::npos?std::string::npos:e-p));if(e==std::string::npos)break;p=e+1;}int selected=(int)SendMessageW(peers,CB_GETCURSEL,0,0);std::string old=(selected>=0&&selected<(int)peer_fps.size())?peer_fps[(size_t)selected]:"";peer_fps.clear();size_t start=0;
         while(start<trusted.size()){auto end=trusted.find('\n',start);auto item=trusted.substr(start,end==std::string::npos?end:end-start);if(!item.empty())peer_fps.push_back(item);if(end==std::string::npos)break;start=end+1;}
         SendMessageW(out_peer,CB_RESETCONTENT,0,0);
         auto chosen=field(status,"out_peer");int pick=0,index=0;
-        for(const auto& fp:peer_fps){if(fp==chosen)pick=index;index++;SendMessageW(out_peer,CB_ADDSTRING,0,(LPARAM)wide("已配對裝置 "+std::to_string(index)+"（"+fp.substr(0,8)+"）").c_str());}
+        for(const auto& fp:peer_fps){if(fp==chosen)pick=index;const auto name=(size_t)index<peer_names.size()?peer_names[(size_t)index]:std::string();index++;
+            SendMessageW(out_peer,CB_ADDSTRING,0,(LPARAM)wide((name.empty()?"已配對裝置 "+std::to_string(index):name)+"（"+fp.substr(0,8)+"）").c_str());}
         SendMessageW(out_peer,CB_SETCURSEL,pick,0);
         auto previous=std::find(peer_fps.begin(),peer_fps.end(),old);rebuild_peers(previous==peer_fps.end()?0:(int)(previous-peer_fps.begin()));
     }

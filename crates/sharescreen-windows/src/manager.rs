@@ -1,7 +1,7 @@
 //! Native Windows controller. Worker IO is supervised independently from the UI thread.
 use crate::state::State as Live;
 use serde_json::{json, Value};
-use sharescreen_session::{identity::Identity, trust::TrustStore};
+use sharescreen_session::{identity::Identity, peer_names::PeerNames, trust::TrustStore};
 use std::os::windows::process::CommandExt;
 use std::{
     ffi::{c_char, CStr, CString},
@@ -553,6 +553,21 @@ fn action(value: Value) -> Result<Value, String> {
                 .map_err(|e| e.to_string())?
                 .list()
                 .map_err(|e| e.to_string())?;
+            // Names paired computers reported in Hello (0.15); empty lines for the rest.
+            let mut names = PeerNames::open(&state.directory);
+            if let (Some(fp), Some(name)) = (
+                output["peer_fingerprint"].as_str(),
+                output["peer_display_name"].as_str(),
+            ) {
+                if trusted.iter().any(|t| t.eq_ignore_ascii_case(fp)) {
+                    let _ = names.set(fp, name);
+                }
+            }
+            output["trusted_names"] = json!(trusted
+                .iter()
+                .map(|fp| names.get(fp).unwrap_or(""))
+                .collect::<Vec<_>>()
+                .join("\n"));
             output["trusted"] = json!(trusted.join("\n"));
             output["paired"] = json!(!trusted.is_empty());
             let worker = state.worker.lock().map_err(|_| "controller lock failed")?;
@@ -822,6 +837,7 @@ fn action(value: Value) -> Result<Value, String> {
                 .map_err(|e| e.to_string())?
                 .revoke(text("fingerprint")?)
                 .map_err(|e| e.to_string())?;
+            let _ = PeerNames::open(&state.directory).remove(text("fingerprint")?);
             Ok(json!({"message":"已撤銷信任；既有連線會停止。"}))
         }
         "update_now" => {

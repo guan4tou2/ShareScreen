@@ -117,3 +117,51 @@ final class CandidateGroupTests: XCTestCase {
         XCTAssertEqual(Set(groups.other.map(\.address)), ["172.18.112.1:53001", "192.168.123.1:53001"])
     }
 }
+
+/// Reconnection races every distinct address once per round (Happy Eyeballs); the session crate
+/// runs the race itself (crates/sharescreen-session/tests/network_diagnostics.rs).
+final class RecoveryRaceTests: XCTestCase {
+    private func path(_ address: String, _ kind: String) -> LinkCandidate {
+        LinkCandidate(
+            address: address,
+            adapter: NetworkAdapter(
+                id: address, name: kind, kind: kind, up: true, addresses: [], link_speed_bps: nil))
+    }
+    func testARoundRacesEachAddressOnceAndKeepsRepeatsForLater() {
+        let wifi = path("192.168.1.9:53001", "wifi")
+        let cable = path("169.254.3.4:53001", "other")
+        let list = [wifi, cable, wifi, wifi]
+        let round = LinkCandidate.raceRound(list)
+        XCTAssertEqual(round.map(\.address), [wifi.address, cable.address])
+        XCTAssertEqual(LinkCandidate.afterRound(list, raced: round).map(\.address), [wifi.address, wifi.address])
+        XCTAssertEqual(LinkCandidate.raceRound((0..<12).map { path("10.0.0.\($0):53001", "wifi") }).count, 8)
+    }
+    func testWiredMeansAWiredAdapterOrALinkLocalAddress() throws {
+        XCTAssertTrue(path("10.0.0.2:53001", "ethernet").wired)
+        XCTAssertTrue(path("169.254.3.4:53001", "other").wired)
+        XCTAssertFalse(path("192.168.1.9:53001", "wifi").wired)
+        let json = LinkCandidate.raceJSON([path("10.0.0.2:53001", "thunderbolt"), path("192.168.1.9:53001", "wifi")])
+        let items = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]])
+        XCTAssertEqual(items.map { $0["address"] as? String }, ["10.0.0.2:53001", "192.168.1.9:53001"])
+        XCTAssertEqual(items.map { $0["wired"] as? Bool }, [true, false])
+    }
+}
+
+final class PeerDisplayNameTests: XCTestCase {
+    func testAReportedNameFillsOnlyAnUnnamedDevice() throws {
+        XCTAssertEqual(AppState.adoptedName(current: "", reported: "書桌 Windows"), "書桌 Windows")
+        XCTAssertNil(AppState.adoptedName(current: "我的電腦", reported: "DESKTOP-1"))
+        XCTAssertNil(AppState.adoptedName(current: "", reported: nil))
+        XCTAssertNil(AppState.adoptedName(current: "", reported: ""))
+        let snapshot = try JSONDecoder().decode(
+            SessionSnapshot.self,
+            from: Data(
+                #"{"state":"connected","error":null,"peer_fingerprint":null,"monitors":[],"peer_display_name":"MacBook Pro"}"#
+                    .utf8))
+        XCTAssertEqual(snapshot.peer_display_name, "MacBook Pro")
+        let old = try JSONDecoder().decode(
+            SessionSnapshot.self,
+            from: Data(#"{"state":"connected","error":null,"peer_fingerprint":null,"monitors":[]}"#.utf8))
+        XCTAssertNil(old.peer_display_name)
+    }
+}

@@ -147,6 +147,7 @@ async fn connect_flow(
         public_id: inner.fingerprint_hex.clone(),
         app_version: env!("SHARESCREEN_APP_VERSION").to_string(),
         platform: Some(sharescreen_protocol::frames::local_platform().into()),
+        display_name: crate::peer_names::local(),
         features: vec![sharescreen_protocol::frames::FEATURE_AGENT_LOCKED.into()],
     })?;
     framing::write_all_with_timeout(&mut tls, &hello, inner.limits.write_timeout)
@@ -182,12 +183,16 @@ async fn connect_flow(
                 app_version,
                 roles,
                 platform,
+                display_name,
                 ..
             } if !got_hello => {
                 *inner.peer_app_version.write().unwrap() =
                     Some(app_version.chars().take(40).collect());
                 *inner.peer_platform.write().unwrap() =
                     sharescreen_protocol::frames::known_platform(platform.as_deref());
+                *inner.peer_display_name.write().unwrap() = display_name
+                    .as_deref()
+                    .and_then(sharescreen_protocol::frames::display_name);
                 if public_id != peer_fp {
                     return Err(Error::Trust("hello-fingerprint-mismatch".into()));
                 }

@@ -137,6 +137,9 @@ final class AppState: ObservableObject {
     var probeCandidate: LinkCandidate?
     var automaticProbe = false
     var recoveryCandidates: [LinkCandidate] = []
+    /// The reconnection race running now (Happy Eyeballs over `recoveryCandidates`).
+    var recoveryRace: LinkProbeBridge?
+    var recoveryRound: [LinkCandidate] = []
     var recoveryDeadline = Date.distantPast
     var nextAttempt = Date.distantPast
     var recoveryActive = false
@@ -268,6 +271,8 @@ final class AppState: ObservableObject {
         nativeDisplayProvider: (() -> [NativeDisplay])? = nil
     ) {
         self.store = store
+        // The name the other computer lists for this Mac; sent in Hello.
+        _ = (Host.current().localizedName ?? "Mac").withCString { ss_set_display_name($0) }
         self.demoProvider = demoProvider ?? { withFFI(ss_demo_displayset()) }
         self.nativeDisplayProvider = nativeDisplayProvider ?? (demoProvider == nil ? NativeDisplay.read : { [] })
         storeObservers = forwardStoreChanges()

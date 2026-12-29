@@ -409,7 +409,7 @@ mod runtime {
                             format!("接收畫面  {:.1} fps     提交呈現  {:.1} fps     解碼  {:.1} ms     {}×{}",
                             v.received_fps_milli as f64 / 1000., v.painted_fps_milli as f64 / 1000.,
                             v.decode_us as f64 / 1000., v.width, v.height)})),
-                            "update":status.as_ref().map(|s|s["update"].clone()),"layout":current.as_ref().and_then(|s|s.workspace_layout.lock().unwrap().clone()),"workspace_token":token,"mode_access":access,"changing":changing,"input_active":status.as_ref().is_some_and(|s|s["input_active"]==true),"mac_mode":mac_mode,"session":session,"receipt":receipt,"png":png,"transfer":paired && status.as_ref().is_some_and(|s|s["clipboard_active"]==true && s["peer_app_version"].as_str().is_some_and(|v|v.starts_with("0.14."))),"state":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode).code(),"state_label":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode).label(),"details":format!("可用位址：{}\nWindows 螢幕：{}\n{}",next.iter().map(ToString::to_string).collect::<Vec<_>>().join("、"),monitor_snapshot.iter().map(|m|format!("{} {}×{}，{}",m.name,m.width,m.height,m.connector.as_deref().unwrap_or("連接類型未確認"))).collect::<Vec<_>>().join("、"),if paired && reverse{"請在控制視窗按一下開始，Esc 暫停，關閉視窗結束。"}else if paired && text_only{"本次僅啟用剪貼簿模式，鍵鼠和畫面接收已停用。"}else if paired && access{"可從這裡切換顯示模式。"}else if paired{"請在主控端允許本次切換模式。"}else{"在主控端尋找本機，或使用上面的位址連線。"})})
+                            "update":status.as_ref().map(|s|s["update"].clone()),"peer_fingerprint":status.as_ref().map(|s|s["peer_fingerprint"].clone()),"peer_display_name":status.as_ref().map(|s|s["peer_display_name"].clone()),"layout":current.as_ref().and_then(|s|s.workspace_layout.lock().unwrap().clone()),"workspace_token":token,"mode_access":access,"changing":changing,"input_active":status.as_ref().is_some_and(|s|s["input_active"]==true),"mac_mode":mac_mode,"session":session,"receipt":receipt,"png":png,"transfer":paired && status.as_ref().is_some_and(|s|s["clipboard_active"]==true && s["peer_app_version"].as_str().is_some_and(|v|v.starts_with("0.14."))),"state":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode).code(),"state_label":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode).label(),"details":format!("可用位址：{}\nWindows 螢幕：{}\n{}",next.iter().map(ToString::to_string).collect::<Vec<_>>().join("、"),monitor_snapshot.iter().map(|m|format!("{} {}×{}，{}",m.name,m.width,m.height,m.connector.as_deref().unwrap_or("連接類型未確認"))).collect::<Vec<_>>().join("、"),if paired && reverse{"請在控制視窗按一下開始，Esc 暫停，關閉視窗結束。"}else if paired && text_only{"本次僅啟用剪貼簿模式，鍵鼠和畫面接收已停用。"}else if paired && access{"可從這裡切換顯示模式。"}else if paired{"請在主控端允許本次切換模式。"}else{"在主控端尋找本機，或使用上面的位址連線。"})})
                     );
                 }
             });
@@ -533,6 +533,10 @@ async fn main() {
         }
         return;
     }
+    // The name paired computers show for this one; sent in Hello.
+    sharescreen_session::peer_names::set_local(
+        &std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".into()),
+    );
     if let Err(e) = runtime::run().await {
         let message = format!("ShareScreen：{e}");
         println!(

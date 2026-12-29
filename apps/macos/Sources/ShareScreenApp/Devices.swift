@@ -266,3 +266,34 @@ extension LinkCandidate {
         return cableFirst + reachable + rest + (cableFirst.isEmpty ? failedPath : [])
     }
 }
+
+extension LinkCandidate {
+    /// A cable path: wired adapters, or an IPv4 link-local address (direct USB4/Thunderbolt link).
+    var wired: Bool { priority == 0 || address.hasPrefix("169.254.") }
+    /// One reconnection round races each distinct address once, in list order, up to 8.
+    static func raceRound(_ candidates: [Self]) -> [Self] {
+        var seen = Set<String>()
+        return Array(candidates.filter { seen.insert($0.address).inserted }.prefix(8))
+    }
+    /// The list after a round: the first entry of each raced address is used up; repeats stay
+    /// for later rounds.
+    static func afterRound(_ candidates: [Self], raced: [Self]) -> [Self] {
+        var left = Set(raced.map(\.address))
+        return candidates.filter { !left.contains($0.address) || left.remove($0.address) == nil }
+    }
+    /// The JSON `ss_link_race_start` reads.
+    static func raceJSON(_ round: [Self]) -> String {
+        let items = round.map { ["address": $0.address, "wired": $0.wired] as [String: Any] }
+        guard let data = try? JSONSerialization.data(withJSONObject: items) else { return "[]" }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+extension AppState {
+    /// The name a peer reported in Hello, used only while this device has no name yet: a name the
+    /// person typed or one from discovery and pairing stays.
+    static func adoptedName(current: String, reported: String?) -> String? {
+        guard current.isEmpty, let reported, !reported.isEmpty else { return nil }
+        return String(reported.prefix(64))
+    }
+}

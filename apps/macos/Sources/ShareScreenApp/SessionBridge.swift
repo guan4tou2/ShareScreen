@@ -81,6 +81,8 @@ struct SessionSnapshot: Decodable {
     var peer_locked: Bool? = nil
     /// "macos" or "windows" from 0.14.11 peers; nil for older peers.
     var peer_platform: String? = nil
+    /// The peer's computer name from its Hello (0.15 and later), already filtered by the session.
+    var peer_display_name: String? = nil
     /// The agent can share plain-text clipboard content. Absent from older session libraries.
     var images_enabled: Bool? = nil
     var clipboard_supported: Bool? = nil
@@ -220,6 +222,16 @@ final class SessionBridge {
         guard
             let handle = directory.withCString({ dir in
                 address.withCString { addr in fingerprint.withCString { ss_discovery_probe_start(dir, addr, $0) } }
+            })
+        else { return nil }
+        return LinkProbeBridge(handle: handle)
+    }
+    /// Races the paired computer's addresses; the first that proves to be it wins.
+    func linkRace(_ round: [LinkCandidate], fingerprint: String) -> LinkProbeBridge? {
+        let json = LinkCandidate.raceJSON(round)
+        guard
+            let handle = directory.withCString({ dir in
+                json.withCString { list in fingerprint.withCString { ss_link_race_start(dir, list, $0) } }
             })
         else { return nil }
         return LinkProbeBridge(handle: handle)

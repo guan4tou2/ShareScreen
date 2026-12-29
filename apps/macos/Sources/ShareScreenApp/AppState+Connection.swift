@@ -32,6 +32,43 @@ extension AppState {
             statusTimer = timer
         }
     }
+    /// One reconnection step. With the paired computer's fingerprint, every candidate is probed at
+    /// once (wired first) and only the winner gets a session; a round in which none answers waits
+    /// a second for the next. Without a fingerprint, candidates are tried one by one.
+    private func advanceRecovery() {
+        if let race = recoveryRace {
+            guard let result = race.status(), result.state != "checking" else { return }
+            recoveryRace = nil
+            recoveryCandidates = LinkCandidate.afterRound(recoveryCandidates, raced: recoveryRound)
+            if result.ok == true, let winner = result.address,
+                let candidate = recoveryRound.first(where: { $0.address == winner })
+            {
+                ConnectionLog.logger.notice(
+                    "race won kind=\(candidate.adapter.kind, privacy: .public) wired=\(candidate.wired, privacy: .public) of=\(self.recoveryRound.count, privacy: .public)"
+                )
+                openConnection(address: winner)
+            } else {
+                ConnectionLog.logger.notice(
+                    "race lost of=\(self.recoveryRound.count, privacy: .public) left=\(self.recoveryCandidates.count, privacy: .public)"
+                )
+                nextAttempt = Date().addingTimeInterval(1)
+            }
+            recoveryRound = []
+            return
+        }
+        let expected = routeFingerprint ?? expectedFingerprint
+        let round = LinkCandidate.raceRound(recoveryCandidates)
+        if expected.count == 64, let race = session.linkRace(round, fingerprint: expected) {
+            recoveryRace = race
+            recoveryRound = round
+            return
+        }
+        let candidate = recoveryCandidates.removeFirst()
+        ConnectionLog.logger.notice(
+            "attempt kind=\(candidate.adapter.kind, privacy: .public) linkLocal=\(candidate.address.hasPrefix("169.254.") || candidate.address.lowercased().hasPrefix("fe80"), privacy: .public) left=\(self.recoveryCandidates.count, privacy: .public)"
+        )
+        openConnection(address: candidate.address)
+    }
     func pollConnection() {
         input.validateAvailability()
         updateSharedPointer()
@@ -52,13 +89,7 @@ extension AppState {
                 linkMessage = "未找到可用連線；請確認線路與對方的共享服務，再手動連線"
                 return
             }
-            if Date() >= nextAttempt {
-                let candidate = recoveryCandidates.removeFirst()
-                ConnectionLog.logger.notice(
-                    "attempt kind=\(candidate.adapter.kind, privacy: .public) linkLocal=\(candidate.address.hasPrefix("169.254.") || candidate.address.lowercased().hasPrefix("fe80"), privacy: .public) left=\(self.recoveryCandidates.count, privacy: .public)"
-                )
-                openConnection(address: candidate.address)
-            }
+            if Date() >= nextAttempt { advanceRecovery() }
             return
         }
         pollLinkProbe()
@@ -163,6 +194,12 @@ extension AppState {
             }
             if peerAppVersion != snapshot.peer_app_version { peerAppVersion = snapshot.peer_app_version }
             if peerPlatform != snapshot.peer_platform { peerPlatform = snapshot.peer_platform }
+            if snapshot.peer_fingerprint == expectedFingerprint,
+                let name = Self.adoptedName(current: peerDisplayName, reported: snapshot.peer_display_name)
+            {
+                peerDisplayName = name
+                saveConnectionSettings()
+            }
             if peerVideoCaps != snapshot.peer_video_caps { peerVideoCaps = snapshot.peer_video_caps }
             routeFingerprint = snapshot.peer_fingerprint
             if let saved = receiverStableID, let match = snapshot.monitors.first(where: { $0.stable_id == saved }),
@@ -179,6 +216,8 @@ extension AppState {
                 ConnectionLog.logger.notice("recovered")
                 recoveryActive = false
                 recoveryCandidates = []
+                recoveryRace = nil
+                recoveryRound = []
                 resumeAvailable = !peerClipboardOnly
                 remoteAddress = attemptedAddress
                 saveConnectionSettings()
@@ -249,6 +288,8 @@ extension AppState {
                     recoveryBlocked = true
                     recoveryActive = false
                     recoveryCandidates = []
+                    recoveryRace = nil
+                    recoveryRound = []
                     connectionRetries = 0
                     statusTimer?.invalidate()
                     statusTimer = nil
@@ -340,6 +381,8 @@ extension AppState {
         checkingLink = false
         recoveryActive = false
         recoveryCandidates = []
+        recoveryRace = nil
+        recoveryRound = []
         knownNetwork = nil
         routeFingerprint = nil
         networkSnapshot = nil
@@ -563,6 +606,8 @@ extension AppState {
         videoPhase = .off
         videoMessage = WorkspaceUI.windowsMode
         recoveryCandidates = Array(candidates.prefix(8))
+        recoveryRace = nil
+        recoveryRound = []
         recoveryDeadline = Date().addingTimeInterval(30)
         nextAttempt = Date().addingTimeInterval(0.5)
         recoveryActive = true

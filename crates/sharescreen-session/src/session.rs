@@ -168,6 +168,8 @@ pub struct SessionInner {
     pub agent_locked: AtomicBool,
     /// Peer OS from Hello ("macos" / "windows"); None for older peers.
     pub peer_platform: RwLock<Option<&'static str>>,
+    /// The peer's computer name from its Hello, filtered; None from peers before 0.15.
+    pub peer_display_name: RwLock<Option<String>>,
     pub guard: Mutex<InputGuard>,
     pub(crate) input_lock: Mutex<()>,
     pub seq: AtomicU64,
@@ -235,6 +237,7 @@ impl SessionInner {
             peer_lock_aware: AtomicBool::new(false),
             agent_locked: AtomicBool::new(false),
             peer_platform: RwLock::new(None),
+            peer_display_name: RwLock::new(None),
             guard: Mutex::new(InputGuard::new(Vec::new())),
             input_lock: Mutex::new(()),
             seq: AtomicU64::new(0),
@@ -332,6 +335,7 @@ impl SessionInner {
             "update": self.update.status_json(),
             "peer_locked": self.agent_locked.load(Ordering::SeqCst),
             "peer_platform": *self.peer_platform.read().unwrap(),
+            "peer_display_name": self.peer_display_name.read().unwrap().clone(),
             "monitors": self.monitors.read().unwrap().clone(),
             "network": self.diagnostics.snapshot(),
             "video": self.video.status(), "video_supported":self.peer_video.load(Ordering::SeqCst),
