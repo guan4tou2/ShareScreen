@@ -176,6 +176,12 @@ final class AppState: ObservableObject {
     @Published var clipboardSync = true
     let hostReceiver = ReceiverState()
     @Published var receiverVisible = false
+    /// The person pressed "連線並控制": control starts once connected, if the arrangement and
+    /// permission are ready by then. Set only by that button; never by a reconnect.
+    var controlAfterConnect: Date?
+    /// Who may connect in and control this Mac while it is not controlling another computer.
+    @Published var standbyMode = StandbyMode.ask
+    @Published var standbyVideo = false
     /// An older peer (0.14) opened a clipboard-only connection: control and screens are not offered.
     var peerClipboardOnly: Bool { connectionState == .connected && sessionRoles?.textOnly == true }
     @Published var clipboardSupported = false
@@ -281,6 +287,7 @@ final class AppState: ObservableObject {
         switch store.load() {
         case .missing:
             useDefault()
+            restoreInput(InputOptions.newDevice)
         case .corrupt(let reason):
             useDefault()
             alertMessage = "無法讀取設定：\(reason)。已載入預設預覽，原檔未覆寫。"
@@ -304,6 +311,8 @@ final class AppState: ObservableObject {
             input.sharedGain = sharedMouseGain
             preferredMode = config.preferredMode == "mac" ? "mac" : "windows"
             clipboardSync = config.clipboardSync ?? true
+            standbyMode = StandbyMode(rawValue: config.standbyMode ?? "") ?? .ask
+            standbyVideo = config.standbyVideo ?? false
             peerDisplayName = String((config.peerName ?? "").prefix(64))
 
             deviceProfiles = config.deviceProfiles ?? [:]
@@ -328,6 +337,10 @@ final class AppState: ObservableObject {
         }
         discovery.onError = { [weak self] in self?.discoveryMessage = $0 }
         if automaticConnection { DispatchQueue.main.async { [weak self] in self?.findWindows() } }
+        // Peer standby starts with the app (never inside unit tests, which must not bind ports).
+        if demoProvider == nil && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.resumeStandby() }
+        }
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             workspaceObservers.append(
                 NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) {

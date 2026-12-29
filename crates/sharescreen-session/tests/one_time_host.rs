@@ -90,3 +90,52 @@ async fn stalled_tls_is_not_reported_as_an_unreachable_port() {
         .unwrap();
     assert!(status.contains("handshake-timeout:tls"), "{status}");
 }
+
+/// Peer standby (0.15) in "ask" mode: a trusted computer's first attempt is refused and waits as
+/// a request; after "allow" its next attempt connects; after that session ends it connects
+/// again. An untrusted computer never gets a request.
+#[tokio::test]
+async fn standby_asks_once_then_admits_the_allowed_peer_again() {
+    let host = setup_identity("standby-host");
+    let peer = setup_identity("standby-peer");
+    let stranger = setup_identity("standby-stranger");
+    let trust = trust_peer(&host, &peer);
+    let grant = Arc::new(Grant::standby(true));
+    let backend = Arc::new(RecorderBackend::default());
+    let server = AgentServer {
+        identity: host.identity.clone(),
+        trust: Arc::new(trust),
+        backend: backend.clone(),
+        monitors: vec![sharescreen_session::reverse::target(1440, 900).unwrap()],
+        video: None,
+        limits: SessionLimits {
+            receiver_grant: Some(grant.clone()),
+            ..default_limits()
+        },
+    };
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap().to_string();
+    let (stop, rx) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn(server.run_at(l, rx));
+    let deadline = Duration::from_secs(3);
+    let unknown = connect_client(&stranger, &host.fp_hex, &addr, default_limits()).unwrap();
+    assert!(wait_state(&unknown, "error", deadline).await.is_some());
+    assert!(
+        grant.pending().is_none(),
+        "an untrusted computer leaves no request"
+    );
+    let first = connect_client(&peer, &host.fp_hex, &addr, default_limits()).unwrap();
+    assert!(wait_state(&first, "error", deadline).await.is_some());
+    assert_eq!(grant.pending().as_deref(), Some(peer.fp_hex.as_str()));
+    assert!(grant.decide(&peer.fp_hex, true));
+    for _ in 0..2 {
+        let session = connect_client(&peer, &host.fp_hex, &addr, default_limits()).unwrap();
+        wait_state(&session, "connected", deadline).await.unwrap();
+        assert!(session.roles.get().unwrap().send_input);
+        let before = release_count(&backend);
+        session.teardown(Phase::Disconnected { reason: None });
+        assert!(wait_release_after(&backend, before, deadline).await);
+    }
+    stop.send(true).unwrap();
+    task.await.unwrap().unwrap();
+}

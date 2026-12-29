@@ -9,6 +9,10 @@ extension AppState {
         seconds >= 3 ? "正在等待 macOS 允許讀取配對身分。如果看到鑰匙圈對話框，請輸入 Mac 登入密碼並按「永遠允許」" : nil
     }
     func connect() {
+        guard hostReceiver.phase != "connected" else {
+            connectionMessage = "另一台電腦正在控制這台 Mac，請先停止"
+            return
+        }
         guard !remoteAddress.trimmingCharacters(in: .whitespaces).isEmpty else {
             connectionMessage = "請先尋找裝置，或輸入對方顯示的區網位址"
             return
@@ -22,6 +26,9 @@ extension AppState {
         if automaticConnection || routeFingerprint != nil { findWindows() }
     }
     private func openConnection(address: String) {
+        // One direction at a time: an outgoing attempt ends standby, never a session in progress.
+        guard hostReceiver.phase != "connected" else { return }
+        if hostReceiver.standby { hostReceiver.stop() }
         attemptedAddress = address
         session.connect(address: address)
         connectionState = .connecting
@@ -163,7 +170,13 @@ extension AppState {
                 unlockResumeDeadline = nil
             }
         }
-        if connectionState != snapshot.connectionPhase { connectionState = snapshot.connectionPhase }
+        defer { continueConnectAndControl() }
+        if connectionState != snapshot.connectionPhase {
+            connectionState = snapshot.connectionPhase
+            if snapshot.connectionPhase == .disconnected && !recoveryActive {
+                DispatchQueue.main.async { [weak self] in self?.resumeStandby() }
+            }
+        }
         if videoSupported != (snapshot.video_supported ?? false) { videoSupported = snapshot.video_supported ?? false }
         updateVideo(
             snapshot.video,
@@ -352,8 +365,28 @@ extension AppState {
             }
         }
     }
+    /// "連線並控制": connect, then start control once ready (within 15 s of the click).
+    func connectAndControl() {
+        connect()
+        controlAfterConnect = connectionState == .connecting ? Date() : nil
+    }
+    /// Called on every poll: starts the control the person asked for, or gives up on it.
+    func continueConnectAndControl() {
+        guard let asked = controlAfterConnect else { return }
+        if connectionState == .disconnected || connectionState == .error || controlling
+            || Date().timeIntervalSince(asked) > 15
+        {
+            controlAfterConnect = nil
+            return
+        }
+        if connectionState == .connected && arrangementReady && accessibilityGranted && videoPhase.isIdle {
+            controlAfterConnect = nil
+            startControl()
+        }
+    }
     func disconnect() {
         ConnectionLog.logger.notice("disconnect")
+        controlAfterConnect = nil
         clearWorkspaceAccess()
         imagesRequested = false
         imageAgreement = false
@@ -361,6 +394,8 @@ extension AppState {
         transferNotice = ""
         hostReceiver.stop()
         receiverVisible = false
+        // Back to standby once this call has finished (a connect() that follows keeps it off).
+        DispatchQueue.main.async { [weak self] in self?.resumeStandby() }
         // The next connection announces the clipboard setting again.
         clipboardAnnounced = false
         if clipboardSupported { clipboardSupported = false }
@@ -622,5 +657,31 @@ extension AppState {
         connectionState = .reconnecting
         connectionMessage = "鍵鼠與串流已停止，正在重新選擇連線…"
         linkMessage = "只連向同一台已配對電腦；不重送之前的按鍵或自動恢復延伸桌面"
+    }
+}
+
+enum StandbyMode: String, CaseIterable {
+    /// Each computer needs an "allow" before it may control this Mac (default).
+    case ask
+    /// Paired computers connect without asking.
+    case auto
+    /// This Mac does not accept control.
+    case off
+}
+
+extension AppState {
+    /// Listens for paired computers when this Mac is free: not controlling, not connecting, not
+    /// pairing and not already controlled. Needs Accessibility, like any control of this Mac.
+    func resumeStandby() {
+        guard standbyMode != .off, connectionState == .disconnected, !controlling, !recoveryActive,
+            hostReceiver.phase == "idle"
+        else { return }
+        hostReceiver.startStandby(self)
+    }
+    /// Applies a changed standby setting; a session in progress keeps running until it ends.
+    func restartStandby() {
+        guard hostReceiver.phase != "connected" else { return }
+        if hostReceiver.standby { hostReceiver.stop() }
+        resumeStandby()
     }
 }

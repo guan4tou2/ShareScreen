@@ -52,7 +52,7 @@
   - [ ] Task 2.4：Windows → Mac 反向分享改為 DXGI Desktop Duplication + GPU NV12 + 硬體 MFT（部分完成，已建置驗證，待實機：DXGI、GPU NV12、硬體 MFT 與低延遲已在 1f1dbd3；本次加上畫面不變不編碼與 High Profile，匯入檢查通過。WGC 備援、IMFDXGIDeviceManager 零拷貝與 1080p60 未做：Mac 檢視端目前只宣告 1080p30）
   - [x] Task 2.5：傳輸層調優（`TCP_NODELAY`／有界緩衝）與高靈敏度 `RateControl`（已建置驗證，待實機；nodelay 與 512 KiB SO_SNDBUF 原本就有；DataRateLimits 隨 adapt 更新已在 Task 2.1）
 - [ ] **Phase 3：產品功能與心智模型收斂**
-  - [ ] Task 3.1：改為「對等待機模式」（移除手動角色切換）與核心流程自動化（一鍵連線並控制、自動停啟切畫質／裝置、自動多介面監聽、單外接螢幕自動預選）
+  - [ ] Task 3.1：改為「對等待機模式」（移除手動角色切換）與核心流程自動化（一鍵連線並控制、自動停啟切畫質／裝置、自動多介面監聽、單外接螢幕自動預選）——部分完成，已建置驗證，待實機：對等待機、連入核准、多介面監聽、一鍵連線並控制、新裝置共用修飾鍵、單外接螢幕預選（既有）。未做：使用中改畫質的自動停啟、`stable_id` 相符自動套用排列與放開吸附；Mac↔Mac、Win↔Win 待實機。
   - [ ] Task 3.2：剪貼簿圖片自動轉碼（TIFF/DIB → PNG、記住偏好免重開）與串流化多檔傳輸
   - [ ] Task 3.3：跨螢幕游標落點漣漪（Cursor Ripple）與輕量狀態 HUD
 - [ ] **Phase 4：前端設計重構 — 設計系統與 Mac SwiftUI**

@@ -26,6 +26,9 @@ struct SessionCard: View {
                     .buttonStyle(.borderedProminent).tint(WorkspacePalette.accent).keyboardShortcut(.defaultAction)
                     .controlSize(.large)
                     .disabled(readiness.busy)
+                if readiness.step == .connect {
+                    Button("僅連線") { app.connect() }
+                }
                 if app.resumeAvailable && app.arrangementReady && !app.controlling {
                     Button(app.preferredMode == "mac" ? "繼續延伸桌面" : "繼續控制對方") { app.continueWorkspace() }
                         .disabled(

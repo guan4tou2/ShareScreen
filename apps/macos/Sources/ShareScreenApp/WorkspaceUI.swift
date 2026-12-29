@@ -67,6 +67,7 @@ enum WorkspaceUI {
     static let allowDevice = "允許此裝置"
     static let denyDevice = "拒絕"
     static let startSharing = "開始共享"
+    static let resumeStandby = "恢復待機"
     static let stopSharing = "停止共享"
     static let connectDevice = "連線到裝置"
     static let disconnect = "中斷連線"

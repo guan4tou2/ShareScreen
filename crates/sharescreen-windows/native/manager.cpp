@@ -198,6 +198,8 @@ static void change_role(const std::string& command){
 }
 static HWND check_update;
 static bool workspace_live=false,receive_selected=false,session_busy=false,can_send=false;
+// Standby (0.15): sharing runs with nobody connected, so paired computers can connect in.
+static bool standby_on=false;
 static bool pairForm=false,hasPeers=false,canTransfer=false;
 static HWND roles[2],home_pair,screen_hint,detail_button;
 static HWND badge,heroView,displayNote;
@@ -510,9 +512,12 @@ static void apply_view(){
     for(auto c:pages)InvalidateRect(c,nullptr,TRUE);
     {const wchar_t* names[]={WorkspaceUI::home,WorkspaceUI::displays,WorkspaceUI::devices,WorkspaceUI::settings,WorkspaceUI::diagnostics};
      if(page>=0&&page<5)SetWindowTextW(page_title,names[page]);}
-    for(auto c:roles){show(c,page==0&&!workspace_live);InvalidateRect(c,nullptr,TRUE);}
-    const bool host=page==0&&receive_selected&&!workspace_live;
-    for(auto c:{btn_start,btn_refresh,home_pair})show(c,host);
+    // No role switch since 0.15: standby receives, the form below controls another computer.
+    for(auto c:roles)show(c,false);
+    // Standby that a person stopped comes back only from this button.
+    const bool host=page==0&&!standby_on&&!session_busy&&!workspace_live&&hasPeers;
+    show(btn_start,host);
+    for(auto c:{btn_refresh,home_pair})show(c,false);
     show(btn_stop,session_busy);
     show(detail_button,true);
     show(heroView,page==0);
@@ -664,9 +669,11 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     if(!file.empty()&&received)set(transfer_state,file+"：尚有檔案待另存");
     workspace_token=field(status,"workspace_token");
     bool live=sharing&&!stopping&&!workspace_token.empty();
-    bool active=busy||sharing||stopping||waiting;
+    // Idle standby is not a session: the form for controlling another computer stays usable.
+    bool active=busy||live||stopping||waiting;
     bool videoAllowed=flag(status,"can_share");
-    bool receiving=active?(sharing||stopping):receive_selected;
+    bool receiving=live;
+    if(standby_on!=(sharing&&!stopping)){standby_on=sharing&&!stopping;apply_view();}
     bool transfer=flag(status,"transfer")||received;
     if(hasPeers!=paired||canTransfer!=transfer||workspace_live!=live||session_busy!=active||can_send!=videoAllowed||receive_selected!=receiving){
         if(hasPeers!=paired||active)pairForm=false;
@@ -686,7 +693,7 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
         }
     }
     for(auto c:roles)EnableWindow(c,!active&&!pairing_open);
-    set(home_help,videoAllowed?"分享畫面：選擇一台螢幕並確認分享":receive_selected?"本機共享：已配對的裝置可在開始共享後連入":"開始使用：首次使用才需要配對碼");
+    set(home_help,videoAllowed?"分享畫面：選擇一台螢幕並確認分享":standby_on?"待機中：已配對的電腦可直接連入":hasPeers?"待機已停止：按「恢復待機」讓已配對的電腦連入":"開始使用：首次使用才需要配對碼");
     set(screen_hint,live?"顯示模式：切換外接螢幕的桌面來源":(videoAllowed?"分享畫面：選擇要傳送的本機桌面":"螢幕排列：連線到裝置後即可調整螢幕"));
     EnableWindow(home_pair,!active&&!pairing_open);
     bool changing=flag(status,"changing");
@@ -1088,7 +1095,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         settings_help=control(L"STATIC",L"游標速度套用於 F8 跨屏。控制視窗使用絕對位置，Esc 暫停。\r\n控制 Mac 時，單按 Shift 或 Caps Lock 切換 ABC／注音。",0,20,282,720,56,0,SS_NOPREFIX);
         transfer_state=control(L"STATIC",L"",0,20,416,720,42,0,SS_NOPREFIX);
         // 主要動作
-        btn_start=control(L"BUTTON",WorkspaceUI::startSharing,1,20,137,180,30,0,WS_TABSTOP|BS_OWNERDRAW);
+        btn_start=control(L"BUTTON",WorkspaceUI::resumeStandby,1,20,137,180,30,0,WS_TABSTOP|BS_OWNERDRAW);
         btn_stop=control(L"BUTTON",WorkspaceUI::stopSharing,2,210,137,250,30,0,WS_TABSTOP);
         btn_refresh=control(L"BUTTON",WorkspaceUI::refresh,3,620,137,120,30,0,WS_TABSTOP);
         // 配對：平常只有一行摘要與一個按鈕；配對進行中才展開下方區塊（y204–330）

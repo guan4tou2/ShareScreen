@@ -11,6 +11,9 @@ struct InputOptions: Codable, Equatable {
     var invert = false, accelerate = false, swap = false
     // Optional for profiles written before the shared mode was introduced.
     var sharedControl: Bool?
+    /// What a computer paired from 0.15 on starts with: both ⌘C and Control-C copy on Windows.
+    /// Saved settings keep what they had.
+    static let newDevice = InputOptions(sharedControl: true)
     var modifierMode: WindowsModifierMode {
         sharedControl == true ? .shared : (swap ? .swapped : .standard)
     }
@@ -113,7 +116,7 @@ extension AppState {
         let tuning = InputTuning(pointer: saved?.pointer, scroll: saved?.scroll)
         pointerGain = tuning.pointer
         scrollGain = tuning.scroll
-        restoreInput(saved?.options ?? InputOptions())
+        restoreInput(saved?.options ?? InputOptions.newDevice)
         inputMethodShortcut = InputMethodShortcut(rawValue: saved?.shortcut ?? "") ?? .shift
         streamProfile = saved?.stream.normalized ?? StreamProfile()
         clipboardSync = saved?.clipboard ?? false
@@ -145,11 +148,13 @@ struct DevicesTab: View {
             PageTitle(WorkspaceUI.devices) {
                 HStack {
                     Button(WorkspaceUI.showCode) {
+                        // Standby pauses while this Mac shows a code and resumes afterwards.
+                        if host.standby { host.stop() }
                         host.prepare(app)
                         host.begin(app, pair: true)
-                    }.disabled(!available || host.phase != "idle")
+                    }.disabled(!available || !host.free)
                     Button(WorkspaceUI.enterCode, action: pair).buttonStyle(.borderedProminent)
-                        .disabled(!available || host.phase != "idle")
+                        .disabled(!available || !host.free)
                 }
             }
             Hint("任一台電腦都可以顯示配對碼，在另一台輸入。配對後兩台互相信任，連線時再選擇由哪一台控制。")
@@ -190,7 +195,7 @@ struct DevicesTab: View {
                                 Button("選取") { app.selectProfile(id) }.disabled(!available)
                             }
                             Button(WorkspaceUI.removeDevice, role: .destructive) { forgetting = id }
-                                .disabled(host.phase != "idle")
+                                .disabled(!host.free)
                                 .accessibilityLabel(WorkspaceUI.removeDevice + " " + name(profile, id))
                         }.padding(8)
                     }

@@ -19,7 +19,7 @@ items = dict(home="首頁", displays="螢幕", devices="裝置", settings="設�
              reportTitle="診斷摘要", reportHint="摘要含裝置資訊與 IP。分享前請先確認內容。", cardHeight=72, tabHeight=32, gutter=12)
 # Shared action names and pairing guidance: both apps show the same words for the same step.
 items.update(showCode="顯示配對碼", enterCode="輸入對方的配對碼", removeDevice="移除", findDevice="尋找裝置", pairDevice="配對此裝置", allowDevice="允許此裝置",
-             denyDevice="拒絕", startSharing="開始共享", stopSharing="停止共享", connectDevice="連線到裝置",
+             denyDevice="拒絕", startSharing="開始共享", resumeStandby="恢復待機", stopSharing="停止共享", connectDevice="連線到裝置",
              disconnect="中斷連線", startControl="開始鍵鼠控制", stopControl="停止控制",
              pairStepChoose="選擇裝置", pairStepChooseHint="對方按「顯示配對碼」後，這裡會自動找到它",
              pairStepCode="輸入配對碼", pairStepCodeHint="輸入對方畫面上的六位數字，輸入完成即開始配對",

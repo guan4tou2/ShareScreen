@@ -24,6 +24,14 @@ final class ReceiverState: ObservableObject {
     @Published var request = ""
     @Published var name = ""
     @Published var video = false
+    /// Waiting for any paired computer (0.15) instead of one selected for two minutes.
+    @Published var standby = false
+    /// The computer whose standby connection waits for an answer.
+    @Published var standbyRequest = ""
+    /// Idle, or in standby with nobody connected: pairing and device changes may go ahead.
+    var free: Bool { phase == "idle" || standby && phase == "waiting" }
+    /// Tells the app when a standby session starts (true) or ends (false).
+    var onControl: ((Bool) -> Void)?
     private var viewer: WindowsViewer?
     private var timer: Timer?
     private var directory = ""
@@ -77,6 +85,9 @@ final class ReceiverState: ObservableObject {
         advertisement?.stop()
         advertisement = nil
         if phase != "idle" { _ = action("stop") }
+        if phase == "connected" { onControl?(false) }
+        standby = false
+        standbyRequest = ""
         phase = "idle"
         request = ""
         code = ""
@@ -92,6 +103,60 @@ final class ReceiverState: ObservableObject {
             return
         }
         prepare(app)
+    }
+    /// Starts standby on every address this Mac offers. False (with a message) when it cannot.
+    @discardableResult func startStandby(_ app: AppState) -> Bool {
+        guard phase == "idle" else { return false }
+        prepare(app)
+        guard !peers.isEmpty, !addresses.isEmpty else { return false }
+        guard AXIsProcessTrusted() else {
+            message = "允許輔助使用後，已配對的電腦才能連入控制"
+            return false
+        }
+        let bounds = CGDisplayBounds(CGMainDisplayID())
+        let reply = action(
+            "standby",
+            [
+                "addresses": addresses, "approve": app.standbyMode == .auto ? "auto" : "ask",
+                "video": app.standbyVideo, "width": Int(bounds.width), "height": Int(bounds.height),
+            ])
+        if let error = reply["error"] as? String {
+            message = error
+            return false
+        }
+        phase = "waiting"
+        standby = true
+        video = app.standbyVideo
+        onControl = { [weak app] on in app?.receiverVisible = on }
+        if let fp = app.session.identity()["fingerprint"] as? String, let first = addresses.first {
+            advertise(fingerprint: fp, address: first)
+        }
+        guard
+            input.start(
+                bounds: bounds, source: { [weak self] in self?.events() ?? [] },
+                stop: { [weak self] in self?.stop() })
+        else {
+            stop()
+            message = "無法建立緊急停止快捷鍵"
+            return false
+        }
+        if video { viewer = WindowsViewer() }
+        message = ""
+        return true
+    }
+    /// Answers the computer asking to control this Mac; an allowed one gets in on its next try.
+    func answer(_ allow: Bool) {
+        let peer = standbyRequest
+        standbyRequest = ""
+        if let error = action(allow ? "allow" : "deny", ["peer": peer])["error"] as? String { message = error }
+    }
+    private func advertise(fingerprint fp: String, address: String) {
+        let service = NetService(
+            domain: "local.", type: "_sharescreen._tcp.", name: Host.current().localizedName ?? "Mac", port: 53001)
+        service.setTXTRecord(
+            NetService.data(fromTXTRecord: ["fp": Data(fp.utf8), "ip": Data(address.utf8), "os": Data("macos".utf8)]))
+        service.publish()
+        advertisement = service
     }
     func decide(_ allow: Bool) {
         if let error = action(allow ? "allow" : "deny", ["request": request])["error"] as? String { message = error }
@@ -125,12 +190,7 @@ final class ReceiverState: ObservableObject {
             return
         }
         phase = pair ? "offering" : "waiting"
-        let service = NetService(
-            domain: "local.", type: "_sharescreen._tcp.", name: Host.current().localizedName ?? "Mac", port: 53001)
-        service.setTXTRecord(
-            NetService.data(fromTXTRecord: ["fp": Data(fp.utf8), "ip": Data(address.utf8), "os": Data("macos".utf8)]))
-        service.publish()
-        advertisement = service
+        advertise(fingerprint: fp, address: address)
         if !pair {
             guard
                 input.start(
@@ -160,6 +220,7 @@ final class ReceiverState: ObservableObject {
                     self.selected = peer
                     if r["phase"] as? String == "complete" { app.rememberPairedPeer(peer, name: name) }
                 }
+                app.resumeStandby()
             }
             self.message = text
         }
@@ -182,10 +243,18 @@ final class ReceiverState: ObservableObject {
         if let viewer {
             viewer.presentation = WindowsViewer.Presentation.forController(platform: r["peer_platform"] as? String)
         }
+        let request = r["request"] as? String ?? ""
+        if standbyRequest != request { standbyRequest = request }
         if r["phase"] as? String == "connected" && phase != "connected" {
             phase = "connected"
             message = "對方正在控制這台 Mac 的主螢幕。單按 Shift 或 Caps Lock 切換 Mac 的 ABC／注音。"
-            advertisement?.stop()
+            if !standby { advertisement?.stop() }
+            onControl?(true)
+        } else if standby && r["phase"] as? String == "waiting" && phase == "connected" {
+            // The session ended; standby waits for the next one.
+            phase = "waiting"
+            message = ""
+            onControl?(false)
         }
         if let viewer, !viewer.poll() {
             stop()
@@ -280,5 +349,39 @@ struct PairingCodeView: View {
                 Button(WorkspaceUI.denyDevice) { host.decide(false) }
             }
         }
+    }
+}
+
+/// Standby on the home page: whether paired computers can connect in, and the request of one
+/// that is waiting for an answer.
+struct StandbyBanner: View {
+    @ObservedObject var app: AppState
+    @ObservedObject var host: ReceiverState
+    var body: some View {
+        if !host.standbyRequest.isEmpty {
+            DashboardCard {
+                Label("「\(requester)」要求控制", systemImage: "person.badge.key").font(.headline)
+                Hint("允許後，對方在 1 分鐘內重新連線即可控制這台 Mac。")
+                HStack {
+                    Button(WorkspaceUI.allowDevice) { host.answer(true) }.buttonStyle(.borderedProminent)
+                    Button(WorkspaceUI.denyDevice) { host.answer(false) }
+                }
+            }
+        } else if host.standby && host.phase == "waiting" {
+            Hint(app.standbyMode == .auto ? "待機中，已配對的電腦可直接連入" : "待機中，連入前會先詢問")
+        } else if app.standbyMode != .off && host.phase == "idle" && app.connectionState == .disconnected
+            && !host.peers.isEmpty
+        {
+            // A person stopped standby (or it could not start): it comes back only from here.
+            HStack {
+                Hint(host.message.isEmpty ? "待機已停止" : host.message)
+                Button(WorkspaceUI.resumeStandby) { app.resumeStandby() }
+            }
+        }
+    }
+    private var requester: String {
+        let id = host.standbyRequest.lowercased()
+        let name = id == app.expectedFingerprint ? app.peerDisplayName : app.deviceProfiles[id]?.name ?? ""
+        return name.isEmpty ? "裝置 " + String(id.prefix(8)) : name
     }
 }

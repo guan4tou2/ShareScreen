@@ -155,12 +155,12 @@ impl AgentServer {
         let Some(client_fp) = peer_fingerprint_hex(&tls) else {
             return Ok(());
         };
-        if self
-            .limits
-            .receiver_grant
-            .as_ref()
-            .is_some_and(|g| g.peer != client_fp)
-            || !self.trust.is_trusted_hex(&client_fp)?
+        if !self.trust.is_trusted_hex(&client_fp)?
+            || self
+                .limits
+                .receiver_grant
+                .as_ref()
+                .is_some_and(|g| !g.admits(&client_fp))
         {
             return Ok(());
         }

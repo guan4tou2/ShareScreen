@@ -48,6 +48,9 @@ struct State {
     restarts: Mutex<crate::restart::RestartBudget>,
     /// The update build already asked for, and the one whose installer was started.
     update_steps: Mutex<(String, String)>,
+    /// Standby (sharing with nobody connected) was stopped for an outgoing connection and
+    /// starts again when that connection ends (0.15).
+    standby_paused: Mutex<bool>,
 }
 struct PairHost {
     server: sharescreen_session::pairing::PairingServer,
@@ -183,6 +186,20 @@ fn stop() -> Result<(), String> {
 }
 /// Sharing always allows clipboard images: the controller's one clipboard switch decides.
 /// A start by a person (or at login) gives back the automatic restarts.
+fn worker_running(state: &State) -> bool {
+    state
+        .worker
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|w| !matches!(w.process.lock().unwrap().try_wait(), Ok(Some(_))))
+}
+/// The worker's report says a paired computer is connected (it holds a workspace token).
+fn standby_session(report: &Value) -> bool {
+    report["workspace_token"]
+        .as_str()
+        .is_some_and(|t| !t.is_empty())
+}
 fn start() -> Result<(), String> {
     STATE.get().unwrap().restarts.lock().unwrap().reset();
     launch()
@@ -510,6 +527,13 @@ fn action(value: Value) -> Result<Value, String> {
                 output["sending"] = json!(out.sending());
                 output["send_error"] = json!(out.video_error());
                 output["out_peer"] = json!(out.selected);
+                // The outgoing connection ended: back to standby.
+                let mut paused = state.standby_paused.lock().unwrap();
+                if *paused && !out.busy() && !worker_running(state) {
+                    *paused = false;
+                    drop(paused);
+                    let _ = start();
+                }
             }
             let automatic = auto_update(&state.directory);
             let (update_text, update_button) = update_view(&output["update"], automatic);
@@ -682,14 +706,22 @@ fn action(value: Value) -> Result<Value, String> {
             Ok(json!({"message":"已停止分享"}))
         }
         "out_pair" | "out_connect" => {
-            if state
-                .worker
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_some_and(|w| !matches!(w.process.lock().unwrap().try_wait(), Ok(Some(_))))
-            {
-                return Err("請先停止本機共享".into());
+            if worker_running(state) {
+                // Standby gives way to an outgoing connection; a session in progress does not.
+                if standby_session(&state.report.lock().unwrap().0) {
+                    return Err("另一台電腦正在控制這台 Windows，請先停止".into());
+                }
+                stop()?;
+                *state.standby_paused.lock().unwrap() = true;
+                for _ in 0..40 {
+                    if !worker_running(state) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                if worker_running(state) {
+                    return Err("待機尚未停止，請稍候再試".into());
+                }
             }
             if state.pairing.lock().unwrap().as_ref().is_some_and(|p| {
                 matches!(
@@ -939,14 +971,19 @@ pub fn run(directory: PathBuf, background: bool) -> Result<(), String> {
         .cloned()
         .collect::<Vec<_>>()
         .join("、");
-    STATE.set(State{outgoing:Mutex::default(),restarts:Mutex::default(),update_steps:Mutex::default(),worker:Mutex::new(None),pairing:Mutex::new(None),report:Arc::new(Mutex::new((json!({"state_label":"尚未開始共享","details":format!("本機位址：{addresses}\n首次請顯示一次性配對碼，在另一台電腦輸入後於此視窗允許。啟動後自動使用可用的 Wi-Fi／有線私人網路。")}),Instant::now()))),directory,identity}).map_err(|_|"controller already initialized")?;
+    STATE.set(State{outgoing:Mutex::default(),restarts:Mutex::default(),update_steps:Mutex::default(),standby_paused:Mutex::new(false),worker:Mutex::new(None),pairing:Mutex::new(None),report:Arc::new(Mutex::new((json!({"state_label":"尚未開始共享","details":format!("本機位址：{addresses}\n首次請顯示一次性配對碼，在另一台電腦輸入後於此視窗允許。啟動後自動使用可用的 Wi-Fi／有線私人網路。")}),Instant::now()))),directory,identity}).map_err(|_|"controller already initialized")?;
     // Installers from earlier in-app updates have done their work.
     if let Ok(entries) = std::fs::read_dir(STATE.get().unwrap().directory.join("updates")) {
         for entry in entries.flatten() {
             let _ = std::fs::remove_file(entry.path());
         }
     }
-    if background {
+    // Standby (0.15): sharing starts with the app, in the background or not, once paired.
+    let paired = TrustStore::open(&STATE.get().unwrap().directory)
+        .ok()
+        .and_then(|t| t.list().ok())
+        .is_some_and(|list| !list.is_empty());
+    if background || paired {
         let mode = std::fs::read(STATE.get().unwrap().directory.join("sharing-mode"));
         // Background startup must never widen the last local sharing choice: a "text" choice
         // from before clipboard-only sharing was removed waits for a person to press start.

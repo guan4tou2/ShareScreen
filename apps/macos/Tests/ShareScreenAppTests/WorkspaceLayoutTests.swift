@@ -81,7 +81,7 @@ extension WorkspaceLayoutTests {
                         VStack(spacing: 16) {
                             WorkspaceToolbar(status: "已連線", tone: .ready, stopLabel: "停止控制", stop: {}, openStatus: {})
                             HStack {
-                                WorkspaceRoleSwitch(app: app, host: app.hostReceiver)
+                                StandbyBanner(app: app, host: app.hostReceiver)
                                 Spacer()
                                 StageRow(
                                     stages: StageProgress.controller(paired: true, connected: true, controlling: false))

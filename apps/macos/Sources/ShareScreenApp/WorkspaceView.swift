@@ -110,11 +110,11 @@ struct WorkspaceView: View {
         VStack(alignment: .leading, spacing: WorkspaceUI.sectionGap) {
             HStack(spacing: 16) {
                 Text(WorkspaceUI.home).font(.system(size: WorkspaceUI.fontTitle, weight: .semibold))
-                WorkspaceRoleSwitch(app: app, host: app.hostReceiver)
                 Spacer()
                 StageRow(stages: stages)
             }
             ConnectionDiagram(model: connectionModel)
+            StandbyBanner(app: app, host: app.hostReceiver)
             if !app.receiverVisible, let update = app.peerUpdate, let message = update.message {
                 DashboardCard {
                     Label("Windows 可以更新", systemImage: "arrow.down.circle").font(.headline)
@@ -178,7 +178,7 @@ struct WorkspaceView: View {
     private func performNextStep() {
         switch app.setupReadiness.step {
         case .pair: startPairing()
-        case .connect: app.connect()
+        case .connect: app.connectAndControl()
         case .arrange: openArrangement()
         case .permission: app.openPermissionSettings()
         case .ready: app.startControl()

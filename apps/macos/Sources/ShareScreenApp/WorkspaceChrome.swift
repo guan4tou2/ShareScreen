@@ -192,31 +192,7 @@ struct WorkspaceToolbar: View {
     }
 }
 
-// MARK: - Role switch and stages
-
-struct WorkspaceRoleSwitch: View {
-    @ObservedObject var app: AppState
-    @ObservedObject var host: ReceiverState
-    var body: some View {
-        Picker("這台電腦要做什麼", selection: role) {
-            Text(WorkspaceUI.controller).tag(false)
-            Text(WorkspaceUI.receiver).tag(true)
-        }
-        .pickerStyle(.segmented).labelsHidden().fixedSize()
-        .disabled(host.phase != "idle" || app.controlling)
-        .help(app.receiverVisible ? WorkspaceUI.receiverHint : WorkspaceUI.controllerHint)
-    }
-    private var role: Binding<Bool> {
-        Binding(
-            get: { app.receiverVisible },
-            set: { receive in
-                guard receive != app.receiverVisible, host.phase == "idle" else { return }
-                app.disconnect()
-                if receive { host.prepare(app) }
-                app.receiverVisible = receive
-            })
-    }
-}
+// MARK: - Stages
 
 struct StageRow: View {
     let stages: [(String, StageProgress.Mark)]

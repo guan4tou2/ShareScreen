@@ -54,6 +54,32 @@ struct SettingsTab: View {
             )
             .disabled(app.expectedFingerprint.isEmpty)
             Hint("只套用到目前選擇的已配對裝置。開始控制時自動允許；停止控制或斷線時暫停，下次開始控制再恢復。")
+            Divider()
+            Picker(
+                "連入控制",
+                selection: Binding(
+                    get: { app.standbyMode },
+                    set: {
+                        app.standbyMode = $0
+                        app.saveConnectionSettings()
+                        app.restartStandby()
+                    })
+            ) {
+                Text("每次詢問").tag(StandbyMode.ask)
+                Text("已配對直接允許").tag(StandbyMode.auto)
+                Text("關閉").tag(StandbyMode.off)
+            }
+            Toggle(
+                "連入時也接收畫面",
+                isOn: Binding(
+                    get: { app.standbyVideo },
+                    set: {
+                        app.standbyVideo = $0
+                        app.saveConnectionSettings()
+                        app.restartStandby()
+                    })
+            ).disabled(app.standbyMode == .off)
+            Hint("沒有控制其他電腦時，已配對的電腦可以連入控制這台 Mac。未配對的電腦一律拒絕。")
             LabeledContent("對方裝置名稱") {
                 TextField("這台裝置的名稱", text: $app.peerDisplayName)
                     .onChange(of: app.peerDisplayName) { value in
