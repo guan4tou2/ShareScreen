@@ -997,12 +997,15 @@ async fn send_video(inner: Arc<SessionInner>, id: u64, token: String) -> Result<
         st.ordered.as_mut().and_then(|(_, rx)| rx.take())
     };
     if let Some(mut rx) = ordered {
+        let fps = inner.video.state.lock().unwrap().profile.2;
+        let mut pacer = Pacer::default();
         loop {
             match tokio::time::timeout(Duration::from_secs(1), rx.recv()).await {
                 Ok(Some(packet)) => {
                     inner.diagnostics.record_send(id, packet.id);
                     let started = std::time::Instant::now();
-                    write_packet(&mut tls, id, Some(&packet)).await?;
+                    let pace = pacer.plan(packet.data.len(), fps);
+                    write_paced(&mut tls, id, Some(&packet), pace).await?;
                     inner.diagnostics.record_video(packet.data.len());
                     inner.diagnostics.record_video_write(started.elapsed());
                 }
@@ -1141,10 +1144,51 @@ pub async fn accept_video(
 /// Bytes the kernel may hold for the video socket: about 250 ms at the 1080p60 H.264 bitrate.
 pub const VIDEO_SEND_BUFFER: u32 = 512 * 1024;
 
+/// Spreads a frame much larger than usual (a key frame, a full-screen change) over about one
+/// frame time instead of handing it to the socket at once, so it does not arrive at a Wi-Fi
+/// access point as one burst. Ordinary frames go out whole and add no delay.
+#[derive(Debug, Default)]
+pub struct Pacer {
+    /// Moving average of frame sizes in bytes (1/8 weight for each new frame).
+    average: f64,
+}
+impl Pacer {
+    pub const CHUNK: usize = 64 * 1024;
+    /// Frames up to this size always go out whole.
+    pub const SMALL: usize = 128 * 1024;
+    /// Longest pause between two chunks.
+    pub const MAX_GAP: Duration = Duration::from_millis(4);
+    /// Chunk size and pause between chunks for a frame of `len` bytes at `fps`.
+    pub fn plan(&mut self, len: usize, fps: u32) -> (usize, Duration) {
+        let typical = self.average;
+        self.average = if typical == 0.0 {
+            len as f64
+        } else {
+            typical + (len as f64 - typical) / 8.0
+        };
+        if len <= Self::SMALL || typical == 0.0 || (len as f64) <= typical * 4.0 {
+            return (len.max(1), Duration::ZERO);
+        }
+        let chunks = len.div_ceil(Self::CHUNK) as u32;
+        let frame = Duration::from_secs(1) / fps.clamp(1, 240);
+        (Self::CHUNK, (frame / chunks).min(Self::MAX_GAP))
+    }
+}
+
 async fn write_packet<W: tokio::io::AsyncWrite + Unpin>(
     writer: &mut W,
     stream: u64,
     packet: Option<&Packet>,
+) -> Result<(), String> {
+    write_paced(writer, stream, packet, (usize::MAX, Duration::ZERO)).await
+}
+/// Writes one packet; the payload after the first TLS record goes out in `pace.0`-byte chunks
+/// with `pace.1` between them (see `Pacer`). The wire format does not change.
+async fn write_paced<W: tokio::io::AsyncWrite + Unpin>(
+    writer: &mut W,
+    stream: u64,
+    packet: Option<&Packet>,
+    pace: (usize, Duration),
 ) -> Result<(), String> {
     let id = packet.map_or(0, |p| p.id);
     let data = packet.map_or(&[][..], |p| p.data.as_slice());
@@ -1159,7 +1203,16 @@ async fn write_packet<W: tokio::io::AsyncWrite + Unpin>(
     header.extend_from_slice(&data[..prefix]);
     tokio::time::timeout(Duration::from_secs(2), async {
         writer.write_all(&header).await?;
-        writer.write_all(&data[prefix..]).await?;
+        let mut rest = &data[prefix..];
+        while !rest.is_empty() {
+            let (chunk, tail) = rest.split_at(rest.len().min(pace.0.max(1)));
+            writer.write_all(chunk).await?;
+            rest = tail;
+            if !rest.is_empty() && !pace.1.is_zero() {
+                writer.flush().await?;
+                tokio::time::sleep(pace.1).await;
+            }
+        }
         writer.flush().await
     })
     .await
@@ -1348,6 +1401,30 @@ mod tests {
         }
     }
     #[tokio::test]
+    async fn paced_writes_keep_the_wire_format() {
+        let mut data = idr();
+        data.resize(200_000, 7);
+        let packet = Packet { id: 1, data };
+        let mut whole = Vec::new();
+        write_packet(&mut whole, 1, Some(&packet)).await.unwrap();
+        let mut paced = Vec::new();
+        write_paced(
+            &mut paced,
+            1,
+            Some(&packet),
+            (Pacer::CHUNK, Duration::from_millis(1)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(paced, whole);
+        let mut input = &paced[..];
+        let received = read_packet(&mut input, 1, 0, STANDARD, false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(received.data, packet.data);
+    }
+    #[tokio::test]
     async fn binary_framing_rejects_replay_binding_and_oversize() {
         for variant in ["valid", "replay", "binding", "oversize"] {
             let (mut tx, mut rx) = tokio::io::duplex(256);
@@ -1386,6 +1463,22 @@ mod profile_tests {
         assert!(valid_profile(STANDARD));
         assert!(valid_profile((3840, 2160, 60, true)));
         assert!(valid_profile((3840, 1080, 60, true)));
+        // Pacing: ordinary frames whole; a frame 4x the usual size spread over one frame time.
+        let mut pacer = Pacer::default();
+        assert_eq!(pacer.plan(300_000, 60), (300_000, Duration::ZERO));
+        for _ in 0..20 {
+            assert_eq!(pacer.plan(40_000, 60).1, Duration::ZERO);
+        }
+        let (chunk, gap) = pacer.plan(1_000_000, 60);
+        assert_eq!(chunk, Pacer::CHUNK);
+        assert!(gap > Duration::ZERO && gap <= Pacer::MAX_GAP);
+        assert!(gap * 1_000_000usize.div_ceil(Pacer::CHUNK) as u32 <= Duration::from_millis(17));
+        assert_eq!(
+            pacer.plan(100_000, 60).1,
+            Duration::ZERO,
+            "under 128 KiB stays whole"
+        );
+        assert_eq!(Pacer::default().plan(5_000_000, 0).1, Duration::ZERO);
         assert!(valid_profile((1920, 1200, 60, false)));
         assert!(!valid_profile((5120, 1440, 60, true)));
         assert!(!valid_profile((1918, 1080, 60, true)));

@@ -73,6 +73,7 @@ final class AppState: ObservableObject {
     var streamPerformance = EncodedFrameGate.Snapshot(
         capturedFPS: 0, sentFPS: 0, droppedFPS: 0, averageEncodeMS: 0)
     var lastNetworkPublication = Date.distantPast
+    var lastAdapt = Date.distantPast
     var networkSnapshot: NetworkSnapshot? {
         didSet {
             if oldValue?.local_endpoint != networkSnapshot?.local_endpoint

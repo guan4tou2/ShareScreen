@@ -50,7 +50,7 @@
   - [ ] Task 2.2：文字清晰度升級（Full-Range／有線 HEVC 4:4:4、動態比例、HiDPI 與 HEVC flush 優化）（部分完成，已建置驗證，待實機：Full-Range、動態長寬比、HiDPI 選項、flush 縮短；4:4:4、120 fps、10-bit 未做，需先在 Windows 實機確認 HEVC RExt 硬體解碼）
   - [x] Task 2.3：Windows 接收端改用 `FLIP_DISCARD` Child HWND + 低延遲呈現（保留 GDI fallback）（已建置驗證，待實機；影像縮放本來就在 VideoProcessorBlt 完成，D2D 只做 1:1 繪製，內插調整只用在游標；GPU 失敗路徑需在 Windows 實機以 SHARESCREEN_SOFTWARE_VIDEO 與裝置移除驗證）
   - [ ] Task 2.4：Windows → Mac 反向分享改為 DXGI Desktop Duplication + GPU NV12 + 硬體 MFT（部分完成，已建置驗證，待實機：DXGI、GPU NV12、硬體 MFT 與低延遲已在 1f1dbd3；本次加上畫面不變不編碼與 High Profile，匯入檢查通過。WGC 備援、IMFDXGIDeviceManager 零拷貝與 1080p60 未做：Mac 檢視端目前只宣告 1080p30）
-  - [ ] Task 2.5：傳輸層調優（`TCP_NODELAY`／有界緩衝）與高靈敏度 `RateControl`
+  - [x] Task 2.5：傳輸層調優（`TCP_NODELAY`／有界緩衝）與高靈敏度 `RateControl`（已建置驗證，待實機；nodelay 與 512 KiB SO_SNDBUF 原本就有；DataRateLimits 隨 adapt 更新已在 Task 2.1）
 - [ ] **Phase 3：產品功能與心智模型收斂**
   - [ ] Task 3.1：改為「對等待機模式」（移除手動角色切換）與核心流程自動化（一鍵連線並控制、自動停啟切畫質／裝置、自動多介面監聽、單外接螢幕自動預選）
   - [ ] Task 3.2：剪貼簿圖片自動轉碼（TIFF/DIB → PNG、記住偏好免重開）與串流化多檔傳輸

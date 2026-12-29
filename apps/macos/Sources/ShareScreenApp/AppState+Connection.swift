@@ -170,15 +170,17 @@ extension AppState {
             allowRetry: snapshot.connectionPhase == .connected && previousState == .connected
                 && snapshot.peer_fingerprint == routeFingerprint && snapshot.monitors == remoteMonitors
                 && !recoveryActive && !checkingLink)
+        // The bit rate follows the link every half second, faster than the screen redraws.
+        if videoPhase == .active && Date().timeIntervalSince(lastAdapt) >= 0.5 {
+            displayStream.adapt(
+                rtt: (snapshot.network?.rtt_age_ms ?? UInt64.max) <= 15000 ? snapshot.network?.rtt_ms : nil,
+                writtenFPS: snapshot.network?.video_written_fps, writeMS: snapshot.network?.video_write_ms,
+                queueMS: snapshot.network?.video_queue_ms, performance: displayStream.performance)
+            lastAdapt = Date()
+        }
         if previousState != snapshot.connectionPhase || Date().timeIntervalSince(lastNetworkPublication) >= 1 {
             networkSnapshot = snapshot.network
             let performance = displayStream.performance
-            if videoPhase == .active {
-                displayStream.adapt(
-                    rtt: (snapshot.network?.rtt_age_ms ?? UInt64.max) <= 15000 ? snapshot.network?.rtt_ms : nil,
-                    writtenFPS: snapshot.network?.video_written_fps, writeMS: snapshot.network?.video_write_ms,
-                    queueMS: snapshot.network?.video_queue_ms, performance: performance)
-            }
             if pointerRoutingStats != input.routingStats { pointerRoutingStats = input.routingStats }
             if streamPerformance != performance { streamPerformance = performance }
             lastNetworkPublication = Date()

@@ -173,8 +173,18 @@ struct PeerVideoCapabilities: Codable, Equatable {
     }
 }
 
+/// Picks the encoder's bit rate from samples taken every half second (0.15; was every second).
+/// Two bad samples in a row (one second) cut it by a quarter. A queueing delay that keeps
+/// rising cuts a fifth before it gets bad, at most once every two seconds. Eight good samples in
+/// a row (four seconds) add a tenth of the base, so recovery climbs in steps and never swings.
 struct RateControl {
     private var bad = 0, good = 0
+    /// The last queueing delays, oldest first.
+    private var queues: [Double] = []
+    /// Samples until the trend may cut again.
+    private var hold = 0
+    /// Samples a trend cut waits before the next one.
+    static let trendHold = 4
     mutating func target(
         base: Int, current: Int, rtt: Double?, sent: Double, dropped: Double,
         writtenFPS: Double? = nil, writeMS: Double? = nil, frameMS: Double = 1000.0 / 30,
@@ -183,8 +193,10 @@ struct RateControl {
         guard sent + dropped >= 5 else {
             bad = 0
             good = 0
+            queues = []
             return current
         }
+        if hold > 0 { hold -= 1 }
         let loss = dropped / (sent + dropped)
         // The latest-frame slot can overwrite encoded frames even at low control RTT.
         // Ignore sparse updates and tolerate skew between the two sampling windows.
@@ -197,21 +209,39 @@ struct RateControl {
         let write = writeMS ?? 0
         // Queueing delay measured from the receiver's arrival times: frames waiting in buffers
         // or Wi-Fi retries. 30 ms is about two frames at 60 fps and is felt as lag.
-        let queue = queueMS ?? 0
+        let queue = queueMS.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        if let queue {
+            queues.append(queue)
+            if queues.count > 3 { queues.removeFirst() }
+        }
         bad =
-            delivery < 0.75 || loss > 0.12 || (rtt ?? 0) > 80 || write > frameMS / 2 || queue > 30 ? bad + 1 : 0
+            delivery < 0.75 || loss > 0.12 || (rtt ?? 0) > 80 || write > frameMS / 2 || (queue ?? 0) > 30
+            ? bad + 1 : 0
         good =
-            delivery >= 0.90 && loss < 0.025 && (rtt ?? 0) < 40 && write < frameMS / 4 && queue < 10
+            delivery >= 0.90 && loss < 0.025 && (rtt ?? 0) < 40 && write < frameMS / 4 && (queue ?? 0) < 10
             ? good + 1 : 0
-        if bad >= 3 {
+        if bad >= 2 {
             bad = 0
+            good = 0
+            hold = Self.trendHold
             return max(base / 4, current * 3 / 4)
+        }
+        if hold == 0 && Self.rising(queues) {
+            good = 0
+            hold = Self.trendHold
+            queues = []
+            return max(base / 4, current * 4 / 5)
         }
         if good >= 8 {
             good = 0
             return min(base, current + base / 10)
         }
         return current
+    }
+    /// Three samples, each more than 3 ms above the one before, ending above 12 ms: buffers are
+    /// filling. Below 12 ms the steps are noise.
+    static func rising(_ queues: [Double]) -> Bool {
+        queues.count >= 3 && queues.last! > 12 && zip(queues, queues.dropFirst()).allSatisfy { $1 > $0 + 3 }
     }
 }
 

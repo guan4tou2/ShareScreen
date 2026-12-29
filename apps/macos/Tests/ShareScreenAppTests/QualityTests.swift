@@ -13,8 +13,8 @@ final class QualityTests: XCTestCase {
                 sent: sent, dropped: 0, writtenFPS: written)
         }
         sample(9)
-        sample(9)
         XCTAssertEqual(current, 72_000_000)
+        // Samples are half a second apart: the second bad one, one second in, cuts.
         sample(9)
         XCTAssertEqual(current, 54_000_000)
         for _ in 0..<20 { sample(9) }
@@ -182,5 +182,51 @@ extension QualityTests {
         XCTAssertEqual(p.width, 1920)
         XCTAssertEqual(p.normalized, p)
         XCTAssertEqual(p.candidates(receiver: Self.windows).map(\.fps), [60, 60, 60])
+    }
+
+    /// Half-second samples of a Wi-Fi burst: the queue climbs, the rate drops within a second of
+    /// the climb, and after the burst it comes back in 10% steps without swinging down again.
+    func testAWiFiBurstCutsWithinASecondAndRecoversSmoothly() {
+        var rate = RateControl()
+        let base = 16_000_000
+        var current = base
+        var history: [Int] = []
+        func sample(queue: Double, written: Double = 30) {
+            current = rate.target(
+                base: base, current: current, rtt: 5, sent: 30, dropped: 0, writtenFPS: written,
+                writeMS: 1, frameMS: 1000.0 / 30, queueMS: queue)
+            history.append(current)
+        }
+        sample(queue: 4)
+        sample(queue: 5)
+        // Burst starts: 14, 26 ms. The climb alone cuts a fifth before the queue reaches 30 ms.
+        sample(queue: 14)
+        XCTAssertEqual(current, base)
+        sample(queue: 26)
+        XCTAssertEqual(current, base * 4 / 5, "cut one second into the burst")
+        // Still bad for a second: a further quarter.
+        sample(queue: 45)
+        sample(queue: 48)
+        XCTAssertEqual(current, base * 4 / 5 * 3 / 4)
+        let low = current
+        // The burst ends. Recovery waits four seconds per 10% step and never drops.
+        let before = history.count
+        for _ in 0..<40 { sample(queue: 3) }
+        let recovery = Array(history[before...])
+        XCTAssertTrue(zip(recovery, recovery.dropFirst()).allSatisfy { $1 >= $0 }, "\(recovery)")
+        XCTAssertEqual(recovery[6], low, "no step before four seconds")
+        XCTAssertEqual(recovery[7], low + base / 10)
+        XCTAssertEqual(current, base)
+    }
+    func testNoisyQueuesDoNotCut() {
+        var rate = RateControl()
+        var current = 100
+        for queue in [2.0, 6, 3, 9, 4, 11, 5, .nan, -1, 8] {
+            current = rate.target(base: 100, current: current, rtt: 5, sent: 30, dropped: 0, queueMS: queue)
+        }
+        XCTAssertEqual(current, 100)
+        XCTAssertFalse(RateControl.rising([1, 5, 9]), "below 12 ms is noise")
+        XCTAssertFalse(RateControl.rising([10, 20, 22]), "a step under 3 ms is not a climb")
+        XCTAssertTrue(RateControl.rising([4, 9, 16]))
     }
 }
