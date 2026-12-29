@@ -16,12 +16,6 @@ struct WorkspaceIssue: Equatable {
             return Self(title: "兩台電腦的 ShareScreen 版本不同", detail: raw, action: .checkUpdates)
         }
         let value = raw.lowercased()
-        if value.contains("clipboard-only-needs-updated-peer") {
-            return Self(
-                title: "對方無法使用僅剪貼簿模式",
-                detail: "請把兩台電腦的 ShareScreen 更新到同一版，或到「\(WorkspaceUI.diagnostics)」頁關閉「下次只連線共用剪貼簿」。",
-                action: .retryConnection)
-        }
         // Opening failed before any connection: the keychain refused the pairing identity (a
         // denied prompt, or a rebuilt app it no longer recognises), or nothing is paired.
         if value.contains("identity-unavailable") {

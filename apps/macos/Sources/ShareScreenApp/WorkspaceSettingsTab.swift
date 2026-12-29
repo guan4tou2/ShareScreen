@@ -262,12 +262,6 @@ struct AdvancedTab: View {
                     .onSubmit { app.saveConnectionSettings() }
             }
             Hint("平常由「尋找裝置」自動填入。連線中無法修改。")
-            Toggle("下次只連線共用剪貼簿", isOn: $app.clipboardOnly)
-                .disabled(
-                    !app.connectionState.isIdle || app.recoveryActive || app.checkingLink
-                )
-                .onChange(of: app.clipboardOnly) { _ in app.saveConnectionSettings() }
-            Hint("開啟後，連線不提供鍵鼠控制與延伸桌面，只同步剪貼簿。請先中斷連線再切換。")
             HStack {
                 Button(WorkspaceUI.pairAnother, action: pairAnother)
                     .disabled(sessionActive || app.pairingPhase.isBusy)

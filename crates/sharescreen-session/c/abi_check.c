@@ -7,8 +7,6 @@ const void* const ss_abi_check_symbols[] = {
     (const void*)&ss_session_trust,
     (const void*)&ss_session_revoke,
     (const void*)&ss_host_action,
-    (const void*)&ss_receive_input,
-    (const void*)&ss_receive_events,
     (const void*)&ss_session_shared_pointer,
     (const void*)&ss_session_shared_events,
     (const void*)&ss_session_shared_notify,

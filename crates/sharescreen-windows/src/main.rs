@@ -120,7 +120,6 @@ mod runtime {
     async fn auto_service(
         dir: PathBuf,
         supervised: bool,
-        clipboard_only: bool,
         images: bool,
     ) -> Result<(), Box<dyn std::error::Error>> {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -268,7 +267,6 @@ mod runtime {
             let connected = Arc::new(std::sync::Mutex::new(None::<String>));
             let observed = connected.clone();
             let limits = SessionLimits {
-                clipboard_only,
                 workspace: Some(workspace.clone()),
                 open_desk: Some(Arc::new(sharescreen_windows::controller::open_desk)),
                 open_controller: Some(Arc::new(sharescreen_windows::controller::open)),
@@ -456,7 +454,7 @@ mod runtime {
                             format!("接收畫面  {:.1} fps     提交呈現  {:.1} fps     解碼  {:.1} ms     {}×{}",
                             v.received_fps_milli as f64 / 1000., v.painted_fps_milli as f64 / 1000.,
                             v.decode_us as f64 / 1000., v.width, v.height)})),
-                            "update":status.as_ref().map(|s|s["update"].clone()),"layout":current.as_ref().and_then(|s|s.workspace_layout.lock().unwrap().clone()),"workspace_token":token,"mode_access":access,"can_request":can_request,"changing":changing,"input_active":status.as_ref().is_some_and(|s|s["input_active"]==true),"desk_epoch":epoch,"mac_mode":mac_mode,"dual":desk,"session":session,"receipt":receipt,"png":png,"transfer":paired && status.as_ref().is_some_and(|s|s["clipboard_active"]==true && s["peer_app_version"].as_str().is_some_and(|v|v.starts_with("0.14."))),"state":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode,clipboard_only).code(),"state_label":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode,clipboard_only).label(desk),"details":format!("可用位址：{}\nWindows 螢幕：{}\n{}",next.iter().map(ToString::to_string).collect::<Vec<_>>().join("、"),monitor_snapshot.iter().map(|m|format!("{} {}×{}，{}",m.name,m.width,m.height,m.connector.as_deref().unwrap_or("連接類型未確認"))).collect::<Vec<_>>().join("、"),if paired && reverse{"請在控制視窗按一下開始，Esc 暫停，關閉視窗結束。"}else if paired && text_only{"本次僅啟用剪貼簿模式，鍵鼠和畫面接收已停用。"}else if desk{"雙向鍵鼠已啟用。移到藍邊或點一下進入 Mac，Esc 結束。"}else if paired && access{"可從這裡切換顯示模式。雙向鍵鼠需要在 Mac 確認。"}else if paired{"請在主控端允許本次切換模式。"}else{"在主控端尋找本機，或使用上面的位址連線。"})})
+                            "update":status.as_ref().map(|s|s["update"].clone()),"layout":current.as_ref().and_then(|s|s.workspace_layout.lock().unwrap().clone()),"workspace_token":token,"mode_access":access,"can_request":can_request,"changing":changing,"input_active":status.as_ref().is_some_and(|s|s["input_active"]==true),"desk_epoch":epoch,"mac_mode":mac_mode,"dual":desk,"session":session,"receipt":receipt,"png":png,"transfer":paired && status.as_ref().is_some_and(|s|s["clipboard_active"]==true && s["peer_app_version"].as_str().is_some_and(|v|v.starts_with("0.14."))),"state":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode).code(),"state_label":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode).label(desk),"details":format!("可用位址：{}\nWindows 螢幕：{}\n{}",next.iter().map(ToString::to_string).collect::<Vec<_>>().join("、"),monitor_snapshot.iter().map(|m|format!("{} {}×{}，{}",m.name,m.width,m.height,m.connector.as_deref().unwrap_or("連接類型未確認"))).collect::<Vec<_>>().join("、"),if paired && reverse{"請在控制視窗按一下開始，Esc 暫停，關閉視窗結束。"}else if paired && text_only{"本次僅啟用剪貼簿模式，鍵鼠和畫面接收已停用。"}else if desk{"雙向鍵鼠已啟用。移到藍邊或點一下進入 Mac，Esc 結束。"}else if paired && access{"可從這裡切換顯示模式。雙向鍵鼠需要在 Mac 確認。"}else if paired{"請在主控端允許本次切換模式。"}else{"在主控端尋找本機，或使用上面的位址連線。"})})
                     );
                 }
             });
@@ -514,7 +512,7 @@ mod runtime {
         let command = args.first().map(String::as_str).unwrap_or("gui");
         match command {
             "gui" | "--background" => {sharescreen_windows::manager::run(dir,command=="--background")?;}
-            "serve-auto" => {auto_service(dir,args.iter().any(|v|v=="--supervised"),args.iter().any(|v|v=="--clipboard-only"),args.iter().any(|v|v=="--images")).await?;}
+            "serve-auto" => {auto_service(dir,args.iter().any(|v|v=="--supervised"),args.iter().any(|v|v=="--images")).await?;}
 
             "init" => {
                 if args.len()!=1 {return Err("usage: ShareScreenAgent init".into());}

@@ -27,9 +27,7 @@ struct WorkspaceView: View {
                         ScrollView { workspace(presentation).padding(20) }
                     case .displays:
                         page(WorkspaceUI.displays, action: AnyView(Button("識別 Mac 螢幕") { identifyScreens() })) {
-                            if presentation.setupComplete && !app.receiverVisible && !app.reverseRequested
-                                && !app.textSession
-                            {
+                            if presentation.setupComplete && !app.receiverVisible && !app.peerClipboardOnly {
                                 SessionCard(
                                     app: app, performNextStep: performNextStep, openArrangement: openArrangement)
                             }
@@ -129,25 +127,6 @@ struct WorkspaceView: View {
             }
             if app.receiverVisible {
                 ReceiverCard(app: app, host: app.hostReceiver)
-            } else if app.reverseRequested {
-                DashboardCard {
-                    Label(app.connectionMessage, systemImage: "keyboard").font(.headline)
-                    Hint("Windows 端可在控制視窗按 F8 使用右側邊界，或按一下開始控制。按 Esc 或切換視窗會暫停；Mac 按 Ctrl＋Option＋Escape 可立即結束。")
-                    Hint("本次只控制主螢幕，不傳送畫面與剪貼簿。")
-                    HStack {
-                        Button("結束控制") { app.disconnect() }
-                        Button("切回本機主控") { app.connect() }
-                    }
-                }
-            } else if app.textSession {
-                DashboardCard {
-                    Label("本機 ↔ 對方，僅剪貼簿", systemImage: "doc.on.clipboard").font(.headline)
-                    Toggle("與對方共用剪貼簿", isOn: $app.clipboardSync)
-                        .onChange(of: app.clipboardSync) { _ in app.updateClipboardSync() }
-                    Hint(app.clipboardSync ? "文字上限 256 KiB，PNG 圖片 4 MiB。可在設定傳送檔案。" : "已暫停同步，連線仍保留。")
-                    Hint("本次連線無法控制鍵鼠或傳送畫面。若要恢復，請中斷後到「\(WorkspaceUI.diagnostics)」頁關閉「下次只連線共用剪貼簿」。")
-                    Button("中斷連線") { app.disconnect() }
-                }
             } else {
                 if let issue = app.workspaceIssue {
                     IssueBanner(issue: issue) { perform(issue) }

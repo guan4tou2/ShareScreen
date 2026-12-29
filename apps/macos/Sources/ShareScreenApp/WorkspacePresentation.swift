@@ -26,19 +26,10 @@ struct WorkspacePresentation: Equatable {
     let setupComplete: Bool
 
     init(
-        readiness: SetupReadiness, remoteOwnership: Bool, hasIssue: Bool, textOnly: Bool = false, reverse: Bool = false
+        readiness: SetupReadiness, remoteOwnership: Bool, hasIssue: Bool, peerClipboardOnly: Bool = false
     ) {
-        if reverse {
-            headline = readiness.connection == .connected ? "已允許對方控制本機" : "正在交換鍵鼠方向"
-            badge = readiness.connection == .connected ? "已允許" : WorkspaceUI.phaseConnecting
-            tone = .active
-            menuSymbol = "keyboard"
-            steps = []
-            setupComplete = true
-            return
-        }
-        if textOnly && readiness.connection == .connected {
-            headline = "僅剪貼簿連線"
+        if peerClipboardOnly && readiness.connection == .connected {
+            headline = "對方只開放剪貼簿"
             badge = WorkspaceUI.phaseConnected
             tone = .ready
             menuSymbol = "doc.on.clipboard"
@@ -125,7 +116,7 @@ extension AppState {
     var workspacePresentation: WorkspacePresentation {
         WorkspacePresentation(
             readiness: setupReadiness, remoteOwnership: remoteOwnership, hasIssue: workspaceIssue != nil,
-            textOnly: textSession, reverse: reverseRequested)
+            peerClipboardOnly: peerClipboardOnly)
     }
     /// A display-mode transaction is in flight; mode and arrangement controls wait for it.
     var switchingMode: Bool { !videoPhase.isSettled }

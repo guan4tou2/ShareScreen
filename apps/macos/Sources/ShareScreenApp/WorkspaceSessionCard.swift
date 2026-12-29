@@ -4,7 +4,6 @@ import SwiftUI
 struct SessionCard: View {
     @ObservedObject var app: AppState
     @State private var confirmDesk = false
-    @State private var confirmReverse = false
     let performNextStep: () -> Void
     let openArrangement: () -> Void
     private var readiness: SetupReadiness { app.setupReadiness }
@@ -34,21 +33,6 @@ struct SessionCard: View {
                             !app.accessibilityGranted || (app.preferredMode == "mac" && !app.screenCaptureGranted))
                 }
                 Spacer()
-                if app.videoSupported && app.sessionRoles?.send_input == true && !app.controlling && idle
-                    && !app.checkingLink
-                    && app.expectedFingerprint.count == 64
-                {
-                    Button("讓對方控制本機") { confirmReverse = true }
-                        .disabled(!app.accessibilityGranted)
-                        .confirmationDialog(
-                            "允許已配對裝置操作本機？", isPresented: $confirmReverse, titleVisibility: .visible
-                        ) {
-                            Button("僅允許本次") { app.allowWindowsControl() }
-                            Button("取消", role: .cancel) {}
-                        } message: {
-                            Text("將中斷目前連線並交換鍵鼠方向。對方可操作本機主螢幕，請勿在控制期間開啟敏感資料。按 Ctrl＋Option＋Escape 結束。")
-                        }
-                }
                 Button("中斷連線") { app.disconnect() }
             }
             if app.controlling && app.sessionRoles?.send_video == true {

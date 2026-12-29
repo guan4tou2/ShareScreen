@@ -183,14 +183,14 @@ fn stop() -> Result<(), String> {
 }
 /// Sharing always allows clipboard images: the controller's one clipboard switch decides.
 /// A start by a person (or at login) gives back the automatic restarts.
-fn start(clipboard_only: bool) -> Result<(), String> {
+fn start() -> Result<(), String> {
     STATE.get().unwrap().restarts.lock().unwrap().reset();
-    launch(clipboard_only)
+    launch()
 }
 /// The worker stopped without being asked to: its input guardian ended it after a stall of over
 /// 3 seconds, it crashed, or it stopped answering. Start it again a few times; then a person
 /// decides. Nothing restarts after a stop request or a fatal error.
-fn restart_after_failure(clipboard_only: bool, stop: Arc<Mutex<Option<Instant>>>, why: &str) {
+fn restart_after_failure(stop: Arc<Mutex<Option<Instant>>>, why: &str) {
     let state = STATE.get().unwrap();
     let attempt = state.restarts.lock().unwrap().take(Instant::now());
     let Some(attempt) = attempt else {
@@ -210,7 +210,7 @@ fn restart_after_failure(clipboard_only: bool, stop: Arc<Mutex<Option<Instant>>>
         if stop.lock().unwrap().is_some() {
             return;
         }
-        if let Err(e) = launch(clipboard_only) {
+        if let Err(e) = launch() {
             *STATE.get().unwrap().report.lock().unwrap() = (
                 json!({"state_label":"接收程序已停止","details":format!("自動重新啟動失敗：{e}")}),
                 Instant::now(),
@@ -218,7 +218,7 @@ fn restart_after_failure(clipboard_only: bool, stop: Arc<Mutex<Option<Instant>>>
         }
     });
 }
-fn launch(clipboard_only: bool) -> Result<(), String> {
+fn launch() -> Result<(), String> {
     if STATE.get().unwrap().outgoing.lock().unwrap().busy() {
         return Err("請先停止主控連線".into());
     }
@@ -244,17 +244,13 @@ fn launch(clipboard_only: bool) -> Result<(), String> {
             return Err("接收程序正在執行或停止，請等待狀態更新。".into());
         }
     }
-    // Background startup must never widen the last local sharing choice.
-    sharescreen_session::fsutil::write_atomic(
-        &state.directory.join("sharing-mode"),
-        if clipboard_only { b"text" } else { b"auto" },
-    )
+    // Recorded so a background start knows sharing was chosen (see run()).
+    sharescreen_session::fsutil::write_atomic(&state.directory.join("sharing-mode"), b"auto")
     .map_err(|e| format!("無法儲存共享用途：{e}"))?;
     let mut child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
         .args(["--identity-dir"])
         .arg(&state.directory)
         .args(["serve-auto", "--supervised"])
-        .args(clipboard_only.then_some("--clipboard-only"))
         .arg("--images")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -338,7 +334,7 @@ fn launch(clipboard_only: bool) -> Result<(), String> {
             }
         }
         if let Some(why) = failure {
-            restart_after_failure(clipboard_only, deadline, why);
+            restart_after_failure(deadline, why);
         }
     });
     *slot = Some(Worker {
@@ -664,9 +660,7 @@ fn action(value: Value) -> Result<Value, String> {
             } else if running && live_state == Some(Live::Reverse) {
                 "控制視窗取得焦點並按一下後才能操作 Mac，按 Esc 暫停，關閉控制視窗結束。"
             } else if running && live_state == Some(Live::TextOnly) {
-                "已啟用剪貼簿模式。若要使用鍵鼠與畫面，請停止後改為開始共享，並確認 Mac 設為自動協商。"
-            } else if running && live_state == Some(Live::ClipboardWaiting) {
-                "請在主控端開啟 ShareScreen 並連線。"
+                "對方 Mac 只開放剪貼簿。要用鍵鼠與畫面，請在 Mac 關閉「下次只連線共用剪貼簿」或更新 Mac。"
             } else if running {
                 "在主控端連線；完成排列與權限後開始控制。"
             } else if trusted.is_empty() {
@@ -759,8 +753,8 @@ fn action(value: Value) -> Result<Value, String> {
             }
             Ok(json!({"message":"正在聯絡對方…"}))
         }
-        "start" | "start_text" => {
-            start(text("op")? == "start_text")?;
+        "start" => {
+            start()?;
             Ok(json!({"message":"正在啟動，請等待狀態更新。"}))
         }
         "update_exit" => {
@@ -1017,11 +1011,15 @@ pub fn run(directory: PathBuf, background: bool) -> Result<(), String> {
     }
     if background {
         let mode = std::fs::read(STATE.get().unwrap().directory.join("sharing-mode"));
-        let clipboard_only = match mode {
-            Ok(value) => value != b"auto",
-            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        // Background startup must never widen the last local sharing choice: a "text" choice
+        // from before clipboard-only sharing was removed waits for a person to press start.
+        let automatic = match mode {
+            Ok(value) => value == b"auto",
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
         };
-        let _ = start(clipboard_only);
+        if automatic {
+            let _ = start();
+        }
     }
     unsafe {
         ss_manager_show(callback, free, 0, background as i32);

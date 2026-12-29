@@ -7,7 +7,6 @@
 pub enum State {
     Starting,
     Waiting,
-    ClipboardWaiting,
     Changing,
     Windows,
     MacExtended,
@@ -15,10 +14,9 @@ pub enum State {
     TextOnly,
 }
 
-const CODES: [(State, &str); 8] = [
+const CODES: [(State, &str); 7] = [
     (State::Starting, "starting"),
     (State::Waiting, "waiting"),
-    (State::ClipboardWaiting, "clipboard_waiting"),
     (State::Changing, "changing"),
     (State::Windows, "windows"),
     (State::MacExtended, "mac_extended"),
@@ -27,21 +25,17 @@ const CODES: [(State, &str); 8] = [
 ];
 
 impl State {
-    /// The state of a running receiver, from what it knows about the session.
+    /// The state of a running receiver, from what it knows about the session. `text_only`: an
+    /// older Mac (0.14) opened a clipboard-only connection; this app no longer starts one.
     pub fn live(
         paired: bool,
         changing: bool,
         reverse: bool,
         text_only: bool,
         mac_mode: bool,
-        clipboard_only: bool,
     ) -> State {
         if !paired {
-            return if clipboard_only {
-                State::ClipboardWaiting
-            } else {
-                State::Waiting
-            };
+            return State::Waiting;
         }
         if changing {
             State::Changing
@@ -76,10 +70,9 @@ impl State {
             (State::MacExtended, true) => "已連線，延伸桌面，雙向鍵鼠",
             (State::Windows, true) => "已連線，各自顯示，雙向鍵鼠",
             (State::Reverse, _) => "已連線，本機主控",
-            (State::TextOnly, _) => "已連線，僅剪貼簿",
+            (State::TextOnly, _) => "已連線，對方只開放剪貼簿",
             (State::MacExtended, false) => "已連線，延伸桌面",
             (State::Windows, false) => "已連線，各自顯示",
-            (State::ClipboardWaiting, _) => "僅剪貼簿，等待對方",
             (State::Waiting, _) => "已啟動，等待已配對 Mac",
         }
     }
@@ -94,7 +87,6 @@ mod tests {
         for state in [
             State::Starting,
             State::Waiting,
-            State::ClipboardWaiting,
             State::Changing,
             State::Windows,
             State::MacExtended,
@@ -110,31 +102,27 @@ mod tests {
     #[test]
     fn live_state_follows_the_session() {
         assert_eq!(
-            State::live(false, false, false, false, false, false),
+            State::live(false, false, false, false, false),
             State::Waiting
         );
         assert_eq!(
-            State::live(false, false, false, false, false, true),
-            State::ClipboardWaiting
-        );
-        assert_eq!(
-            State::live(true, true, true, false, true, false),
+            State::live(true, true, true, false, true),
             State::Changing
         );
         assert_eq!(
-            State::live(true, false, true, false, false, false),
+            State::live(true, false, true, false, false),
             State::Reverse
         );
         assert_eq!(
-            State::live(true, false, false, true, false, false),
+            State::live(true, false, false, true, false),
             State::TextOnly
         );
         assert_eq!(
-            State::live(true, false, false, false, true, false),
+            State::live(true, false, false, false, true),
             State::MacExtended
         );
         assert_eq!(
-            State::live(true, false, false, false, false, false),
+            State::live(true, false, false, false, false),
             State::Windows
         );
     }

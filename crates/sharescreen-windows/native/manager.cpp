@@ -66,7 +66,7 @@ static HFONT font,head,big,title; // 一般／小標（粗體）／配對碼大�
 // zone 1 的控制項排在配對／進階區塊下方，區塊收合時整組上移（見 block_shift）。
 struct Placed{HWND c;int x,y,w,h,bottom,zone;};static std::vector<Placed> placements;static int S(int v){return MulDiv(v,(int)dpi,96);}
 // page_title names the open page, like the Mac header; state_label below it says what the connection is doing.
-static HWND page_title,state_label,next_label,summary_label,btn_start,btn_text,btn_stop,btn_refresh,startup,notice,hint_label,pair_title;
+static HWND page_title,state_label,next_label,summary_label,btn_start,btn_stop,btn_refresh,startup,notice,hint_label,pair_title;
 // An update offered by the paired Mac: one line and a button above the footer, on every page.
 static HWND update_label,btn_update,auto_update;
 static HWND fingerprint,certificate,path_edit,peer_edit,confirmed,btn_trust,peers,btn_copy,btn_export,btn_choose,btn_revoke;
@@ -409,8 +409,7 @@ static void relayout(){
             if(p.c==screen_info&&!workspace_live)y=S(page==1?274:319);
             if(p.c==home_help)y=S(235);
             if(p.c==btn_stop){x=S(564);y=S(13);width=S(176);height=S(34);}
-            if(p.c==btn_start||p.c==btn_text||p.c==btn_refresh)y=S(271);
-            if(p.c==btn_text)x=S(212);
+            if(p.c==btn_start||p.c==btn_refresh)y=S(271);
             if(p.c==btn_refresh)x=S(362);
 
             if(page==0&&GetDlgCtrlID(p.c)==38){y=S(266);x=S(20);}
@@ -513,7 +512,7 @@ static void apply_view(){
      if(page>=0&&page<5)SetWindowTextW(page_title,names[page]);}
     for(auto c:roles){show(c,page==0&&!workspace_live);InvalidateRect(c,nullptr,TRUE);}
     const bool host=page==0&&receive_selected&&!workspace_live;
-    for(auto c:{btn_start,btn_text,btn_refresh,home_pair})show(c,host);
+    for(auto c:{btn_start,btn_refresh,home_pair})show(c,host);
     show(btn_stop,session_busy);
     show(detail_button,true);
     show(heroView,page==0);
@@ -609,7 +608,6 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     {auto phase=field(status,"pair_phase");bool open=phase=="offering"||phase=="pending"||phase=="approving";if(open!=pairing_open){pairing_open=open;if(open){page=2;advanced=false;}apply_view();}}
     set(btn_pair_show,WorkspaceUI::utf8::showCode);
     EnableWindow(btn_start,(paired&&!sharing&&!stopping)?TRUE:FALSE);EnableWindow(btn_stop,(sharing||stopping)?TRUE:FALSE);
-    EnableWindow(btn_text,paired&&!sharing&&!stopping);
     bool busy=flag(status,"out_busy");
     bool waiting=switching.deadline!=0;
     auto decision=switching.poll(GetTickCount64(),sharing||stopping||busy,
@@ -620,7 +618,7 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
         auto command=pending_role;cancel_role();result(call(command));
     }
     EnableWindow(btn_stop,sharing||stopping||busy||waiting);
-    if(waiting||pairing_open){EnableWindow(btn_start,FALSE);EnableWindow(btn_text,FALSE);}
+    if(waiting||pairing_open)EnableWindow(btn_start,FALSE);
     transfer_token=",\"expected_session\":"+quote(field(status,"transfer_session"))+",\"expected_receipt\":"+quote(field(status,"transfer_receipt"));
     EnableWindow(GetDlgItem(window,30),flag(status,"transfer"));
     bool received=[&]{auto r=view(status).number("receipt");return !r.empty()&&r!="0";}();
@@ -1060,7 +1058,6 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         // 主要動作
         btn_start=control(L"BUTTON",WorkspaceUI::startSharing,1,20,137,180,30,0,WS_TABSTOP|BS_OWNERDRAW);
         btn_stop=control(L"BUTTON",WorkspaceUI::stopSharing,2,210,137,250,30,0,WS_TABSTOP);
-        btn_text=control(L"BUTTON",WorkspaceUI::clipboardOnly,24,470,137,140,30,0,WS_TABSTOP);
         btn_refresh=control(L"BUTTON",WorkspaceUI::refresh,3,620,137,120,30,0,WS_TABSTOP);
         // 配對：平常只有一行摘要與一個按鈕；配對進行中才展開下方區塊（y204–330）
         pair_title=control(L"STATIC",L"配對",0,20,171,200,22,0,SS_NOPREFIX);SendMessageW(pair_title,WM_SETFONT,(WPARAM)head,TRUE);
@@ -1247,9 +1244,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             return 0;
         }
         if(!setup&&id>=40&&id<45){if(page!=id-40)settingsScroll=0;page=id-40;nextReport=0;apply_view();refresh(true);return 0;}
-        if(!setup&&(id==1||id==24)){
-            std::string operation=id==1?"start":"start_text";
-            change_role("{\"op\":\""+operation+"\"}");
+        if(!setup&&id==1){
+            change_role("{\"op\":\"start\"}");
             startNotice=true;
         }else if(id==2){cancel_role();startNotice=false;result(call("{\"op\":\"stop\"}"));}else if(id==3)refresh();
         else if(id==30||id==31){

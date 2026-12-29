@@ -6,6 +6,7 @@
 
 ## 未發佈
 
+- 移除 0.11.0 的「讓對方控制本機」（中斷連線後交換鍵鼠方向；連線期間的雙向鍵鼠改用共用游標），以及 Mac「下次只連線共用剪貼簿」設定與 Windows 首頁「僅剪貼簿」按鈕。一般連線在未開始控制時本來就只同步剪貼簿。0.14 的對端仍以僅剪貼簿連線時，兩端標示「對方只開放剪貼簿」，不提供鍵鼠與畫面。Windows 若上次選的是僅剪貼簿，登入後不再自動開始共享，等你手動按「開始共享」。C ABI 移除 `ss_receive_input` 與 `ss_receive_events`。尚未實機驗收。
 - Mac 送出鍵鼠的熱路徑不再經過 JSON：新增定型 C ABI `ss_session_send_move`／`_button`／`_key`／`_scroll`，以整數狀態碼回報（0 已排入、-1 參數無效、-2 未連線、-3 被拒、-4 已攔截的內部錯誤），每筆事件不再序列化、解析與配置字串。`release_all` 等低頻訊息仍走 `ss_session_send`。尚未實機驗收。
 - 內部整理：Mac 的 `RemoteInputController.swift`（1,200 行）依責任拆成四個檔案：類別本體、`EventTapLifecycle.swift`（event tap 建立／重啟、安全輸入、螢幕清單與前景租約）、`RemoteInputDispatcher.swift`（本機指標、按鍵與捲動分派）、`DeskInputConsumer.swift`（Windows 藍邊、模式切換的指標保存與 Windows 自己的鍵鼠），每檔不超過 400 行，行為不變。尚未實機驗收。
 - Mac 的連線、影像與配對狀態改用型別列舉（`ConnectionPhase`、`VideoPhase`、`PairingPhase`），不再比對字串；session 回報的狀態只在讀入時轉換一次，未知值歸為安全的靜止狀態。新增 `ConnectionStore`、`ArrangementStore`、`StreamStore`、`PairingStore` 四個子 Store，「延伸畫質」與排列預覽只觀察自己需要的 Store。修正：配對等待對方核准時，「裝置」分頁的切換與移除按鈕原本仍可按，因為程式比對的是不存在的 `"waiting"` 狀態。「延伸畫質」的提示改為「只會使用對方能接收的格式」。尚未實機驗收。

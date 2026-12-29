@@ -230,44 +230,7 @@ pub unsafe extern "C" fn ss_session_connect_mode(
     clipboard_only: i32,
 ) -> *mut SessionInner {
     guard(std::ptr::null_mut, || unsafe {
-        connect_mode(directory, address, clipboard_only != 0, None)
-    })
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn ss_receive_input(
-    directory: *const c_char,
-    address: *const c_char,
-    peer: *const c_char,
-    width: u32,
-    height: u32,
-) -> *mut SessionInner {
-    guard(std::ptr::null_mut, || {
-        let Some(fp) = opt_str(peer).and_then(crate::trust::hex_to_32) else {
-            return std::ptr::null_mut();
-        };
-        unsafe { connect_mode(directory, address, false, Some((fp, width, height))) }
-    })
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn ss_receive_events(handle: *mut SessionInner) -> *mut c_char {
-    guard(std::ptr::null_mut, || {
-        if handle.is_null() {
-            return std::ptr::null_mut();
-        }
-        let inner = inner_of(handle);
-        if inner.is_breaking_down() {
-            return std::ptr::null_mut();
-        }
-        let Some(queue) = inner.reverse_queue.get() else {
-            return std::ptr::null_mut();
-        };
-        let events = queue.drain();
-        if events.is_empty() {
-            return std::ptr::null_mut();
-        }
-        to_c(serde_json::to_string(&events).unwrap())
+        connect_mode(directory, address, clipboard_only != 0)
     })
 }
 
@@ -325,7 +288,6 @@ unsafe fn connect_mode(
     directory: *const c_char,
     address: *const c_char,
     clipboard_only: bool,
-    target: Option<([u8; 32], u32, u32)>,
 ) -> *mut SessionInner {
     let Some(dir) = (unsafe { opt_str(directory) }) else {
         return std::ptr::null_mut();
@@ -347,7 +309,7 @@ unsafe fn connect_mode(
     if pins.is_empty() {
         return open_failed("not-paired".into());
     }
-    let mut limits = SessionLimits {
+    let limits = SessionLimits {
         clipboard_only,
         // The Mac app offers the Windows installer it carries to an older Windows build.
         update_source: if cfg!(target_os = "macos") {
@@ -357,27 +319,8 @@ unsafe fn connect_mode(
         },
         ..Default::default()
     };
-    let mut pins = pins;
-    let queue = Arc::new(crate::reverse::Queue::default());
-    if let Some((fp, w, h)) = target {
-        pins.retain(|p| p == &fp);
-        if pins.is_empty() {
-            return open_failed("peer-not-paired".into());
-        }
-        limits.receive_target = Some((w, h, queue.clone()));
-        let path = PathBuf::from(dir);
-        limits.environment_check = Some(Arc::new(move || {
-            let valid = TrustStore::open(&path)
-                .and_then(|s| s.pinned_leaf_fingerprints())
-                .is_ok_and(|p| p.contains(&fp));
-            (!valid).then(|| crate::session::EnvironmentIssue::Other("peer-revoked".into()))
-        }));
-    }
     match crate::client::connect(identity, pins, address, limits) {
         Ok(inner) => {
-            if target.is_some() {
-                let _ = inner.reverse_queue.set(queue);
-            }
             *inner.local_poll.lock().unwrap() = Some(std::time::Instant::now());
             Arc::into_raw(inner) as *mut SessionInner
         }

@@ -83,7 +83,6 @@ enum WorkspaceUI {
     static let workspaceTitle = "ShareScreen 工作區"
     static let stopDualInput = "停止雙向鍵鼠"
     static let startDualInput = "開啟雙向鍵鼠"
-    static let clipboardOnly = "僅剪貼簿"
     static let sixDigitCode = "六位配對碼"
     static let peerAddress = "對方 IPv4 位址"
     static let manualAddress = "找不到電腦？手動輸入對方位址"

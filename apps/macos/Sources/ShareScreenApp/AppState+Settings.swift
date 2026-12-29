@@ -27,7 +27,6 @@ extension AppState {
         config.preferredMode = preferredMode
         config.peerName = String(peerDisplayName.prefix(64))
         config.clipboardSync = clipboardSync
-        config.clipboardOnly = clipboardOnly
         config.displayBindings = displayBindings
         config.receiverStableID = receiverStableID
     }

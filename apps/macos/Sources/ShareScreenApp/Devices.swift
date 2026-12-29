@@ -90,7 +90,7 @@ extension AppState {
         DeviceProfile(
             name: String(peerDisplayName.prefix(64)), address: remoteAddress, shortcut: inputMethodShortcut.rawValue,
             mode: preferredMode, pointer: pointerGain, scroll: scrollGain, options: inputOptions,
-            stream: streamProfile.normalized, clipboard: clipboardSync, only: clipboardOnly, layout: nil,
+            stream: streamProfile.normalized, clipboard: clipboardSync, only: false, layout: nil,
             receiver: receiverStableID, bindings: displayBindings, names: baselineDisplayNames,
             workspaceAccess: rememberWorkspaceAccess ? true : nil)
     }
@@ -117,7 +117,6 @@ extension AppState {
         inputMethodShortcut = InputMethodShortcut(rawValue: saved?.shortcut ?? "") ?? .shift
         streamProfile = saved?.stream.normalized ?? StreamProfile()
         clipboardSync = saved?.clipboard ?? false
-        clipboardOnly = saved?.only ?? false
         rememberWorkspaceAccess = saved?.workspaceAccess ?? false
         preferredMode = saved?.mode ?? "windows"
         receiverMonitor = ""

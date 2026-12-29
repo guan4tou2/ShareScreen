@@ -22,11 +22,11 @@ struct MenuBarView: View {
             Divider()
         } else {
             Text(presentation.headline)
-            if !app.reverseRequested && !app.textSession && app.workspaceIssue == nil, !app.controlling {
+            if !app.peerClipboardOnly && app.workspaceIssue == nil, !app.controlling {
                 Text(readiness.explanation).font(.caption)
             }
             Divider()
-            if !app.reverseRequested && !app.textSession {
+            if !app.peerClipboardOnly {
                 switch readiness.step {
                 case .ready:
                     Button("開始鍵鼠控制") { app.startControl() }
@@ -43,7 +43,7 @@ struct MenuBarView: View {
                 Button("中斷連線") { app.disconnect() }
             }
             Divider()
-            if !app.reverseRequested && !app.textSession {
+            if !app.peerClipboardOnly {
                 // One choice, two options: a picker shows that they exclude each other.
                 Picker(
                     "顯示模式",

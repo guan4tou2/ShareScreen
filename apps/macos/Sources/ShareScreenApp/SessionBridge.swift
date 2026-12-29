@@ -161,20 +161,6 @@ final class SessionBridge {
         }
         return parsed
     }
-    func receive(address: String, peer: String, bounds: CGRect) -> Bool {
-        disconnect()
-        guard let width = UInt32(exactly: bounds.width), let height = UInt32(exactly: bounds.height) else {
-            return false
-        }
-        handle = directory.withCString { dir in
-            address.withCString { addr in
-                peer.withCString { fp in
-                    ss_receive_input(dir, addr, fp, width, height)
-                }
-            }
-        }
-        return handle != nil
-    }
     @discardableResult
     func deskCommand(_ action: Int32, _ payload: [Any]? = nil) -> Bool {
         guard let handle else { return false }
@@ -207,10 +193,6 @@ final class SessionBridge {
         guard let handle, let pointer = ss_session_shared_events(handle) else { return [] }
         return (try? JSONDecoder().decode([[Int]].self, from: Data(string(pointer).utf8))) ?? []
     }
-    func receivedEvents() -> [[Int]] {
-        guard let handle, let pointer = ss_receive_events(handle) else { return [] }
-        return (try? JSONDecoder().decode([[Int]].self, from: Data(string(pointer).utf8))) ?? []
-    }
     /// Bumped by every connect and disconnect, so a late connect result is dropped.
     private var generation = 0
     /// True while `connect` loads the identity and opens the session on a background queue.
@@ -221,7 +203,7 @@ final class SessionBridge {
     private(set) var openError: String?
     /// Opening loads the identity from the keychain, which can wait on a system prompt, so it
     /// runs off the main thread. The handle is installed on the main thread when it is ready.
-    func connect(address: String, clipboardOnly: Bool) {
+    func connect(address: String) {
         disconnect()
         generation += 1
         let ticket = generation
@@ -231,7 +213,7 @@ final class SessionBridge {
         openError = nil
         DispatchQueue.global(qos: .userInitiated).async {
             let opened = directory.withCString { dir in
-                address.withCString { ss_session_connect_mode(dir, $0, clipboardOnly ? 1 : 0) }
+                address.withCString { ss_session_connect_mode(dir, $0, 0) }
             }
             // Read on the opening thread: the reason is kept per thread.
             var reason: String?

@@ -34,7 +34,7 @@ extension AppState {
     func startMacMode() { beginMacMode(retrying: false) }
 
     private func beginMacMode(retrying: Bool) {
-        guard !clipboardOnly, sessionRoles?.send_video != false else { return }
+        guard sessionRoles?.send_video != false else { return }
         preferredMode = "mac"
         saveConnectionSettings()
         resumeAvailable = false

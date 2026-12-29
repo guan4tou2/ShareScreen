@@ -38,7 +38,6 @@ public struct StoredConfigV1: Codable, Equatable {
     public var peerName: String?
     /// Share plain-text clipboard content with the paired Windows. Missing means on.
     public var clipboardSync: Bool?
-    public var clipboardOnly: Bool?
 
     var deviceProfiles: [String: DeviceProfile]?
     var streamProfile: StreamProfile?
@@ -61,7 +60,6 @@ public struct StoredConfigV1: Codable, Equatable {
         case sharedMouseGain = "shared_mouse_gain"
         case preferredMode = "preferred_mode"
         case peerName = "peer_name"
-        case clipboardOnly = "clipboard_only"
         case clipboardSync = "clipboard_sync"
         case savedAt = "saved_at"
         case layout, deviceProfiles, streamProfile, inputOptions

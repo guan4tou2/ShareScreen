@@ -22,16 +22,28 @@
    - 每完成一個 Phase，更新本文件第 1 節的勾選狀態與 `CHANGELOG.md` 的「未發佈」區塊（沒有實機確認者一律註明「尚未實機驗收」）。
 3. **遇到阻塞時的處理**：
    - 若某 Task 需要實機數據（例如編碼延遲量測、雙機驗收），先完成程式與單元／整合測試並標記為「已建置驗證，待實機」，繼續下一個不依賴該數據的 Task，最後在 Phase 6 一次彙整待實機清單給使用者。
+4. **產品設計硬性原則（自動化優先 × 極簡畫面）**：
+   - **能自動就不煩使用者**：已配對裝置預設自動探索與有線優先、依線路與硬體自動選最佳畫質與無縫降級、已知 `stable_id` 螢幕自動套用既有排列、拖曳放開自動無縫吸附、偵測對端 OS 自動套用直覺修飾鍵（`⌘C/V` 與 `Ctrl+C/V` 皆可用）；但**首次配對、反向授權、睡眠／鎖定／緊急停止後恢復控制**維持強制手動確認。
+   - **極簡文案 4 原則（刪減約 70% 常駐文字）**：
+     1. 每個控制項只留短標題（≤ 8 字）＋ 最多一句白話副標（≤ 18 字），不在主畫面寫免責條款式長段落。
+     2. 技術上限與硬體限制（如 `256 KiB`、`4 MiB`、`8192 px`、最多 8 螢幕、埠號說明）平常隱藏，改收進 `?` Tooltip 或超限／錯誤時才顯示。
+     3. 用視覺圖例取代長句教學（例如畫布角落 `可跨越邊界` 圖例取代兩行說明）。
+     4. 移除「請到別頁變更」導引廢話，改放直接動作或歸位到正確頁面。
 
 ---
 
 ## 1. 執行總進度表
 
+- [ ] **Phase 0：減法清理（先瘦身再重構；完整保留 Mac↔Win、Mac↔Mac、Win↔Win 跨屏鍵鼠）**
+  - [x] Task 0.1：移除舊版 0.11.0 斷線反向鍵鼠（`reverseRequested`）與 `clipboardOnly`／`textSession` 僅剪貼簿模式（已建置驗證，待實機）
+  - [ ] Task 0.2：合併雙向鍵鼠為單一「共用游標（`sharedPeerInput`）」方案，移除重疊的 `DeskGrant` 邀請視窗與多餘藍邊分支（保留同平台 Mac↔Mac、Win↔Win）
+  - [ ] Task 0.3：移除 Windows 端排列編輯提議（`layout_editor.hpp`）、手動 `.pem`/64 碼指紋 UI 與前台「H.264 獨立幀」手動選項
+  - [ ] Task 0.4：移除 USB/Thunderbolt 硬體埠掃描（`HardwareConnections`）、手動「傳送剪貼簿 PNG」按鈕、以及 Mac 遠端推送 Windows 更新（`peerUpdate`）
 - [ ] **Phase 1：架構底座與協定解耦**
   - [x] Task 1.1：延伸桌面改為能力協商（移除嚴格版號鎖定）（已建置驗證，待實機）
   - [x] Task 1.2：Mac `AppState` 狀態 Enum 化與子 Store 拆分（已建置驗證，待實機）
   - [x] Task 1.3：`RemoteInputController.swift` 責任拆檔（已建置驗證，待實機）
-  - [ ] Task 1.4：輸入熱路徑改用定型 C Struct FFI（移除每事件 JSON 編解碼）
+  - [x] Task 1.4：輸入熱路徑改用定型 C Struct FFI（移除每事件 JSON 編解碼）（已建置驗證，待實機）
   - [ ] Task 1.5：重連改採 Happy Eyeballs 平行探測（有線優先搶跑）與對端裝置名稱同步
 - [ ] **Phase 2：影像畫質、編碼與低延遲速度升級**
   - [ ] Task 2.1：Mac 零拷貝 Annex-B 轉換 + `VTCompressionSession` 參數與長 GOP 優化
@@ -40,22 +52,67 @@
   - [ ] Task 2.4：Windows → Mac 反向分享改為 DXGI Desktop Duplication + GPU NV12 + 硬體 MFT
   - [ ] Task 2.5：傳輸層調優（`TCP_NODELAY`／有界緩衝）與高靈敏度 `RateControl`
 - [ ] **Phase 3：產品功能與心智模型收斂**
-  - [ ] Task 3.1：收斂控制模式心智模型（主控／接收 + 連線後能力開關）
-  - [ ] Task 3.2：剪貼簿圖片自動轉碼（TIFF/DIB → PNG）與串流化多檔傳輸
+  - [ ] Task 3.1：改為「對等待機模式」（移除手動角色切換）與核心流程自動化（一鍵連線並控制、自動停啟切畫質／裝置、自動多介面監聽、單外接螢幕自動預選）
+  - [ ] Task 3.2：剪貼簿圖片自動轉碼（TIFF/DIB → PNG、記住偏好免重開）與串流化多檔傳輸
   - [ ] Task 3.3：跨螢幕游標落點漣漪（Cursor Ripple）與輕量狀態 HUD
 - [ ] **Phase 4：前端設計重構 — 設計系統與 Mac SwiftUI**
   - [ ] Task 4.1：升級雙端語意化 Design Token 與 Light／Dark 雙主題
-  - [ ] Task 4.2：重整 5 分頁 IA 與 `SessionCard` 瘦身
+  - [ ] Task 4.2：側邊欄 5 頁減為 3 頁（首頁／螢幕／設定）、`SessionCard` 瘦身與 `SetupCard` 精靈化
   - [ ] Task 4.3：「螢幕」分頁內嵌互動式 `ArrangeView` 與右側 Inspector
   - [ ] Task 4.4：`ConnectionDiagram` 即時畫質膠囊與 `MenuBarExtra(.window)` Popover 化
+  - [ ] Task 4.5：細節打磨（檔案另存保留安全原檔名與拖放高亮、配對碼分組倒數、診斷收進設定頁、極簡文案瘦身）
 - [ ] **Phase 5：Windows 管理視窗重構與雙端對齊**
   - [ ] Task 5.1：拆分 `manager.cpp` 並導入 Stack/Flex Layout Helper（消除硬編碼座標）
   - [ ] Task 5.2：狀態更新改由 Rust 事件推送（取代 1 秒輪詢）
-  - [ ] Task 5.3：對齊新版雙主題色票、頂部緊急停止列、首頁瘦身與 `layout_editor.hpp` 視覺統一
+  - [ ] Task 5.3：對齊新版雙主題色票、頂部緊急停止列、首頁瘦身與 `controller.cpp` 體驗統一
 - [ ] **Phase 6：SSDLC 安全測試、實機驗收清單重整與全量驗證**
   - [ ] Task 6.1：補齊協定與影像封包 Fuzzing / 屬性測試，以及 C++ 原生測試編譯靜態檢查
   - [ ] Task 6.2：精簡 `HARDWARE_ACCEPTANCE.md` 為常駐回歸矩陣並加入 0.15 畫質／延遲驗收項
   - [ ] Task 6.3：執行 `scripts/verify.sh` 與 `scripts/build_all.sh` 並更新文件
+
+---
+
+## 1.5 Phase 0：減法清理（先瘦身再重構）
+
+> 產品核心定位收斂為：**跨平台無縫共用鍵鼠（完整支援 Mac↔Win、Mac↔Mac、Win↔Win 與共用游標）＋ 低延遲獨立延伸桌面 ＋ 剪貼簿與拖曳傳檔**。以下 3 個 Task 優先移除重疊與低價值過渡功能，大幅降低後續重構複雜度（協定層對舊版對端仍維持安全拒絕或相容）。
+
+### Task 0.1：移除舊版 0.11.0 斷線反向鍵鼠與「僅剪貼簿模式」
+- **涉及檔案**：
+  - `apps/macos/Sources/ShareScreenApp/WorkspaceView.swift`、`WorkspaceSessionCard.swift`、`WorkspaceSettingsTab.swift`、`AppState+Connection.swift`
+  - `crates/sharescreen-windows/native/manager.cpp`、`crates/sharescreen-windows/src/manager.rs`
+- **實作細節**：
+  1. 移除 0.11.0 需斷線交換方向的「讓對方控制本機（`reverseRequested`）」UI 入口與專屬狀態分支（保留正常的「控制其他電腦 / 接受控制」角色切換，完整支援 Mac↔Win、Mac↔Mac、Win↔Win）。
+  2. 移除 `clipboardOnly`／`textSession` 模式與 Windows 首頁「僅剪貼簿」按鈕；一般連線在未啟動鍵鼠控制時本來即只同步剪貼簿。
+- **驗收條件**：`cargo test` 與 `swift test` 更新並通過，無殘留無效按鈕或死分支。
+
+### Task 0.2：收斂雙向鍵鼠為單一「共用游標」方案
+- **涉及檔案**：
+  - `apps/macos/Sources/ShareScreenApp/WorkspaceSessionCard.swift`、`RemoteInputController.swift`
+  - `crates/sharescreen-windows/native/controller.cpp`、`crates/sharescreen-windows/native/manager.cpp`
+- **實作細節**：
+  1. 以「共用游標（`sharedPeerInput`）」作為連線期間不斷線雙向鍵鼠的唯一機制；移除重疊的 `DeskGrant` 邀請確認流程、`ss_desk_pad` 雙向邀請白底彈窗與 `SessionCard` 雙向邀請條。
+  2. 保留正常角色切換（Mac↔Mac、Win↔Win、Win 主控 Mac 的標準控制與 F8 邊緣跨屏）。
+- **驗收條件**：Mac↔Win 與同平台角色切換、共用游標測試皆通過。
+
+### Task 0.3：移除 `layout_editor.hpp`、手動 `.pem` UI 與前台「獨立幀」開關
+- **涉及檔案**：
+  - `crates/sharescreen-windows/native/layout_editor.hpp`、`manager.cpp`
+  - `apps/macos/Sources/ShareScreenApp/WorkspaceSettingsTab.swift`、`WorkspaceSessionCard.swift`、`Quality.swift`
+- **實作細節**：
+  1. 螢幕排列統一由主控端編輯；刪除 Windows 端 `layout_editor.hpp` 提議視窗與 Mac 端 `layoutProposal` 審核條（Windows「螢幕」頁改為唯讀排列預覽）。
+  2. 從 Mac 診斷頁與 Windows 裝置頁移除手動 `.pem` 匯出／匯入與 64 字元 SHA-256 輸入表單（全面使用 SPAKE2 六位配對碼）。
+  3. 從前台畫質設定移除「H.264 獨立幀」手動選項，僅保留為背景自動相容備援。
+- **驗收條件**：`scripts/verify.sh` 全部通過。
+
+### Task 0.4：移除硬體埠掃描、手動 PNG 按鈕與遠端推送更新
+- **涉及檔案**：
+  - `apps/macos/Sources/ShareScreenApp/HardwareConnections.swift`、`WorkspacePanels.swift`、`FileTransfer.swift`、`WorkspaceView.swift`
+  - `crates/sharescreen-session/src/peer_update.rs`、`crates/sharescreen-windows/native/manager.cpp`
+- **實作細節**：
+  1. 移除背景 USB/Thunderbolt 硬體連接埠掃描模組（`HardwareConnections.swift` 與 `HardwarePanel`）；改以既有網路介面類型（有線直連 vs Wi-Fi）＋ RTT 呈現連線品質，僅在目前走 Wi-Fi 時於連線狀態／診斷處顯示一句簡短提示（如「目前為 Wi-Fi，改接支援網路的 USB4／Thunderbolt 或乙太網路線可降延遲」）。
+  2. 移除 `FileTransfer.swift` 中多餘的「傳送剪貼簿 PNG」手動按鈕（改由 Task 3.2 剪貼簿自動圖片同步取代）。
+  3. 移除 Mac 遠端推送 Windows 安裝檔更新（`peer_update.rs`、Mac 更新進度卡、Windows `auto_update` 選項）與多餘的背景更新查詢彈窗；雙端「檢查更新」統一直接開啟 `https://github.com/guan4tou2/ShareScreen/releases`。
+- **驗收條件**：`scripts/verify.sh` 全部通過，相關過時測試一併清理。
 
 ---
 
@@ -160,8 +217,9 @@
 - **實作細節**：
   1. **Full-Range（0–255）優先**：
      - 當雙端能力協商支援 `color_range: "full"` 時，Mac 端 `SCStreamConfiguration.pixelFormat` 改用 `kCVPixelFormatType_420YpCbCr8BiPlanarFullRange`，VideoToolbox 標記 full range；Windows `GpuPresenter` 對應設 `D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255`，消除 16–235 壓縮與色偏。
-  2. **有線 HEVC 4:4:4 文字銳利模式（選配／能力協商）**：
+  2. **有線 HEVC 4:4:4 文字銳利模式與高刷／10-bit（選配／能力協商）**：
      - 在設定新增「文字銳利模式（4:4:4，有線建議）」，當雙端皆宣告支援 `hevc_444` 且為有線直連時，Mac 端擷取 `kCVPixelFormatType_32BGRA` / `444` 並以 `kVTProfileLevel_HEVC_Main444_AutoLevel` 編碼，Windows 端探測硬體解碼支援後啟用（不支援則無縫回退 4:2:0 Full-Range）。
+     - 若雙端能力協商支援 `max_fps >= 120` 且為有線直連（USB4／高速乙太網路），在畫質設定開放 **120 fps** 檔位（虛擬螢幕與 `SCStreamConfiguration` 同步設為 120 Hz），並可選協商 10-bit（`HEVC Main10`）改善深色介面漸層與小字抗鋸齒。
   3. **動態長寬比與 HiDPI**：
      - 根據選定 Windows 目標螢幕的實際長寬比計算虛擬螢幕尺寸（寬高對齊 16 像素，上限依所選畫質檔位 1080p / 1440p / 4K 決定），讓 16:10、超寬與直立螢幕都能滿版無黑邊。
      - `VirtualDisplayBridge` 在 1440p／4K 檔位提供 HiDPI 模式（例如 2x 邏輯解析度），使 Mac 視窗字體清晰且尺寸自然。
@@ -191,9 +249,9 @@
 - **現況瓶頸**（見 `crates/sharescreen-windows/native/capture.cpp` 與 `avc_encoder.hpp`）：
   - 目前每幀重建 `CreateDCW` + `CreateDIBSection` + GDI `StretchBlt(HALFTONE)`，再在 CPU 用雙重 `for` 迴圈把 BGR24 逐像素轉成 NV12，最後餵給預設 `CLSID_CMSH264EncoderMFT`（Baseline Profile, 固定 9 Mbps）。CPU 佔用極高、延遲大且上限卡在 30 fps。
 - **實作細節**：
-  1. **DXGI Desktop Duplication 擷取**：
+  1. **DXGI Desktop Duplication 擷取（含 WGC 現代備援）**：
      - 實作 `DxgiCapturer`（`IDXGIOutput1::DuplicateOutput`），綁定目標螢幕。畫面無變化時直接跳過編碼（節省頻寬與 CPU）；若遇到 `DXGI_ERROR_ACCESS_LOST`（解析度變化／桌面切換）自動重建或安全回報不可用。
-     - 保留既有 GDI 路徑作為不支援 Desktop Duplication 時的 fallback。
+     - 若 Desktop Duplication 不可用（例如部分混合 GPU 筆電情境），優先退回 **Windows Graphics Capture（WGC）** 維持 GPU 零拷貝，最後才保留既有 GDI 路徑作為相容性 fallback。
   2. **GPU 色彩轉換與硬體編碼**：
      - 使用 `ID3D11VideoProcessor` 在 GPU 內將擷取到的 BGRA 紋理直接縮放並轉成 NV12（BT.709），零 CPU 像素迴圈。
      - 透過 `MFTEnumEx` 優先列舉 `MFT_ENUM_FLAG_HARDWARE` 的 H.264（與可選 HEVC）編碼器並綁定 `IMFDXGIDeviceManager`，啟用 `CODECAPI_AVLowLatencyMode`、High Profile 與依設定調整位元率／幀率（支援 1080p60）。
@@ -205,8 +263,9 @@
   - `RateControl` 每秒取樣一次，需連續 3 秒惡化才降 25%，對 Wi-Fi 瞬時波動反應太慢；且未同步更新 `DataRateLimits`。
 - **實作細節**：
   1. **Socket 調優**：確認影像 TCP 連線明確設定 `set_nodelay(true)`，並為傳送端設定合理的 `SO_SNDBUF` 上限（例如 256 KiB–512 KiB，避免作業系統自動擴張到數 MB 產生 bufferbloat）。
-  2. **快降慢升自適應**：
-     - `RateControl` 取樣週期縮短為 500 ms；當 `queueMS > 25` 或 `writeMS > frameMS * 0.5` 連續 2 次（1 秒內）即降碼率 25%–30%；恢復時維持穩定探測（每次 +10%）。
+  2. **趨勢估測與平滑發送（Trendline BWE + Pacing）**：
+     - `RateControl` 取樣週期縮短為 500 ms；除了既有丟幀／寫入耗時閾值外，追蹤單向排隊延遲的滑動趨勢（斜率持續上升即提前 15%–25% 降速，避免等到緩衝爆滿才反應）；恢復時維持穩定探測（每次 +10%）。
+     - 在 `crates/sharescreen-session/src/video.rs` 寫入大型影格（特別是 IDR）時，加入輕量 Token-Bucket 節流平滑寫出（依目前目標碼率分塊寫入），避免單幀尖峰塞爆 Wi-Fi 或網卡緩衝；實作須完全從頭撰寫，不複製任何外部 AGPL 程式碼。
      - `DisplayStreamEngine.adapt(...)` 調整 `AverageBitRate` 時同步更新 `DataRateLimits`。
 - **驗收條件**：
   - `QualityTests` 擴充模擬 Wi-Fi 突發擁塞與恢復情境，驗證 1 秒內降速、恢復平滑無震盪。
@@ -215,21 +274,28 @@
 
 ## 4. Phase 3：產品功能與心智模型收斂
 
-### Task 3.1：收斂控制模式心智模型
-- **背景問題**：目前同時暴露「正向控制」、「讓對方控制本機（斷線交換）」、「接受控制角色」、「雙向鍵鼠（DeskGrant）」、「共用游標（`sharedPeerInput`）」與「僅剪貼簿」，概念重疊。
+### Task 3.1：對等待機模式與核心流程自動化（支援 Mac↔Win、Mac↔Mac、Win↔Win）
+- **背景問題**：每台電腦都要手動切換「控制其他電腦 / 接受控制」兩套互斥介面；「連線」與「開始控制」需分兩次點擊；改畫質／換裝置／改修飾鍵前被鎖死須手動先停；單外接螢幕仍需手動選目標。
 - **實作細節**：
-  1. 明確區分兩層概念：
-     - **連線角色**（連線前）：「主動連線（控制端）」vs「等待連線（接收端）」。
-     - **工作區能力**（連線後）：跨螢幕鍵鼠（可勾選「雙向共用游標」）、延伸桌面、剪貼簿與傳檔。
-  2. 將 `sharedPeerInput` 提升為主要雙向鍵鼠開關；舊版需中斷連線的「讓對方控制本機」從首頁主操作排移至「更多動作（`...`）」選單，避免與雙向鍵鼠混淆。
-  3. 同步更新 `docs/SPEC.md` 與 `docs/QUICK_START.md` 的術語對照。
+  1. **對等待機模式（取代手動角色切換）**：
+     - 移除頂部「控制其他電腦 / 接受控制」兩套互斥介面切換。
+     - App 啟動後即在背景自動監聽所有合規明示介面（最多 8 個，拒絕 wildcard），準備接受已配對裝置連入（可在設定選擇「已配對自動允許」或「每次連入跳通知確認」，未配對裝置一律拒絕）。
+     - 使用者在首頁點選任意已配對電腦（Mac 或 Windows）即可主動發起連線與控制；建立連線後自然確定主從方向，斷線後自動回到對等待機。
+  2. **一鍵連線並控制**：已配對且權限與排列就緒時，首頁主按鈕直接為「連線並開始控制」（「僅連線」收進次要選單；仍嚴格維持睡眠喚醒／斷線重連不自動搶鍵鼠紅線）。
+  3. **自動安全停啟**：允許在使用中直接變更畫質、修飾鍵或切換已配對裝置，變更時自動安全釋放輸入／停止串流 → 套用新設定 → 重新啟動。
+  4. **自動化預設最佳化**：
+     - 對方僅有 1 台外接螢幕時自動預選為延伸目標（內建面板仍維持須明確選擇）。
+     - 已配對裝置預設開啟自動探索與有線優先；若目前在線螢幕 `stable_id` 完全符合已保存且合法連通的排列，自動套用免手動重按「套用」；拖曳放開時由排列引擎強制無縫吸附，減少「貼齊此邊」額外步驟。
+     - Mac 偵測對端為 Windows 時，預設修飾鍵採直覺共用模式（`⌘C/V` 與 `Ctrl+C/V` 皆可複製貼上）。
+  5. 同步更新 `docs/SPEC.md` 與 `docs/QUICK_START.md`。
 - **驗收條件**：
-  - Swift `WorkspacePresentationTests` / `SessionRolesTests` 更新並通過；不破壞舊版對端協定相容性。
+  - Swift `WorkspacePresentationTests` / `SessionRolesTests` 更新並通過；Mac↔Win、Mac↔Mac、Win↔Win 皆可正常發起或接受連線。
 
 ### Task 3.2：剪貼簿圖片自動轉碼與串流化多檔傳輸
 - **背景問題**：非 PNG 圖片（macOS 截圖 TIFF、Windows DIB）無法同步；檔案傳輸上限 16 MiB、全放記憶體、接收端只保留最新一份且入口藏在設定頁。
 - **實作細節**：
-  1. **圖片轉碼**：
+  1. **圖片轉碼與偏好持久化**：
+     - 將「允許同步剪貼簿圖片（PNG）」改為各裝置記住的永久偏好開關（兩端皆開啟即自動生效，免每次連線重開），並維持嚴格排除密碼管理器機密剪貼簿項目。
      - Mac 端 `ClipboardSync.swift` 讀取剪貼簿時，若無原生 PNG 但有 TIFF／圖片資料，透過 `NSBitmapImageRep` 轉為 PNG（檢查轉碼後 ≤ 4 MiB、單邊 ≤ 8192 px）再送出。
      - Windows 端 `clipboard.rs` 若無原生 PNG 但有 `CF_DIB` / `CF_DIBV5`，經 WIC 轉為 PNG（同樣受大小與尺寸保護）後送出。
   2. **檔案傳輸升級**：
@@ -270,23 +336,24 @@
 - **驗收條件**：
   - 執行 `python3 scripts/workspace_ui.py` 重新生成雙端標頭並通過現有 `WorkspacePresentationTests` 與 `workspace_ui` 測試。
 
-### Task 4.2：重整 5 分頁資訊架構與 `SessionCard` 瘦身
-- **現況問題**：`SessionCard` 塞入超過 12 種元素；首頁與「螢幕」分頁重複渲染完整卡片；「僅剪貼簿」藏在診斷頁；傳檔藏在設定頁。
+### Task 4.2：側邊欄 5 頁減為 3 頁、`SessionCard` 瘦身與 `SetupCard` 精靈化
+- **現況問題**：5 個側邊欄分頁（首頁／螢幕／裝置／設定／診斷）切得太碎；`SessionCard` 塞入過多元素；首頁與「螢幕」重複渲染完整卡片；`SetupCard` 將 4 步驟與配對表單全部垂直展開顯得擁擠。
 - **涉及檔案**：
-  - `apps/macos/Sources/ShareScreenApp/WorkspaceView.swift`
+  - `apps/macos/Sources/ShareScreenApp/WorkspaceView.swift`、`WorkspaceChrome.swift`
   - `apps/macos/Sources/ShareScreenApp/WorkspaceSessionCard.swift`
+  - `apps/macos/Sources/ShareScreenApp/WorkspaceSetupCard.swift`
   - `apps/macos/Sources/ShareScreenApp/WorkspaceSettingsTab.swift`
   - `apps/macos/Sources/ShareScreenApp/Devices.swift`
 - **實作細節**：
-  1. **首頁（Workspace）**：
-     - 頂部：`ConnectionDiagram`（附即時畫質／連線膠囊）。
-     - 情境橫幅區（有事件才出現）：異常提示（`IssueBanner`）、對方排列提議、對方雙向鍵鼠請求、Windows 更新通知。
-     - 主操作卡（瘦身後的 `SessionCard`）：只保留 **1 個主按鈕（開始／停止控制）**、**顯示模式雙選卡（各自顯示／延伸桌面）**、**快速剪貼簿與傳檔膠囊區**；次要操作（中斷連線、舊版反向控制、開啟雙向授權）收進右上角 `...` 選單。
-     - 底部：精簡版 `ScreenMapPreview`（點一下直接跳到「螢幕」分頁）。
-  2. **移除重複與歸位**：
-     - 「螢幕」分頁不再重複渲染 `SessionCard`。
-     - 「僅剪貼簿」連線選項從「診斷 → 除錯」移到「裝置」頁各裝置設定中。
-     - 檔案傳輸從「設定」頁移到首頁快速區與選單列（設定頁只留剪貼簿同步與 PNG 開關）。
+  1. **側邊欄精簡為 3 頁（雙端一致，`⌘1–3` / `Ctrl+1–3`）**：
+     - **首頁（連線與裝置）**：頂部 `ConnectionDiagram`（附即時畫質／有線或 Wi-Fi 膠囊）＋ 已配對裝置卡片列（右上角 `+ 配對新電腦` / `顯示配對碼`）＋ 精簡主操作卡（1 顆主按鈕、各自顯示／延伸桌面雙選卡、快速傳檔區）＋ 精簡排列預覽（點一下跳「螢幕」頁）。
+     - **螢幕**：全幅內嵌互動式 `ArrangeView` 與右側 Inspector（Task 4.3）。
+     - **設定**：一般、鍵鼠、畫質預設、權限，以及最底部的「連線診斷」入口（取代獨立「診斷」分頁與「連線詳情」視窗）。
+  2. **`SetupCard` 精靈化與設定頁瘦身**：
+     - 已完成的前置步驟自動收合為單行綠色摘要，僅展開「目前這一步」。
+     - 首頁 `SessionCard` 移除重複的速度折疊區與權限開關；檔案傳輸移到首頁快速區與選單列。
+     - 畫質設定改為 3 個白話情境預設（`平衡 1080p30` / `流暢 1080p60` / `銳利 1440p·4K`），編碼器／4:4:4／120fps／自適應碼率收進折疊的「進階影像選項」。
+     - 連線自動化合併為單一 3 段選單（`手動連線` / `自動重連` / `自動重連並恢復上次狀態`）；「邊緣防誤觸」預設開啟角落與全螢幕阻擋並精簡呈現。
 - **驗收條件**：
   - SwiftUI 預覽與 `SHARESCREEN_UI_TAB` 各分頁檢查無排版溢出，相關 UI 狀態測試全數通過。
 
@@ -296,7 +363,7 @@
   - `apps/macos/Sources/ShareScreenApp/WorkspaceView.swift`
   - `apps/macos/Sources/ShareScreenApp/ShareScreenApp.swift`（`ArrangeView` 抽成獨立檔 `ArrangementCanvasView.swift`）
 - **實作細節**：
-  1. 將 `ArrangeView` 直接內嵌進「螢幕」分頁作為主要互動畫布（保留 `arrange` 視窗作為選單列快捷開啟入口或直接切換主視窗至「螢幕」分頁）。
+  1. 將 `ArrangeView` 直接內嵌進「螢幕」分頁作為主要互動畫布，移除獨立的 `arrange` 視窗（選單列「排列螢幕」直接切換主視窗至「螢幕」分頁；整個 Mac App 只保留主視窗 + MenuBar Popover）。
   2. 畫布右側（寬度不足時自動折疊至下方）新增 **螢幕 Inspector 面板**：顯示所選螢幕名稱（可直接編輯）、系統來源（Mac／Windows）、邏輯尺寸與縮放、一鍵「設為延伸桌面目標」、以及延伸畫質快捷選單（1080p/1440p/4K、30/60fps）。
   3. 畫布視覺升級：
      - 用不同色相與角落系統圖示（Apple / Windows）區分兩台電腦的螢幕。
@@ -320,6 +387,28 @@
      - 底部：開啟工作區、排列螢幕、檢查更新、結束。
 - **驗收條件**：
   - `MenuBarView` 所有動作與鍵盤可存取性正常，不影響首次啟動開啟工作區邏輯。
+
+### Task 4.5：關鍵 UX 細節打磨（檔案另存、`ReceiverCard`、診斷視窗合併與白話文案）
+- **涉及檔案**：
+  - `apps/macos/Sources/ShareScreenApp/FileTransfer.swift`
+  - `apps/macos/Sources/ShareScreenApp/ReceiverCard.swift`
+  - `apps/macos/Sources/ShareScreenApp/ConnectionStatusView.swift`、`WorkspaceDiagnostics.swift`、`WorkspaceView.swift`
+- **實作細節**：
+  1. **檔案傳輸體驗（`FileTransfer.swift`）**：
+     - `NSSavePanel` 預設檔名改用已淨化的 `item.displayName`（取代寫死的 `"ShareScreen.bin"`），檔案大小改以 `ByteCountFormatter` 顯示。
+     - 拖放區加入 `isTargeted` 高亮虛線框回饋；將阻塞式 `NSAlert().runModal()` 改為 SwiftUI `.confirmationDialog` 或非阻塞 inline 確認列。
+  2. **接收端卡片（`ReceiverCard.swift`）**：
+     - 已配對裝置 Picker 與確認對話框優先顯示 `deviceProfiles` 自訂裝置名稱（無名稱才退回短雜湊），並將「撤銷配對」自「開始共享」旁移出至「裝置」頁防誤觸。
+     - `PairingCodeView` 的 6 位配對碼改為 `XXX XXX` 分組顯示，附一鍵複製按鈕與 120 秒倒數進度條。
+  3. **診斷入口收斂**：
+     - 將獨立視窗 `ConnectionStatusView` 的完整量測與網路介面卡片整合進主視窗「診斷」分頁（4 格 KPI 卡片＋異常燈號＋可折疊技術細項）；頂部狀態膠囊點擊直接切換至「診斷」分頁，消除雙視窗重複與風格割裂。
+  4. **極簡文案瘦身與彈窗／按鈕一致性**：
+     - 全面清理 `WorkspaceSettingsTab.swift`、`WorkspaceSessionCard.swift`、`WorkspaceSetupCard.swift`、`ArrangementCard` 與 Windows `manager.cpp` 的常駐長段 `Hint`：嚴格遵守第 0 節「極簡文案 4 原則」，將技術上限與免責說明移入 `?` Tooltip 或觸發錯誤時才顯示，主畫面只留「短標題＋一句白話副標」。
+     - 主畫面錯誤與狀態一律採「一句結果＋明確下一步」白話短句，底層技術代碼與原始狀態收進「技術細節」展開區。
+     - 修正 `FileTransfer.swift` 確認對話框按鈕順序（依 macOS HIG 主動動作在右、取消在左，避免按 Return 誤取消），並補齊 `ReceiverCard.swift` `confirmationDialog` 的明確 `取消` 按鈕。
+     - 統一所有視窗套用新版主題（修正 `ShareScreenApp.swift` 中 `arrange` 視窗遺漏 `WorkspaceTheme` 與 `.defaultSize(width: 760)` 小於 `minWidth: 860` 的問題），並將 `alertMessage` 綁定移至主工作區避免內嵌 `ArrangeView` 後漏顯示警告。
+- **驗收條件**：
+  - `swift test` 與 `swift-format` 全數通過。
 
 ---
 
@@ -347,15 +436,16 @@
 - **驗收條件**：
   - Windows 交叉編譯與單元測試通過，確認無跨執行緒直接操作 HWND。
 
-### Task 5.3：對齊新版雙主題色票、頂部緊急停止列、首頁瘦身與 `layout_editor.hpp` 視覺統一
-- **現況問題**：Windows 端缺少與 Mac 一致的頂部紅色緊急停止鍵；「裝置」頁用下拉選單而非卡片；`layout_editor.hpp` 仍為傳統白底系統色，缺乏暗色主題與綠色可跨越邊線；「僅剪貼簿」與檔案入口位置與 Mac 不一致。
+### Task 5.3：對齊新版雙主題色票、頂部緊急停止列、首頁瘦身與 `controller.cpp` 體驗統一
+- **現況問題**：Windows 端缺少與 Mac 一致的頂部紅色緊急停止鍵；「裝置」頁用下拉選單而非卡片；「傳送檔案」先確認再選檔；`controller.cpp` 前景控制視窗仍為白底系統色。
 - **涉及檔案**：
-  - `crates/sharescreen-windows/native/manager.cpp`、`manager_theme.hpp`、`layout_editor.hpp`
+  - `crates/sharescreen-windows/native/manager.cpp`、`manager_theme.hpp`、`controller.cpp`
   - `crates/sharescreen-windows/native/workspace_ui.hpp`
 - **實作細節**：
   1. 讀取 Windows 系統深淺色登錄檔（`AppsUseLightTheme`）並監聽 `WM_SETTINGCHANGE`，搭配 `WorkspaceUI` 新版 Light／Dark 色票自動切換（High Contrast 維持最高優先權）。
-  2. 頂部工具列比照 Mac 加入固定狀態膠囊與紅色「停止共享／停止控制」按鈕；將「僅剪貼簿」移入「裝置」頁設定，首頁與 Mac 維持完全一致的資訊結構。
-  3. 升級 `layout_editor.hpp`：套用同步的 Light／Dark 畫布色票、繪製綠色可跨越邊線與箭頭、以不同色相區分 Mac／Windows 螢幕，並顯示縫隙提示。
+  2. 頂部工具列比照 Mac 加入固定狀態膠囊與紅色「停止共享／停止控制」按鈕；側邊欄同步精簡為 3 頁（首頁／螢幕／設定），首頁與 Mac 維持完全一致的對等裝置卡片與檔案拖放區。
+  3. 修正 `manager.cpp:1231` 分享確認 `MessageBoxW` 字串中的 `\\n` 誤寫；修正 `manager.cpp:1257` 傳送檔案流程為「先選檔、再以實際檔名與大小確認」。
+  4. 前景控制視窗（`controller.cpp`）套用雙主題色票，頂部新增「收合為右側邊緣（F8）」按鈕；4 像素藍邊若因 Windows 拒絕自動前景切換而未進入，短暫高光閃動並提示點擊藍邊啟用。
 - **驗收條件**：
   - Windows 交叉建置與分發檢查（`scripts/check_distribution.py`）通過。
 

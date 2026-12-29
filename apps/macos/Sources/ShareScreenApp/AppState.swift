@@ -178,10 +178,8 @@ final class AppState: ObservableObject {
     @Published var clipboardSync = true
     let hostReceiver = ReceiverState()
     @Published var receiverVisible = false
-    let reverseInput = ReverseInput()
-    @Published var reverseRequested = false
-    @Published var clipboardOnly = false
-    var textSession: Bool { connectionState == .connected && sessionRoles?.textOnly == true }
+    /// An older peer (0.14) opened a clipboard-only connection: control and screens are not offered.
+    var peerClipboardOnly: Bool { connectionState == .connected && sessionRoles?.textOnly == true }
     @Published var clipboardSupported = false
     @Published var receivedFile: SharedFile?
     @Published var transferNotice = ""
@@ -310,7 +308,6 @@ final class AppState: ObservableObject {
             input.sharedGain = sharedMouseGain
             preferredMode = config.preferredMode == "mac" ? "mac" : "windows"
             clipboardSync = config.clipboardSync ?? true
-            clipboardOnly = config.clipboardOnly ?? false
             peerDisplayName = String((config.peerName ?? "").prefix(64))
 
             deviceProfiles = config.deviceProfiles ?? [:]

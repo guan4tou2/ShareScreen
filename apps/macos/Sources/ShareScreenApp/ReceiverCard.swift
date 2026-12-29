@@ -134,7 +134,7 @@ final class ReceiverState: ObservableObject {
         if !pair {
             guard
                 input.start(
-                    app.session, bounds: bounds, source: { [weak self] in self?.events() ?? [] },
+                    bounds: bounds, source: { [weak self] in self?.events() ?? [] },
                     stop: { [weak self] in self?.stop() })
             else {
                 stop()

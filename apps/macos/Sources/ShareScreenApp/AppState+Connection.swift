@@ -23,7 +23,7 @@ extension AppState {
     }
     private func openConnection(address: String) {
         attemptedAddress = address
-        session.connect(address: address, clipboardOnly: clipboardOnly)
+        session.connect(address: address)
         connectionState = .connecting
         connectionMessage = "正在驗證對方身分…"
         if statusTimer == nil {
@@ -79,10 +79,6 @@ extension AppState {
             connectionMessage = reason ?? "連線狀態讀取失敗"
             ConnectionLog.logger.notice(
                 "open failed \(String((reason ?? "status").prefix(while: { $0 != ":" })), privacy: .public)")
-            return
-        }
-        if reverseRequested {
-            updateReverseConnection(snapshot)
             return
         }
         updateConnection(snapshot)
@@ -142,7 +138,7 @@ extension AppState {
             snapshot.video,
             allowRetry: snapshot.connectionPhase == .connected && previousState == .connected
                 && snapshot.peer_fingerprint == routeFingerprint && snapshot.monitors == remoteMonitors
-                && !recoveryActive && !reverseRequested && !checkingLink)
+                && !recoveryActive && !checkingLink)
         if previousState != snapshot.connectionPhase || Date().timeIntervalSince(lastNetworkPublication) >= 1 {
             networkSnapshot = snapshot.network
             let performance = displayStream.performance
@@ -183,10 +179,10 @@ extension AppState {
                 ConnectionLog.logger.notice("recovered")
                 recoveryActive = false
                 recoveryCandidates = []
-                resumeAvailable = !textSession
+                resumeAvailable = !peerClipboardOnly
                 remoteAddress = attemptedAddress
                 saveConnectionSettings()
-                linkMessage = textSession ? "已恢復僅剪貼簿連線" : "已重新建立加密連線。鍵鼠與\(WorkspaceUI.macMode)已停止，請確認後重新啟用"
+                linkMessage = peerClipboardOnly ? "已恢復連線；對方只開放剪貼簿" : "已重新建立加密連線。鍵鼠與\(WorkspaceUI.macMode)已停止，請確認後重新啟用"
             }
             if previousState != .connected || remoteMonitors != snapshot.monitors {
                 connectionMessage = "已建立加密連線；對方回報 \(snapshot.monitors.count) 台螢幕"
@@ -323,8 +319,6 @@ extension AppState {
         transferNotice = ""
         hostReceiver.stop()
         receiverVisible = false
-        reverseInput.finish()
-        reverseRequested = false
         // The next connection announces the clipboard setting again.
         clipboardAnnounced = false
         if clipboardSupported { clipboardSupported = false }

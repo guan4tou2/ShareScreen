@@ -151,7 +151,6 @@ pub struct SessionInner {
     /// Accepted remote input, for the receiver to show that someone controls it now.
     pub input_activity: InputActivity,
     pub desk: crate::desk::Desk,
-    pub reverse_queue: OnceLock<Arc<crate::reverse::Queue>>,
     pub peer_jpeg: AtomicBool,
     pub peer_video: AtomicBool,
     pub roles: OnceLock<sharescreen_protocol::roles::Offer>,
@@ -227,7 +226,6 @@ impl SessionInner {
             workspace_request: Default::default(),
             input_activity: Default::default(),
             desk: Default::default(),
-            reverse_queue: OnceLock::new(),
             peer_jpeg: Default::default(),
             peer_video: AtomicBool::new(false),
             fingerprint_hex,

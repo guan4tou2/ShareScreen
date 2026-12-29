@@ -153,7 +153,7 @@ Agent（Windows）能共用剪貼簿時，在 Capabilities 加上 `clipboard_tex
 
 協商結果以本端為準保存在本次 session 的 OnceLock，重新連線才會變更。0.10.0 的正式後端僅提供 Mac 傳送及 Windows 接收鍵鼠與影像，不能直接透過修改握手變更權限。只允許文字時不回傳螢幕清單，不啟動畫面，拒絕輸入。舊端沒有 roles 時，一般模式採既有控制端與接收端方向；若本機要求僅剪貼簿，舊端不得降級為完整共享。
 
-Windows 的「僅剪貼簿」限制由本機啟動參數設定，背景啟動沿用最近一次手動啟動的選項。Mac 的設定保存在 clipboard_only，與是否啟用同步的 clipboard_sync 分開。
+0.15 起兩端 App 都不再發起僅剪貼簿連線（移除 Mac 的 clipboard_only 設定與 Windows 的 `--clipboard-only`），session 仍接受 0.14 對端發起的僅剪貼簿協商並照上述規則限制。Windows 若保存的是舊的 `sharing-mode=text`，背景不自動開始共享，等使用者手動開始。0.11.0 的斷線交換方向（Mac `ss_receive_input`）同時移除；連線期間的雙向鍵鼠改用共用游標。
 
 ## 0.11.0 反向輸入
 

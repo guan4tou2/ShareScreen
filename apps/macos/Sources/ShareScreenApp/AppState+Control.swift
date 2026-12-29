@@ -10,7 +10,7 @@ extension AppState {
     /// `activate`: the person started control here, so ShareScreen comes to the front. Restarts
     /// after a mode change pass false: the person may be working on the other computer.
     func startControl(activate: Bool = true) {
-        guard !clipboardOnly, sessionRoles?.send_input != false else { return }
+        guard sessionRoles?.send_input != false else { return }
         guard !peerLocked else {
             connectionMessage = "\(peerName)已鎖定，解鎖後才能控制"
             return
@@ -223,16 +223,11 @@ extension AppState {
 extension AppState {
     /// Label for the header stop button, or nil when nothing remote is active.
     var remoteStopLabel: String? {
-        if reverseRequested && connectionState == .connected { return "結束對方控制" }
         if controlling { return "停止控制" }
         return nil
     }
     /// Same outcome as Ctrl＋Option＋Escape: release input and return control locally.
     func stopRemoteActivity() {
-        if reverseRequested {
-            disconnect()
-        } else if controlling {
-            stopControl()
-        }
+        if controlling { stopControl() }
     }
 }
