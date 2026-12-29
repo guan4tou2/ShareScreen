@@ -13,6 +13,7 @@ unsafe extern "C" {
         fps: u32,
         hevc: i32,
         full_range: i32,
+        chroma444: i32,
         error: *mut std::ffi::c_char,
         capacity: usize,
     ) -> *mut std::ffi::c_void;
@@ -50,6 +51,9 @@ impl VideoBackend for NativeReceiver {
             sharescreen_protocol::VideoCapabilities::legacy(true, false).with_any_aspect();
         caps.color_ranges
             .push(sharescreen_protocol::frames::RANGE_FULL.into());
+        // The system HEVC decoder turns a 4:4:4 stream into AYUV in software and with D3D11.
+        caps.codecs
+            .push(sharescreen_protocol::frames::VIDEO_HEVC_444.into());
         caps
     }
     fn prepare_profile(
@@ -62,9 +66,21 @@ impl VideoBackend for NativeReceiver {
     fn prepare_stream(
         &self,
         monitor: &MonitorInfo,
-        (sw, sh, fps, hevc): sharescreen_session::video::Profile,
+        profile: sharescreen_session::video::Profile,
         full_range: bool,
     ) -> Result<(), String> {
+        self.prepare_picture(monitor, profile, full_range, false)
+    }
+    fn prepare_picture(
+        &self,
+        monitor: &MonitorInfo,
+        (sw, sh, fps, hevc): sharescreen_session::video::Profile,
+        full_range: bool,
+        chroma444: bool,
+    ) -> Result<(), String> {
+        if chroma444 && !hevc {
+            return Err("4:4:4 needs HEVC".into());
+        }
         let mut guard = self.0.lock().map_err(|_| "receiver lock poisoned")?;
         if let Some(handle) = guard.take() {
             if unsafe { ss_receiver_close(handle as *mut _) } == 0 {
@@ -85,6 +101,7 @@ impl VideoBackend for NativeReceiver {
                 fps,
                 hevc as i32,
                 full_range as i32,
+                chroma444 as i32,
                 error.as_mut_ptr(),
                 error.len(),
             )

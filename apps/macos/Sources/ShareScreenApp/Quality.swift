@@ -17,6 +17,11 @@ struct StreamProfile: Codable, Equatable {
     /// Retina-style virtual display: the Mac sees half the pixels as points, so text keeps its
     /// usual size on a 1440p or 4K receiver. A saved preference; applies from 1440p.
     var hiDPI: Bool?
+    /// Sharp text: HEVC 4:4:4 keeps full color detail around text. A saved preference; used
+    /// over a wired link with a receiver that declared `hevc_444` (0.15).
+    var sharpText: Bool?
+    /// This stream is HEVC 4:4:4. Decided per stream, never saved.
+    var chroma444: Bool?
     struct Frame: Codable, Equatable {
         var width: Int
         var height: Int
@@ -28,10 +33,17 @@ struct StreamProfile: Codable, Equatable {
     /// when the receiver declared nothing (not connected, or no video receiver).
     /// `screen` is the receiving screen in pixels: a receiver that takes any size gets a picture
     /// of the same shape instead of 16:9 with black bars.
-    func candidates(receiver: PeerVideoCapabilities?, screen: CGSize? = nil) -> [Self] {
+    func candidates(receiver: PeerVideoCapabilities?, screen: CGSize? = nil, wired: Bool = false) -> [Self] {
         guard let receiver else { return [] }
         var result: [Self] = []
-        for profile in preferred() {
+        var formats = preferred()
+        // Sharp text first; the same picture in 4:2:0 follows if the encoder or receiver refuses.
+        if sharpText == true, wired, let first = formats.first, first.hevc, first.inter == true {
+            var sharp = first
+            sharp.chroma444 = true
+            formats.insert(sharp, at: 0)
+        }
+        for profile in formats {
             guard var fitted = receiver.fitted(profile) else { continue }
             if let screen, receiver.any_aspect == true, let shaped = fitted.shaped(to: screen),
                 receiver.allows(shaped)
@@ -87,6 +99,7 @@ struct StreamProfile: Codable, Equatable {
         var profile = self
         profile.frame = nil
         profile.fullRange = nil
+        profile.chroma444 = nil
         return profile
     }
     /// Pixel size of the picture; `height` alone is the tier.
@@ -115,7 +128,7 @@ struct StreamProfile: Codable, Equatable {
         return profile
     }
     var label: String {
-        "\(frame.map { "\($0.width)×\($0.height)" } ?? "\(height)p")，\(fps) fps，\(hevc ? "HEVC" : "H.264")，\(inter == true ? "低延遲" : "獨立幀")"
+        "\(frame.map { "\($0.width)×\($0.height)" } ?? "\(height)p")，\(fps) fps，\(hevc ? (chroma444 == true ? "HEVC 4:4:4" : "HEVC") : "H.264")，\(inter == true ? "低延遲" : "獨立幀")"
     }
     /// The saved choice in words: the format is decided per stream, HEVC first unless H.264 was
     /// chosen, so a saved 0.14 `inter == false` must not read as independent frames.
@@ -125,7 +138,8 @@ struct StreamProfile: Codable, Equatable {
     var bitrate: Int {
         if inter == true {
             let mbps = height == 2160 ? 48 : height == 1440 ? 26 : 16
-            return mbps * (fps == 60 ? 10 : 7) * (hevc ? 75_000 : 100_000)
+            // 4:4:4 carries twice the chroma samples of 4:2:0; a quarter more keeps text edges clean.
+            return mbps * (fps == 60 ? 10 : 7) * (hevc ? 75_000 : 100_000) * (chroma444 == true ? 5 : 4) / 4
         }
         let base = height == 2160 ? 144 : height == 1440 ? 80 : 48
         return base * (fps == 60 ? 15 : 10) * (hevc ? 75_000 : 100_000)
@@ -152,7 +166,8 @@ struct PeerVideoCapabilities: Codable, Equatable {
             && width * height <= 3840 * 2160
     }
     static func codec(_ profile: StreamProfile) -> String {
-        profile.inter == true ? (profile.hevc ? "hevc_inter" : "h264_inter") : "h264_intra"
+        profile.inter == true
+            ? (profile.hevc ? (profile.chroma444 == true ? "hevc_444" : "hevc_inter") : "h264_inter") : "h264_intra"
     }
     func allows(_ profile: StreamProfile) -> Bool {
         codecs.contains(Self.codec(profile)) && profile.width <= max_width && profile.pixelHeight <= max_height
@@ -329,6 +344,13 @@ struct QualitySettings: View {
                             get: { stream.profile.hiDPI == true }, set: { stream.profile.hiDPI = $0 ? true : nil })
                     ).disabled(stream.profile.height < 1440)
                     Hint("1440p 與 4K 可用，文字維持一般大小。")
+                    Toggle(
+                        "文字銳利（HEVC 4:4:4）",
+                        isOn: Binding(
+                            get: { stream.profile.sharpText == true },
+                            set: { stream.profile.sharpText = $0 ? true : nil })
+                    ).disabled(stream.profile.inter == true && !stream.profile.hevc)
+                    Hint("有線連線且對方支援時使用，位元率約多四分之一；不支援時自動改用一般 HEVC。")
                     Toggle("依延遲與丟幀調整位元率", isOn: $stream.profile.adaptive)
                     Hint("只會使用對方能接收的格式。自動模式會在 HEVC 無法啟動時改用 H.264。")
                 }.padding(8)

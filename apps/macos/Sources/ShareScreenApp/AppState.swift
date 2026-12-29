@@ -406,7 +406,8 @@ final class AppState: ObservableObject {
     static func liveQuality(wireless: Bool, rtt: Double?, profile: StreamProfile) -> String {
         var parts = [wireless ? "Wi-Fi" : "有線"]
         if let rtt { parts.append(rtt < 1 ? "<1 ms" : "\(Int(rtt.rounded())) ms") }
-        parts.append("\(profile.pixelHeight)p\(profile.fps) \(profile.hevc ? "HEVC" : "H.264")")
+        parts.append(
+            "\(profile.pixelHeight)p\(profile.fps) \(profile.hevc ? (profile.chroma444 == true ? "HEVC 4:4:4" : "HEVC") : "H.264")")
         return parts.joined(separator: "，")
     }
     /// The connected session runs over Wi-Fi on this Mac or on the other computer.

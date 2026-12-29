@@ -246,4 +246,27 @@ extension QualityTests {
         XCTAssertEqual(StreamProfile.macReceiver.choiceLabel, "1080p，30 fps，H.264")
         XCTAssertEqual(legacy.label, "1080p，30 fps，H.264，獨立幀", "a running stream keeps its exact format")
     }
+    func testSharpTextLeadsOnlyOnAWiredLinkToAReceiverThatTakes444() {
+        var sharp = StreamProfile(height: 1080, fps: 60, hevc: true, adaptive: true, inter: true)
+        sharp.sharpText = true
+        var receiver = PeerVideoCapabilities(
+            codecs: ["h264_intra", "h264_inter", "hevc_inter", "hevc_444"], max_width: 3840, max_height: 2160,
+            max_fps: 60, color_ranges: ["studio"])
+        let wired = sharp.candidates(receiver: receiver, wired: true)
+        XCTAssertEqual(wired.first?.chroma444, true)
+        XCTAssertEqual(wired.first?.label, "1080p，60 fps，HEVC 4:4:4，低延遲")
+        XCTAssertNil(wired.dropFirst().first?.chroma444, "plain HEVC follows as the fallback")
+        XCTAssertGreaterThan(wired[0].bitrate, wired[1].bitrate)
+        XCTAssertFalse(sharp.candidates(receiver: receiver, wired: false).contains { $0.chroma444 == true })
+        sharp.sharpText = nil
+        XCTAssertFalse(sharp.candidates(receiver: receiver, wired: true).contains { $0.chroma444 == true })
+        sharp.sharpText = true
+        receiver.codecs.removeAll { $0 == "hevc_444" }
+        XCTAssertFalse(sharp.candidates(receiver: receiver, wired: true).contains { $0.chroma444 == true })
+        // Never saved: the next stream decides again.
+        XCTAssertNil(wired[0].normalized.chroma444)
+        XCTAssertEqual(wired[0].normalized.sharpText, true)
+        XCTAssertEqual(DisplayStreamEngine.sharpFormat(fullRange: true), kCVPixelFormatType_444YpCbCr8BiPlanarFullRange)
+    }
 }
+

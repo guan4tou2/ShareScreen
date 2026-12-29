@@ -81,6 +81,20 @@ pub trait VideoBackend: Send + Sync + 'static {
         }
         self.prepare_profile(monitor, profile)
     }
+    /// Like `prepare_stream`, for an HEVC 4:4:4 picture when `chroma444` (0.15). Only a
+    /// receiver that declares `hevc_444` is asked for it.
+    fn prepare_picture(
+        &self,
+        monitor: &MonitorInfo,
+        profile: Profile,
+        full_range: bool,
+        chroma444: bool,
+    ) -> Result<(), String> {
+        if chroma444 {
+            return Err("4:4:4 video unsupported".into());
+        }
+        self.prepare_stream(monitor, profile, full_range)
+    }
     fn prepare(&self, monitor: &MonitorInfo) -> Result<(), String>;
     fn accepts_next(&self) -> bool {
         true
@@ -479,6 +493,14 @@ pub fn prepare_profile(
 ) -> Result<u64, Error> {
     prepare_mode(inner, monitor, profile, false)
 }
+/// The `VideoCapabilities` name of a stream; 4:4:4 is an ordered HEVC stream.
+pub fn picture_codec(profile: Profile, inter: bool, chroma444: bool) -> &'static str {
+    if chroma444 && inter && profile.3 {
+        sharescreen_protocol::frames::VIDEO_HEVC_444
+    } else {
+        codec_name(profile, inter)
+    }
+}
 /// The `VideoCapabilities` name of a stream with this profile and frame mode.
 pub fn codec_name(profile: Profile, inter: bool) -> &'static str {
     use sharescreen_protocol::frames::*;
@@ -522,6 +544,37 @@ pub fn prepare_stream(
     inter: bool,
     full_range: bool,
 ) -> Result<u64, Error> {
+    prepare_picture(inner, monitor, profile, inter, full_range, false)
+}
+/// Also `chroma444`: an ordered HEVC 4:4:4 picture, only for a peer that declared `hevc_444`.
+pub fn prepare_picture(
+    inner: &Arc<SessionInner>,
+    monitor: String,
+    profile: Profile,
+    inter: bool,
+    full_range: bool,
+    chroma444: bool,
+) -> Result<u64, Error> {
+    if chroma444 && !(inter && profile.3) {
+        return Err(Error::State("4:4:4 requires ordered HEVC".into()));
+    }
+    if chroma444
+        && !inner
+            .peer_video_caps
+            .read()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|c| {
+                c.allows(
+                    sharescreen_protocol::frames::VIDEO_HEVC_444,
+                    profile.0,
+                    profile.1,
+                    profile.2,
+                )
+            })
+    {
+        return Err(Error::State("peer cannot receive 4:4:4 video".into()));
+    }
     if inter && profile == JPEG {
         return Err(Error::State("JPEG requires independent frames".into()));
     }
@@ -568,6 +621,7 @@ pub fn prepare_stream(
         stream_id: id,
         monitor,
         color_range: full_range.then(|| sharescreen_protocol::frames::RANGE_FULL.to_string()),
+        chroma: chroma444.then(|| sharescreen_protocol::frames::CHROMA_444.to_string()),
     })?;
     Ok(id)
 }
@@ -580,6 +634,7 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
             monitor,
             profile,
             color_range,
+            chroma,
         } if !client => {
             let Some(backend) = &inner.video.backend else {
                 return Err("video receiver unsupported".into());
@@ -602,10 +657,18 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
                 }
                 Some(_) => return Err("stream color range unsupported".into()),
             };
+            let chroma444 = match chroma.as_deref() {
+                None => false,
+                Some(sharescreen_protocol::frames::CHROMA_444) => true,
+                Some(_) => return Err("stream chroma unsupported".into()),
+            };
             // This receiver judges by what it decodes, not by the sender's release.
-            if !backend
-                .capabilities()
-                .allows(codec_name(spec, inter), spec.0, spec.1, spec.2)
+            if !backend.capabilities().allows(
+                picture_codec(spec, inter, chroma444),
+                spec.0,
+                spec.1,
+                spec.2,
+            ) || chroma444 && !(inter && spec.3)
             {
                 return Err("stream format unsupported".into());
             }
@@ -616,7 +679,7 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
                 return Err("codec mismatch".into());
             }
             inner.video.begin_profile(monitor, stream_id, spec)?;
-            if let Err(e) = backend.prepare_stream(&info, spec, full_range) {
+            if let Err(e) = backend.prepare_picture(&info, spec, full_range, chroma444) {
                 return stream_error(inner, stream_id, e);
             }
             let token = grant();

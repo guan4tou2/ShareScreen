@@ -75,7 +75,7 @@ Capabilities.fullscreen_receiver + codecs.h264 表示支援 M3；monitors 可帶
 
 0.15 起，影像接收端在 Capabilities 加上 `video`，宣告自己能解碼的格式：`codecs`（`jpeg`、`h264_intra`、`h264_inter`、`hevc_inter`、`hevc_444`）、`max_width`、`max_height`、`max_fps` 與 `color_ranges`（`studio`、`full`）。送出端只選接收端宣告的格式與上限，不再要求兩端版本相同；接收端收到 StreamPrepare 時也依自己宣告的能力再檢查一次，不支援就以錯誤拒絕。舊版接收端沒有這個欄位，送出端依版本推導：同版本沿用 0.14 的全部格式（Windows：獨立幀與低延遲 H.264、HEVC，最高 4K60；Mac：JPEG 與 1080p30 低延遲 H.264）；不同版本只用 0.14 本來就不檢查版本的格式（Windows：獨立幀 H.264；Mac：JPEG）。舊版接收端收到低延遲串流仍以 `stream version mismatch` 明確拒絕。
 
-`video.any_aspect`（0.15，預設 false，false 時不送出）表示接收端接受三種 16:9 尺寸以外的畫面：寬為 16 的倍數、高為 8 的倍數、兩邊介於 480 至 4096、像素數不超過 3840×2160。送出端只在接收端宣告時才依對方螢幕比例改變尺寸，否則維持 16:9。StreamPrepare 可帶 `color_range`（0.15）：`full` 表示 0–255；省略或 `studio` 表示 16–235。送出端只在接收端的 `color_ranges` 含 `full` 時才送 `full`；接收端未宣告卻收到 `full`，或收到未知值，都以錯誤拒絕。
+`video.any_aspect`（0.15，預設 false，false 時不送出）表示接收端接受三種 16:9 尺寸以外的畫面：寬為 16 的倍數、高為 8 的倍數、兩邊介於 480 至 4096、像素數不超過 3840×2160。送出端只在接收端宣告時才依對方螢幕比例改變尺寸，否則維持 16:9。StreamPrepare 可帶 `color_range`（0.15）：`full` 表示 0–255；省略或 `studio` 表示 16–235。送出端只在接收端的 `color_ranges` 含 `full` 時才送 `full`；接收端未宣告卻收到 `full`，或收到未知值，都以錯誤拒絕。StreamPrepare 也可帶 `chroma`（0.15）：`444` 表示低延遲 HEVC 4:4:4；省略表示 4:2:0。送出端只在接收端的 `codecs` 含 `hevc_444`、而且串流是低延遲 HEVC 時才送 `444`；接收端未宣告、不是低延遲 HEVC，或收到未知值，都以錯誤拒絕。舊版接收端不宣告 `hevc_444`，因此不會收到這個欄位。
 
 控制訊息：stream-prepare(stream_id,monitor)、stream-ready(stream_id,grant[,cursor_overlay])、stream-presented(stream_id,frame_id)、stream-commit、stream-committed、stream-stop、stream-stopped、stream-failed(stream_id,reason)。所有 Envelope session_id／generation 仍為控制 nonce；stream_id 為每次交易獨立非零 random ID。Late/cancelled ACK 忽略，不能復活交易；有效交易在首幀繪製前不得 commit。
 

@@ -37,6 +37,8 @@ struct Receiver {
     declared: Option<sharescreen_protocol::VideoCapabilities>,
     /// The last stream asked for a 0–255 picture.
     full_range: AtomicBool,
+    /// The last stream asked for a 4:4:4 picture.
+    chroma444: AtomicBool,
 }
 impl VideoBackend for Receiver {
     fn capabilities(&self) -> sharescreen_protocol::VideoCapabilities {
@@ -71,6 +73,16 @@ impl VideoBackend for Receiver {
     ) -> Result<(), String> {
         self.full_range.store(full_range, Ordering::SeqCst);
         self.prepare_profile(m, p)
+    }
+    fn prepare_picture(
+        &self,
+        m: &MonitorInfo,
+        p: sharescreen_session::video::Profile,
+        full_range: bool,
+        chroma444: bool,
+    ) -> Result<(), String> {
+        self.chroma444.store(chroma444, Ordering::SeqCst);
+        self.prepare_stream(m, p, full_range)
     }
     fn prepare(&self, m: &MonitorInfo) -> Result<(), String> {
         *self.prepared.lock().unwrap() = Some(m.id.clone());
@@ -354,6 +366,7 @@ async fn video_grant_is_bound_to_control_peer_nonce_and_single_use() {
                 stream_id: 42,
                 monitor: ID2.into(),
                 color_range: None,
+                chroma: None,
             },
         )
         .unwrap(),
@@ -541,6 +554,7 @@ async fn invalid_target_geometry_never_opens_a_receiver() {
                 stream_id: 123,
                 monitor: target.into(),
                 color_range: None,
+                chroma: None,
             })
             .unwrap();
         tokio::time::timeout(Duration::from_secs(3), async {
@@ -1004,6 +1018,105 @@ async fn a_16_by_10_screen_gets_its_own_size_in_full_range() {
     .await
     .expect("the receiver prepares the 16:10 stream");
     assert!(receiver.full_range.load(Ordering::SeqCst));
+    tx.send(true).unwrap();
+    let _ = task.await;
+}
+
+/// HEVC 4:4:4 goes only to a receiver that declared `hevc_444`, only as ordered HEVC, and the
+/// receiver is told to expect 4:4:4.
+#[tokio::test]
+async fn a_receiver_that_declared_444_gets_a_444_stream() {
+    use sharescreen_protocol::frames::{RANGE_STUDIO, VIDEO_HEVC_444, VIDEO_HEVC_INTER};
+    let declared = sharescreen_protocol::VideoCapabilities::new(
+        &[VIDEO_HEVC_INTER, VIDEO_HEVC_444],
+        (3840, 2160, 60),
+        &[RANGE_STUDIO],
+    );
+    let receiver = Arc::new(Receiver {
+        declared: Some(declared),
+        ordered: true,
+        requested: Some((1920, 1080, 60, true)),
+        ..Default::default()
+    });
+    let mac = setup_identity("sharp-mac");
+    let win = setup_identity("sharp-win");
+    trust_peer(&win, &mac);
+    let limits = default_limits();
+    let server = AgentServer {
+        identity: win.identity.clone(),
+        trust: Arc::new(TrustStore::open(&win.dir).unwrap()),
+        backend: Arc::new(RecorderBackend::new(default_monitors())),
+        monitors: vec![monitor(ID2, "Dell", 0, 0, 1920, 1080, 100)],
+        limits: limits.clone(),
+        video: Some(receiver.clone()),
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn(async move {
+        let _ = server.run_at(listener, rx).await;
+    });
+    let session = connect_client(&mac, &win.fp_hex, &address, limits).unwrap();
+    wait_state(&session, "connected", Duration::from_secs(5))
+        .await
+        .unwrap();
+    use sharescreen_session::video::prepare_picture;
+    // H.264 or independent frames cannot carry 4:4:4.
+    assert!(prepare_picture(
+        &session,
+        ID2.into(),
+        (1920, 1080, 60, false),
+        true,
+        false,
+        true
+    )
+    .is_err());
+    assert!(prepare_picture(
+        &session,
+        ID2.into(),
+        (1920, 1080, 60, true),
+        false,
+        false,
+        true
+    )
+    .is_err());
+    // Without "hevc_444" in the declaration the controller refuses before sending anything.
+    let saved = session.peer_video_caps.read().unwrap().clone();
+    session
+        .peer_video_caps
+        .write()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .codecs
+        .retain(|c| c != VIDEO_HEVC_444);
+    assert!(prepare_picture(
+        &session,
+        ID2.into(),
+        (1920, 1080, 60, true),
+        true,
+        false,
+        true
+    )
+    .is_err());
+    *session.peer_video_caps.write().unwrap() = saved;
+    prepare_picture(
+        &session,
+        ID2.into(),
+        (1920, 1080, 60, true),
+        true,
+        false,
+        true,
+    )
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while receiver.prepared.lock().unwrap().is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the receiver prepares the 4:4:4 stream");
+    assert!(receiver.chroma444.load(Ordering::SeqCst));
     tx.send(true).unwrap();
     let _ = task.await;
 }

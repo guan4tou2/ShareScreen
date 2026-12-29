@@ -73,7 +73,9 @@ extension AppState {
                     receiver: peerVideoCaps,
                     screen: remoteMonitors.first(where: { $0.id == receiverMonitor }).map {
                         CGSize(width: Double($0.width), height: Double($0.height))
-                    })
+                    },
+                    // Sharp text needs a link known to be wired: 4:4:4 needs a quarter more bit rate.
+                    wired: networkSnapshot != nil && !wirelessRoute)
             retryLocalEncoder = false
         }
         let profile = codecFallbacks.isEmpty ? displayStream.profile : codecFallbacks.removeFirst()

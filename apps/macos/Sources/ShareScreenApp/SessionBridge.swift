@@ -243,7 +243,8 @@ final class SessionBridge {
                 string(
                     ss_prepare_profile(
                         handle, $0, UInt32(profile.width), UInt32(profile.pixelHeight), UInt32(profile.fps),
-                        (profile.hevc ? 1 : 0) | (profile.inter == true ? 2 : 0) | (profile.fullRange == true ? 4 : 0)))
+                        (profile.hevc ? 1 : 0) | (profile.inter == true ? 2 : 0) | (profile.fullRange == true ? 4 : 0)
+                            | (profile.chroma444 == true ? 8 : 0)))
             })
         return reply["ok"] as? Bool == true ? (reply["stream_id"] as? NSNumber)?.uint64Value : nil
     }

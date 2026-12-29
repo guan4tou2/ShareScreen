@@ -66,6 +66,10 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     private var submitted: UInt64 = 0
     // Accessed on the serial capture queue. Retain at most one surface.
     private var tail: (buffer: CVPixelBuffer, time: CMTime)?
+    /// 4:4:4 (0.15): the capture is BGRA and this turns it into 4:4:4 YCbCr for the encoder,
+    /// which encodes HEVC RExt 4:4:4 from such input. Encoders given BGRA pick 4:2:0.
+    private var sharpTransfer: VTPixelTransferSession?
+    private var sharpPool: CVPixelBufferPool?
     private var captureRevision: UInt64 = 0
     private var lastPTS = CMTime.invalid
     private var epoch: UInt = 1
@@ -209,8 +213,11 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         config.minimumFrameInterval = profile.fps == 60 ? .zero : CMTime(value: 1, timescale: Int32(profile.fps))
         // 0–255 keeps the darkest and brightest text steps a 16–235 picture merges.
         config.pixelFormat =
-            profile.fullRange == true
-            ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            profile.chroma444 == true
+            ? kCVPixelFormatType_32BGRA
+            : profile.fullRange == true
+                ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        if profile.chroma444 == true { try makeSharpTransfer() }
         config.colorMatrix = kCVImageBufferYCbCrMatrix_ITU_R_709_2
         config.queueDepth = profile.fps == 60 ? 5 : 3
         config.showsCursor = capturesCursor
@@ -220,7 +227,8 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         // where the encoder refuses; H.264 has always had it.
         var session: VTCompressionSession?
         var result: OSStatus = -1
-        for lowLatency in [true, false] {
+        // Low-latency rate control makes the encoder emit 4:2:0 even from 4:4:4 input.
+        for lowLatency in profile.chroma444 == true ? [false] : [true, false] {
             result = VTCompressionSessionCreate(
                 allocator: kCFAllocatorDefault, width: Int32(profile.width), height: Int32(profile.pixelHeight),
                 codecType: profile.hevc ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264,
@@ -246,11 +254,17 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             (kVTCompressionPropertyKey_ColorPrimaries, kCMFormatDescriptionColorPrimaries_ITU_R_709_2 as CFTypeRef),
             (kVTCompressionPropertyKey_TransferFunction, kCMFormatDescriptionTransferFunction_ITU_R_709_2 as CFTypeRef),
             (kVTCompressionPropertyKey_YCbCrMatrix, kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2 as CFTypeRef),
-            (
-                kVTCompressionPropertyKey_ProfileLevel,
-                (profile.hevc ? kVTProfileLevel_HEVC_Main_AutoLevel : kVTProfileLevel_H264_High_AutoLevel) as CFTypeRef
-            ),
-        ] {
+        ]
+            + (profile.chroma444 == true
+                ? []
+                : [
+                    (
+                        kVTCompressionPropertyKey_ProfileLevel,
+                        (profile.hevc ? kVTProfileLevel_HEVC_Main_AutoLevel : kVTProfileLevel_H264_High_AutoLevel)
+                            as CFTypeRef
+                    )
+                ])
+        {
             guard VTSessionSetProperty(session, key: key, value: value) == noErr else {
                 throw StreamError.message("無法設定視訊編碼參數")
             }
@@ -352,6 +366,9 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             lastPTS = .invalid
             if let encoder { VTCompressionSessionInvalidate(encoder) }
             encoder = nil
+            if let sharpTransfer { VTPixelTransferSessionInvalidate(sharpTransfer) }
+            sharpTransfer = nil
+            sharpPool = nil
         }
         writable = nil
         refreshRequested = nil
@@ -386,6 +403,10 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.unlock()
         guard enabled else { return }
         let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        guard let buffer = sharpTransfer == nil ? buffer : sharpPicture(buffer) else {
+            fail("無法把畫面轉成 4:4:4", source: stream)
+            return
+        }
         captureRevision &+= 1
         let revision = captureRevision
         if profile.inter == true { tail = (buffer, time) }
@@ -440,6 +461,55 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         return result == noErr
     }
+    private func makeSharpTransfer() throws {
+        var transfer: VTPixelTransferSession?
+        guard VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &transfer) == noErr,
+            let transfer
+        else { throw StreamError.message("無法建立 4:4:4 轉換") }
+        for (key, value) in [
+            (kVTPixelTransferPropertyKey_DestinationYCbCrMatrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2),
+            (kVTPixelTransferPropertyKey_DestinationColorPrimaries, kCVImageBufferColorPrimaries_ITU_R_709_2),
+            (kVTPixelTransferPropertyKey_DestinationTransferFunction, kCVImageBufferTransferFunction_ITU_R_709_2),
+        ] {
+            _ = VTSessionSetProperty(transfer, key: key, value: value)
+        }
+        var pool: CVPixelBufferPool?
+        let attributes: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: Self.sharpFormat(fullRange: profile.fullRange == true),
+            kCVPixelBufferWidthKey: profile.width, kCVPixelBufferHeightKey: profile.pixelHeight,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+        ]
+        guard CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool) == kCVReturnSuccess, let pool
+        else {
+            VTPixelTransferSessionInvalidate(transfer)
+            throw StreamError.message("無法建立 4:4:4 轉換")
+        }
+        queue.sync {
+            sharpTransfer = transfer
+            sharpPool = pool
+        }
+    }
+    /// chroma_format_idc from an HEVC format description: 1 is 4:2:0, 3 is 4:4:4.
+    static func chromaFormat(_ format: CMFormatDescription) -> Int? {
+        guard
+            let atoms = CMFormatDescriptionGetExtension(
+                format, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any],
+            let record = atoms["hvcC"] as? Data, record.count > 16
+        else { return nil }
+        return Int(record[record.startIndex + 16] & 3)
+    }
+    static func sharpFormat(fullRange: Bool) -> OSType {
+        fullRange ? kCVPixelFormatType_444YpCbCr8BiPlanarFullRange : kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange
+    }
+    /// The captured BGRA picture in 4:4:4 YCbCr, on the capture queue.
+    private func sharpPicture(_ source: CVPixelBuffer) -> CVPixelBuffer? {
+        guard let sharpTransfer, let sharpPool else { return nil }
+        var target: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, sharpPool, &target) == kCVReturnSuccess, let target,
+            VTPixelTransferSessionTransferImage(sharpTransfer, from: source, to: target) == noErr
+        else { return nil }
+        return target
+    }
     static func monotonicTime(_ time: CMTime, after previous: CMTime, fps: Int) -> CMTime {
         guard previous.isValid && time <= previous else { return time }
         return CMTimeAdd(previous, CMTime(value: 1, timescale: Int32(fps)))
@@ -448,6 +518,11 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let format = CMSampleBufferGetFormatDescription(sample), let buffer = CMSampleBufferGetDataBuffer(sample)
         else {
             fail("編碼影格缺少資料", generation: generation)
+            return
+        }
+        // The receiver was told 4:4:4; a 4:2:0 picture must not reach it under that label.
+        if profile.chroma444 == true && Self.chromaFormat(format) != 3 {
+            fail("編碼器沒有輸出 4:4:4，改用一般 HEVC", generation: generation)
             return
         }
         var annex = Data()

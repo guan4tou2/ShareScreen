@@ -30,7 +30,7 @@ static uint64_t perf_us() {
     return (uint64_t)now.QuadPart/frequency*1000000 + (uint64_t)now.QuadPart%frequency*1000000/frequency;
 }
 struct Receiver {
-    UINT sw,sh,fps; bool hevc,full_range; LONGLONG frameDuration;
+    UINT sw,sh,fps; bool hevc,full_range,chroma444,ayuv; LONGLONG frameDuration;
     volatile LONG refs,closed,stopping;
     volatile LONG gpu_fallback;
     // A new decoder shows a picture only from the next key frame. Set when the decoder is
@@ -148,22 +148,28 @@ static void release(Receiver *r) {
         free(r);
     }
 }
+// NV12, or (0.15) packed AYUV for a 4:4:4 stream: the system HEVC decoder offers only AYUV
+// after a 4:4:4 stream's format change, in software and with D3D11 alike.
 static HRESULT configure_output(Receiver *r) {
     for(DWORD i=0;i<64;i++) {
         IMFMediaType *type=nullptr;HRESULT hr=r->decoder->GetOutputAvailableType(0,i,&type);if(FAILED(hr))return hr;
         GUID sub={};type->GetGUID(MF_MT_SUBTYPE,&sub);
-        if(sub==MFVideoFormat_NV12) {
+        const bool ayuv=r->chroma444&&sub==MFVideoFormat_AYUV;
+        if(sub==MFVideoFormat_NV12||ayuv) {
             UINT64 size=0;hr=type->GetUINT64(MF_MT_FRAME_SIZE,&size);
             UINT32 w=(UINT32)(size>>32),h=(UINT32)size;
-            if(FAILED(hr)||w!=r->sw||h<r->sh||h>r->sh+63||(h%2)){type->Release();return E_INVALIDARG;}
+            if(FAILED(hr)||w!=r->sw||h<r->sh||h>r->sh+63||(!ayuv&&(h%2))){type->Release();return E_INVALIDARG;}
             hr=r->decoder->SetOutputType(0,type,0);
-            UINT32 pitch=w;type->GetUINT32(MF_MT_DEFAULT_STRIDE,&pitch);
+            const UINT32 bytes=ayuv?4:1;
+            UINT32 pitch=w*bytes;type->GetUINT32(MF_MT_DEFAULT_STRIDE,&pitch);
             type->Release();if(FAILED(hr))return hr;
-            if(!r->gpu_decode&&(pitch<w||pitch>4096))return E_INVALIDARG;
-            r->output_w=w;r->output_h=h;r->pitch=pitch;return S_OK;
+            if(!r->gpu_decode&&(pitch<w*bytes||pitch>4096*bytes))return E_INVALIDARG;
+            r->output_w=w;r->output_h=h;r->pitch=pitch;r->ayuv=ayuv;return S_OK;
         }type->Release();
     }return E_FAIL;
 }
+// Bytes of one decoded picture in system memory.
+static size_t picture_bytes(const Receiver *r){return r->ayuv?(size_t)r->pitch*r->output_h:(size_t)r->pitch*r->output_h*3/2;}
 static HRESULT initialize(Receiver *r,IMFDXGIDeviceManager *manager=nullptr) {
     HRESULT hr=E_FAIL;
     if(r->hevc){
@@ -228,10 +234,16 @@ static HRESULT convert(Receiver *r,IMFSample *sample,uint64_t frame_id) {
     IMFMediaBuffer *buffer=nullptr;HRESULT hr=sample->ConvertToContiguousBuffer(&buffer);if(FAILED(hr))return hr;
     BYTE *data=nullptr;DWORD length=0,max=0;hr=buffer->Lock(&data,&max,&length);
     if(FAILED(hr)){buffer->Release();return hr;}
-    const size_t need=(size_t)r->pitch*r->output_h*3/2;
+    const size_t need=picture_bytes(r);
     if(length<need){buffer->Unlock();buffer->Release();return E_INVALIDARG;}
     uint8_t *rgb=(uint8_t*)malloc(r->sw*r->sh*4);if(!rgb){buffer->Unlock();buffer->Release();return E_OUTOFMEMORY;}
-    for(uint32_t y=0;y<r->sh;y++) for(uint32_t x=0;x<r->sw;x++) {
+    if(r->ayuv) {
+        // Media Foundation AYUV: V, U, Y, A in each 4-byte pixel.
+        for(uint32_t y=0;y<r->sh;y++) for(uint32_t x=0;x<r->sw;x++) {
+            const BYTE *p=data+(size_t)y*r->pitch+(size_t)x*4;
+            sharescreen::yuv_to_bgra(p[2],p[1],p[0],r->full_range,rgb+((size_t)y*r->sw+x)*4);
+        }
+    } else for(uint32_t y=0;y<r->sh;y++) for(uint32_t x=0;x<r->sw;x++) {
         const BYTE *uv=data+(size_t)r->pitch*r->output_h+(size_t)(y/2)*r->pitch+(x&~1u);
         sharescreen::yuv_to_bgra(data[(size_t)y*r->pitch+x],uv[0],uv[1],r->full_range,rgb+((size_t)y*r->sw+x)*4);
     }
@@ -265,8 +277,8 @@ static HRESULT decode(Receiver *r,const uint8_t *data,size_t length,uint64_t id)
         if(!provides) {
             hr=MFCreateSample(&output);if(FAILED(hr))return hr;
             IMFMediaBuffer *outBuffer=nullptr;
-            DWORD size=info.cbSize;if(size<r->pitch*r->output_h*3/2)size=r->pitch*r->output_h*3/2;
-            if(size>16*1024*1024){output->Release();return E_INVALIDARG;}
+            DWORD size=info.cbSize;if(size<picture_bytes(r))size=(DWORD)picture_bytes(r);
+            if(size>64*1024*1024){output->Release();return E_INVALIDARG;}
             hr=MFCreateAlignedMemoryBuffer(size,info.cbAlignment,&outBuffer);
             if(SUCCEEDED(hr)){hr=output->AddBuffer(outBuffer);outBuffer->Release();}
             if(FAILED(hr)){output->Release();return hr;}
@@ -557,11 +569,11 @@ static DWORD WINAPI worker(void *data) {
     if(joined&&r->decoder)r->decoder->Release();
     if(joined&&SUCCEEDED(start))MFShutdown();if(SUCCEEDED(com))CoUninitialize();SetEvent(r->done);release(r);return 0;
 }
-extern "C" void *ss_receiver_open(int x,int y,int width,int height,UINT sw,UINT sh,UINT fps,int hevc,int full_range,char *error,size_t capacity) {
+extern "C" void *ss_receiver_open(int x,int y,int width,int height,UINT sw,UINT sh,UINT fps,int hevc,int full_range,int chroma444,char *error,size_t capacity) {
     if(!sharescreen::receivable_size(sw,sh)||(fps!=30&&fps!=60)){snprintf(error,capacity,"Unsupported stream size");return nullptr;}
     if(!sharescreen::backing_store_fits(width,height)||x>INT_MAX-width||y>INT_MAX-height){snprintf(error,capacity,"Invalid receiver target geometry or backing-store size");return nullptr;}
     Receiver *r=(Receiver*)calloc(1,sizeof(Receiver));if(!r)return nullptr;
-    r->sw=sw;r->sh=sh;r->fps=fps;r->frameDuration=10000000/fps;r->hevc=hevc!=0;r->full_range=full_range!=0;
+    r->sw=sw;r->sh=sh;r->fps=fps;r->frameDuration=10000000/fps;r->hevc=hevc!=0;r->full_range=full_range!=0;r->chroma444=hevc!=0&&chroma444!=0;
     r->perf_start=GetTickCount64();r->client_width=width;r->client_height=height;
     r->refs=2;r->ready=CreateEventW(nullptr,TRUE,FALSE,nullptr);r->done=CreateEventW(nullptr,TRUE,FALSE,nullptr);
     r->packet=CreateEventW(nullptr,FALSE,FALSE,nullptr);

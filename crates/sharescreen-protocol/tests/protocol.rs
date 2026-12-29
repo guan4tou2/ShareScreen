@@ -651,8 +651,24 @@ fn stream_prepare_color_range_is_optional() {
         stream_id: 1,
         monitor: "m".into(),
         color_range: Some("full".into()),
+        chroma: None,
     };
-    assert!(serde_json::to_string(&full)
-        .unwrap()
-        .contains(r#""color_range":"full""#));
+    let text = serde_json::to_string(&full).unwrap();
+    assert!(text.contains(r#""color_range":"full""#));
+    // 4:2:0 streams send no chroma field, so older receivers see the message they know.
+    assert!(!text.contains("chroma"));
+    let sharp = ControlMsg::StreamPrepare {
+        inter: true,
+        profile: None,
+        stream_id: 1,
+        monitor: "m".into(),
+        color_range: None,
+        chroma: Some(CHROMA_444.into()),
+    };
+    let text = serde_json::to_string(&sharp).unwrap();
+    assert!(text.contains(r#""chroma":"444""#));
+    assert!(matches!(
+        serde_json::from_str::<ControlMsg>(&text).unwrap(),
+        ControlMsg::StreamPrepare { chroma: Some(c), .. } if c == CHROMA_444
+    ));
 }

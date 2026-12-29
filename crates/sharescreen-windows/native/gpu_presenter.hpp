@@ -164,7 +164,8 @@ class GpuPresenter {
             FAILED(hr = dxgi->GetResource(IID_PPV_ARGS(&texture))) || FAILED(hr = dxgi->GetSubresourceIndex(&index))) return hr;
         D3D11_TEXTURE2D_DESC desc{};
         texture->GetDesc(&desc);
-        if (desc.Format != DXGI_FORMAT_NV12 || desc.Width != sourceWidth || desc.Height < sourceHeight || desc.Height > sourceHeight+63 ||
+        // NV12, or AYUV for a 4:4:4 stream; the video processor scales and converts both.
+        if ((desc.Format != DXGI_FORMAT_NV12 && desc.Format != DXGI_FORMAT_AYUV) || desc.Width != sourceWidth || desc.Height < sourceHeight || desc.Height > sourceHeight+63 ||
             desc.MipLevels != 1 || index >= desc.ArraySize) return E_INVALIDARG;
         if (FAILED(hr = configure(window, w, h, desc.Height))) return hr;
         D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC view{};

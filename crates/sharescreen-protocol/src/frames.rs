@@ -168,6 +168,10 @@ pub enum ControlMsg {
         /// `full` in their Capabilities; absent means 16–235.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         color_range: Option<String>,
+        /// `444` for an HEVC 4:4:4 picture (0.15). Sent only to receivers that declared
+        /// `hevc_444`; absent means 4:2:0.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chroma: Option<String>,
     },
     StreamReady {
         inter: bool,
@@ -413,6 +417,8 @@ pub const VIDEO_HEVC_444: &str = "hevc_444";
 /// Color ranges: 16–235 and 0–255.
 pub const RANGE_STUDIO: &str = "studio";
 pub const RANGE_FULL: &str = "full";
+/// `StreamPrepare.chroma` for a 4:4:4 picture.
+pub const CHROMA_444: &str = "444";
 
 /// What a video receiver can decode and show. A sender picks the best format both support
 /// instead of requiring the same release on both ends.
