@@ -269,4 +269,3 @@ extension QualityTests {
         XCTAssertEqual(DisplayStreamEngine.sharpFormat(fullRange: true), kCVPixelFormatType_444YpCbCr8BiPlanarFullRange)
     }
 }
-

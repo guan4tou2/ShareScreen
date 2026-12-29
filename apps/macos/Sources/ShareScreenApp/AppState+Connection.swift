@@ -295,7 +295,7 @@ extension AppState {
                 streamRequest = nil
                 streamStarting = false
                 resumeWindowsControl = false
-        restartStreamAfterStop = false
+                restartStreamAfterStop = false
                 videoPhase = .off
                 videoMessage = WorkspaceUI.windowsMode
                 deniedUntil[attemptedAddress] = Date().addingTimeInterval(30)

@@ -115,4 +115,3 @@ final class DiagnosticKPITests: XCTestCase {
         XCTAssertEqual(offline.map(\.value).prefix(3), ["—", "—", "—"])
     }
 }
-
