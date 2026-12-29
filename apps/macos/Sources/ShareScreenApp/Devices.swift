@@ -164,7 +164,10 @@ struct DevicesTab: View {
                         HStack {
                             Text("這台 Mac 的配對碼").font(.headline)
                             Spacer()
-                            Button(WorkspaceUI.cancelPairing) { host.stop() }
+                            Button(WorkspaceUI.cancelPairing) {
+                                host.stop()
+                                app.resumeStandby()
+                            }
                         }
                         Text("本機位址  " + host.address).textSelection(.enabled)
                         PairingCodeView(host: host)
