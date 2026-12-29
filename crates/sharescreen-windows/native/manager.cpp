@@ -195,7 +195,6 @@ static void change_role(const std::string& command){
     set(notice,"正在釋放目前控制，完成後自動切換。按停止可取消。");
 }
 static HWND check_update;
-static bool checking_update=false;
 static bool workspace_live=false,receive_selected=false,session_busy=false,can_send=false;
 static bool pairForm=false,hasPeers=false,canTransfer=false;
 static HWND roles[2],home_pair,screen_hint,detail_button;
@@ -1153,16 +1152,6 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_TIMER&&wp==2){InvalidateRect(heroView,nullptr,FALSE);return 0;}
     if(msg==WM_TIMER){
         refresh();updateAccessibility();updateAnimation();
-        if(checking_update){
-            auto message=field(call("{\"op\":\"update_result\"}"),"message");
-            if(!message.empty()){
-                checking_update=false;
-                EnableWindow(check_update,TRUE);
-                SetWindowTextW(check_update,WorkspaceUI::checkUpdates);
-                if(MessageBoxW(h,(wide(message)+L"\n要開啟 GitHub 下載頁嗎？").c_str(),L"ShareScreen",MB_YESNO|MB_DEFBUTTON2)==IDYES)
-                    ShellExecuteW(h,L"open",L"https://github.com/guan4tou2/ShareScreen/releases",nullptr,nullptr,SW_SHOWNORMAL);
-            }
-        }
         return 0;
     }
     if(msg==WM_APP+1){if(lp==WM_LBUTTONDBLCLK||lp==WM_LBUTTONUP){ShowWindow(h,SW_RESTORE);SetForegroundWindow(h);}if(lp==WM_RBUTTONUP){POINT p;GetCursorPos(&p);auto menu=CreatePopupMenu();AppendMenuW(menu,MF_STRING,20,L"開啟 ShareScreen");AppendMenuW(menu,MF_STRING,2,L"停止並釋放輸入");AppendMenuW(menu,MF_STRING,11,L"離開");SetForegroundWindow(h);int selected=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,h,nullptr);DestroyMenu(menu);if(selected==20){ShowWindow(h,SW_RESTORE);SetForegroundWindow(h);}else if(selected)SendMessageW(h,WM_COMMAND,selected,0);}return 0;}
@@ -1248,11 +1237,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             result(call("{\"op\":\"workspace\",\"action\":"+std::to_string(id-33)+",\"token\":"+quote(workspace_token)+"}"));
             return 0;
         }
-        if(!setup&&id==33&&!checking_update){
-            checking_update=true;
-            EnableWindow(check_update,FALSE);
-            SetWindowTextW(check_update,L"檢查中…");
-            call("{\"op\":\"check_update\"}");
+        if(!setup&&id==33){
+            ShellExecuteW(h,L"open",L"https://github.com/guan4tou2/ShareScreen/releases",nullptr,nullptr,SW_SHOWNORMAL);
             return 0;
         }
         if(!setup&&id>=40&&id<45){if(page!=id-40)settingsScroll=0;page=id-40;nextReport=0;apply_view();refresh(true);return 0;}

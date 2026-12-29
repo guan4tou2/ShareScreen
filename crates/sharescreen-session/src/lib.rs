@@ -49,4 +49,3 @@ pub mod pairing;
 pub mod pairing_ffi;
 pub mod peer_update;
 pub mod shared;
-pub mod updates;

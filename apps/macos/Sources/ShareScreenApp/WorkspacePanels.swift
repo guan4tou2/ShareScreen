@@ -102,45 +102,13 @@ struct ScreenMapPreview: View {
     }
 }
 
-struct HardwarePanel: View {
+/// The path the shared connection takes, with a short hint when it runs over Wi-Fi.
+struct LinkPanel: View {
     @ObservedObject var app: AppState
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("線材與連接埠").font(.headline)
-                Spacer()
-                if app.checkingHardware { ProgressView().controlSize(.small) }
-                Button("重新偵測連接") {
-                    app.refreshNetwork()
-                    app.refreshHardware()
-                }.disabled(app.checkingHardware)
-            }
-            Text(app.linkOverview.title).font(.callout).bold()
+        VStack(alignment: .leading, spacing: 6) {
+            Text(app.linkOverview.title).font(.callout)
             Text(app.linkOverview.detail).font(.caption).foregroundStyle(.secondary)
-            if let error = app.hardwareReport.error {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-            } else if app.hardwareReport.observedAt == nil {
-                Text("按重新偵測，可讀取 Mac 的 USB／Thunderbolt 系統連接資訊。").font(.caption)
-            } else if app.hardwareReport.ports.isEmpty {
-                Text("系統未提供可辨識的連接埠或裝置資訊。").font(.caption)
-            }
-            ForEach(app.hardwareReport.ports) { port in
-                HStack(alignment: .top) {
-                    Image(systemName: "cable.connector")
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(port.name).font(.callout)
-                        Text(port.statusLabel + (port.speed.map { "，系統回報：" + $0 } ?? "")).font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                }
-            }
-            if let date = app.hardwareReport.observedAt {
-                Text("上次偵測：\(date.formatted(date:.omitted,time:.shortened))；插拔後請重新偵測。").font(.caption).foregroundStyle(
-                    .secondary)
-            }
-            Text("埠號是系統識別，不能推定機身左／右側。未插線時的最高能力不當成協商速度；線材額定規格與是否僅支援充電，無法只靠外形確認。").font(.caption).foregroundStyle(
-                .secondary)
         }
     }
 }

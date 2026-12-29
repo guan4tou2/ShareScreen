@@ -376,16 +376,7 @@ fn action(value: Value) -> Result<Value, String> {
             .as_str()
             .ok_or_else(|| format!("介面內部錯誤（缺少 {key}），請關閉並重新開啟 ShareScreen。"))
     };
-    static UPDATE: Mutex<Option<String>> = Mutex::new(None);
     match text("op")? {
-        "check_update" => {
-            std::thread::spawn(|| {
-                let result = sharescreen_session::updates::check();
-                *UPDATE.lock().unwrap() = Some(result);
-            });
-            Ok(json!({}))
-        }
-        "update_result" => Ok(json!({"message":UPDATE.lock().unwrap().take()})),
         "workspace" => {
             let token = text("token")?;
             let action = value["action"]

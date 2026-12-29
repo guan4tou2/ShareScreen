@@ -38,7 +38,7 @@
   - [x] Task 0.1：移除舊版 0.11.0 斷線反向鍵鼠（`reverseRequested`）與 `clipboardOnly`／`textSession` 僅剪貼簿模式（已建置驗證，待實機）
   - [x] Task 0.2：合併雙向鍵鼠為單一「共用游標（`sharedPeerInput`）」方案，移除重疊的 `DeskGrant` 邀請視窗與多餘藍邊分支（保留同平台 Mac↔Mac、Win↔Win）（已建置驗證，待實機）
   - [x] Task 0.3：移除 Windows 端排列編輯提議（`layout_editor.hpp`）、手動 `.pem`/64 碼指紋 UI 與前台「H.264 獨立幀」手動選項（已建置驗證，待實機）
-  - [ ] Task 0.4：移除 USB/Thunderbolt 硬體埠掃描（`HardwareConnections`）、手動「傳送剪貼簿 PNG」按鈕、以及 Mac 遠端推送 Windows 更新（`peerUpdate`）
+  - [ ] Task 0.4：移除 USB/Thunderbolt 硬體埠掃描（`HardwareConnections`）、手動「傳送剪貼簿 PNG」按鈕、以及 Mac 遠端推送 Windows 更新（`peerUpdate`）（部分完成：硬體掃描、PNG 按鈕、「檢查更新」直接開 Releases 已建置驗證，待實機；peer_update 移除待使用者決定）
 - [ ] **Phase 1：架構底座與協定解耦**
   - [x] Task 1.1：延伸桌面改為能力協商（移除嚴格版號鎖定）（已建置驗證，待實機）
   - [x] Task 1.2：Mac `AppState` 狀態 Enum 化與子 Store 拆分（已建置驗證，待實機）

@@ -222,7 +222,7 @@ struct ConnectionStatusView: View {
                             ).foregroundStyle(.secondary)
                         }
                     }
-                    Section("線材與連接埠偵測") { HardwarePanel(app: app) }
+                    Section("連線路徑") { LinkPanel(app: app) }
                     Section("螢幕與連接埠") {
                         if app.remoteMonitors.isEmpty { Text("連線後顯示對方螢幕與連接資訊").foregroundStyle(.secondary) }
                         ForEach(app.remoteMonitors) { monitor in
@@ -243,10 +243,7 @@ struct ConnectionStatusView: View {
                     refreshID &+= 1
                 }
             }
-            .onAppear {
-                app.refreshNetwork()
-                app.refreshHardware()
-            }
+            .onAppear { app.refreshNetwork() }
     }
     private func candidateRow(_ candidate: LinkCandidate) -> some View {
         HStack {

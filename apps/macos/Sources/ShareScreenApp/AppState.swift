@@ -94,8 +94,6 @@ final class AppState: ObservableObject {
     /// How far Windows's own mouse moves the shared pointer, per raw mouse count.
     @Published var sharedMouseGain = InputTuning.sharedRecommended
     @Published var checkingLink = false
-    @Published var hardwareReport = HardwareReport()
-    @Published var checkingHardware = false
     /// Updating the Windows app from this Mac, while connected.
     @Published var peerUpdate: PeerUpdate?
     var resumeAfterUnlock = false
@@ -360,17 +358,6 @@ final class AppState: ObservableObject {
         refreshNetwork()
         if NetworkEndpoint(remoteAddress) != nil { connect() }
         findWindows()
-    }
-    func refreshHardware() {
-        guard !checkingHardware else { return }
-        checkingHardware = true
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            let report = HardwareReader.read()
-            DispatchQueue.main.async {
-                self?.hardwareReport = report
-                self?.checkingHardware = false
-            }
-        }
     }
     var linkOverview: LinkOverview {
         LinkOverview.current(connected: connectionState == .connected, snapshot: networkSnapshot, local: localNetwork)

@@ -4,7 +4,7 @@
 
 ## 更新兩台電腦
 
-1. 在 Mac 選單列或 Windows「設定」按「檢查更新」。私人 repo 需要有讀取權的 GitHub 帳號。已安裝 GitHub CLI 並登入的電腦會比較最近 100 筆 Release。Mac 支援 Homebrew 的預設安裝路徑，Windows 支援 GitHub CLI 預設安裝路徑。無 CLI 時選「查看下載頁」並在瀏覽器登入。
+1. 在 Mac 選單列或 Windows「設定」按「檢查更新」，瀏覽器會開啟 Release 頁。私人 repo 需要在瀏覽器登入有讀取權的 GitHub 帳號。0.15 起 App 不再透過 GitHub CLI 查詢版本。
 2. 同一個 Release 上，Mac Apple Silicon 下載 ShareScreen-Mac.dmg，Windows x64 下載 ShareScreenSetup-Windows-x64.exe。正式版只提示更新的正式版，開發版也會比對預發行版。略過草稿、非標準版本和缺少任一安裝檔的版本。
 3. 將檔案雜湊與 Release 內的 SHA-256 核對。Mac 使用 `shasum -a 256 ShareScreen-Mac.dmg`，Windows PowerShell 使用 `Get-FileHash .\ShareScreenSetup-Windows-x64.exe`。
 4. 游標回到本機，停止延伸與共享，從通知區和選單列結束程式。依[安裝說明](INSTALLATION.md)更新兩端。更新檢查不會自行中斷工作階段、下載或執行安裝檔。開發版可能需要重新認可權限。

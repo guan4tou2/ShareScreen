@@ -182,7 +182,7 @@ Mac：
 
 - `SetupReadiness` 由配對、連線、已套用且符合目前 inventory 的排列、輔助使用權限、控制租約與影像狀態算出下一步，不儲存「已完成」旗標。缺少螢幕錄製權限不阻擋基本鍵鼠。
 - 工作區分為電腦、模式、排列三區。對應的純邏輯（`WorkspaceIssue`、`RecoveryPolicy`、`DisplayPassage`、`LinkOverview`）可單獨測試。
-- `HardwareReader` 在背景有界讀取 OS 硬體資訊；介面只接收允許清單內的欄位。
+- 連線路徑（`LinkOverview`）只依兩端回報的網路介面類型判斷；0.15 移除 USB／Thunderbolt 連接埠掃描（`HardwareReader`）。
 - 睡眠恢復只處理原已配對的連線，受自動連線偏好控制；手動中斷會清除恢復意圖。身分、協定與環境錯誤不重試。
 
 Windows：

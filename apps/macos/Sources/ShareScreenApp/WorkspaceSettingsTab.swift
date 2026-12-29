@@ -209,7 +209,7 @@ struct SettingsTab: View {
     }
 }
 
-/// Rarely needed tools: addresses, pairing management and hardware.
+/// Rarely needed tools: addresses, connection path and pairing management.
 struct AdvancedTab: View {
     @ObservedObject var app: AppState
     let pairAnother: () -> Void
@@ -227,11 +227,8 @@ struct AdvancedTab: View {
                 DashboardCard {
                     SectionHeading(WorkspaceUI.network, icon: "cable.connector")
                     Text(app.linkMessage).font(.callout)
-                    Button(WorkspaceUI.refreshNetwork) {
-                        app.refreshNetwork()
-                        app.refreshHardware()
-                    }
-                    HardwarePanel(app: app)
+                    Button(WorkspaceUI.refreshNetwork) { app.refreshNetwork() }
+                    LinkPanel(app: app)
                 }
             case 2:
                 diagnosticsCard
@@ -278,7 +275,6 @@ struct AdvancedTab: View {
                 Button(WorkspaceUI.refresh) {
                     app.refreshPermissions()
                     app.refreshNetwork()
-                    app.refreshHardware()
                 }
             }
             Text(app.connectionMessage).textSelection(.enabled)

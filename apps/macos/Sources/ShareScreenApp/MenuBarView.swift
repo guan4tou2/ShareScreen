@@ -71,7 +71,7 @@ struct MenuBarView: View {
         Button("排列螢幕") { show("arrange") }
         Button("連線詳情") { show("connection-status") }
         Divider()
-        Button(WorkspaceUI.checkUpdates) { ReleaseCheck.start() }
+        Button(WorkspaceUI.checkUpdates) { ReleasePage.open() }
         Button(WorkspaceUI.quitApp) {
             app.disconnect()
             NSApplication.shared.terminate(nil)
@@ -128,32 +128,9 @@ extension Notification.Name {
     static let shareScreenReopen = Notification.Name("ShareScreen.reopenConnection")
 }
 
-@MainActor
-enum ReleaseCheck {
-    static var running = false
-
-    static func start() {
-        guard !running else { return }
-        running = true
-        Task {
-            let result = await Task.detached {
-                guard let pointer = ss_check_updates() else { return "無法取得版本資訊。" }
-                defer { ss_session_string_free(pointer) }
-                return String(cString: pointer)
-            }.value
-            running = false
-            let alert = NSAlert()
-            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
-            alert.messageText = "ShareScreen " + version
-            alert.informativeText = result
-            alert.addButton(withTitle: "關閉")
-            alert.addButton(withTitle: "查看下載頁")
-            NSApp.activate(ignoringOtherApps: true)
-            if alert.runModal() == .alertSecondButtonReturn,
-                let url = URL(string: "https://github.com/guan4tou2/ShareScreen/releases")
-            {
-                NSWorkspace.shared.open(url)
-            }
-        }
+/// Opens the release page in the browser. Downloading and installing stay with the person.
+enum ReleasePage {
+    static func open() {
+        if let url = URL(string: "https://github.com/guan4tou2/ShareScreen/releases") { NSWorkspace.shared.open(url) }
     }
 }

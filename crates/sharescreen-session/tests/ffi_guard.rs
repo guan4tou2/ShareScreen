@@ -50,7 +50,8 @@ fn every_exported_function_is_guarded() {
     // Every Rust file in the workspace that exports a C symbol.
     let files = ffi_header::exporting_sources();
     assert!(
-        files.len() >= 6,
+        // core, macos, session ffi, pairing_ffi and host; 0.15 removed updates.rs.
+        files.len() >= 5,
         "only {} exporting files found",
         files.len()
     );

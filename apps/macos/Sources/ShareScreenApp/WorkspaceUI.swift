@@ -86,7 +86,7 @@ enum WorkspaceUI {
     static let manualAddress = "找不到電腦？手動輸入對方位址"
     static let pairedDevices = "已配對裝置"
     static let pairAnother = "配對其他裝置"
-    static let checkUpdates = "檢查更新…"
+    static let checkUpdates = "檢查更新"
     static let quitApp = "結束 ShareScreen"
     static let arrangeTitle = "螢幕排列"
     static let adjustArrangement = "調整排列"

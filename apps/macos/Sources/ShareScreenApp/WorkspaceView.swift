@@ -197,7 +197,7 @@ struct WorkspaceView: View {
         case .retryConnection: app.connect()
         case .retryExtension: app.startMacMode()
         case .reviewPairing: tab = .advanced
-        case .checkUpdates: ReleaseCheck.start()
+        case .checkUpdates: ReleasePage.open()
         }
     }
 }

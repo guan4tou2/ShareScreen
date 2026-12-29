@@ -42,23 +42,11 @@ struct FileTransferView: View {
                 if app.clipboardSync && app.connectionState == .connected {
                     Hint(app.imageAgreement ? "PNG 圖片會隨剪貼簿同步（最多 4 MiB）。" : "正在與對方確認圖片同步…")
                 }
-                HStack {
-                    Button("選取檔案…") {
-                        let panel = NSOpenPanel()
-                        panel.canChooseDirectories = false
-                        panel.allowsMultipleSelection = false
-                        if panel.runModal() == .OK, let url = panel.url { confirm(url) }
-                    }
-                    Button("傳送剪貼簿 PNG") {
-                        let board = NSPasteboard.general
-                        guard ClipboardSync.privateTypes.isDisjoint(with: board.types?.map(\.rawValue) ?? []),
-                            let data = board.data(forType: .png), let item = SharedFile(name: "Image.png", bytes: data)
-                        else {
-                            app.transferNotice = "請複製不超過 16 MiB 的一般 PNG 圖片"
-                            return
-                        }
-                        send(item)
-                    }
+                Button("選取檔案…") {
+                    let panel = NSOpenPanel()
+                    panel.canChooseDirectories = false
+                    panel.allowsMultipleSelection = false
+                    if panel.runModal() == .OK, let url = panel.url { confirm(url) }
                 }.disabled(!ready)
                 if let item = app.receivedFile {
                     HStack {

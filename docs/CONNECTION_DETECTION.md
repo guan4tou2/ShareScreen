@@ -51,6 +51,8 @@ USB-C 只代表接頭；一般 USB 線不會自動形成兩台電腦之間的網
 
 ## 0.6.0 線材與連接埠狀態
 
+0.15 已移除本節的連接埠掃描（system_profiler 讀取與「線材與連接埠」面板），只保留下方以網路介面判斷的共享路徑。以下保留作為歷史紀錄。
+
 Mac 以背景、十秒期限、1 MiB 輸出上限讀取 system_profiler 的 SPThunderboltDataType／SPUSBDataType，僅保留名稱、系統埠號、連接狀態與系統速率欄位；不保留序號／UUID，暫存原始輸出會清除，不進入複製診斷摘要。未連接的埠不顯示最高能力為協商速度，未知狀態保持未知；明確顯示最後觀察時間，插拔後重新偵測。
 
 工作區顯示實際共享路徑：兩端近期已認證介面及 socket 皆為啟用的 Ethernet／Thunderbolt 時才判為有線；任一端 Wi-Fi 即顯示 Wi-Fi，其他情況不猜測。實體 USB 裝置連接不等於 IP 連通、Agent 就緒或實際選中該路徑。Windows 螢幕訊號類型沿用 DisplayConfig metadata；尚無機身插孔位置、線材額定規格或 Windows 所有 USB 插孔的通用識別。
