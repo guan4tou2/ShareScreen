@@ -1,3 +1,4 @@
+import VideoToolbox
 import XCTest
 
 @testable import ShareScreenApp
@@ -71,5 +72,24 @@ final class WirelessTuningTests: XCTestCase {
         XCTAssertEqual(current, 12_000_000)
         for _ in 0..<8 { sample(queue: 2) }
         XCTAssertEqual(current, 13_600_000)
+    }
+}
+
+final class KeyFrameIntervalTests: XCTestCase {
+    func testAReceiverThatAsksGetsRareKeyFramesAndOthersKeepTwoSeconds() {
+        let profile = StreamProfile(fps: 60, inter: true)
+        XCTAssertEqual(profile.keyFrameInterval(receiverAsks: true), 1200)
+        XCTAssertEqual(profile.keyFrameInterval(receiverAsks: false), 120)
+        XCTAssertEqual(StreamProfile(fps: 30, inter: false).keyFrameInterval(receiverAsks: true), 1)
+    }
+
+    func testLatencyHintsAreTheTwoEncoderSpeedSettings() {
+        let keys = DisplayStreamEngine.latencyHints.map { $0.0 as String }
+        XCTAssertEqual(
+            keys,
+            [
+                kVTCompressionPropertyKey_MaxFrameDelayCount as String,
+                kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality as String,
+            ])
     }
 }

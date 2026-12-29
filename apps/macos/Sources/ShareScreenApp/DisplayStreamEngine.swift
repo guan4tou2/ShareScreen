@@ -57,6 +57,9 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     var writable: (() -> Bool)?
     /// The receiver lost its reference frames and asked for a key frame.
     var refreshRequested: (() -> Bool)?
+    /// The receiver asks for a key frame when it needs one (Windows); set before `start()`.
+    var receiverAsksForKeyFrames = false
+    private var keyFrameInterval: Int { profile.keyFrameInterval(receiverAsks: receiverAsksForKeyFrames) }
     private var submitted: UInt64 = 0
     // Accessed on the serial capture queue. Retain at most one surface.
     private var tail: (buffer: CVPixelBuffer, time: CMTime)?
@@ -240,8 +243,8 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         for (key, value) in [
             (kVTCompressionPropertyKey_RealTime, kCFBooleanTrue as CFTypeRef),
             (kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse as CFTypeRef),
-            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: profile.keyFrameInterval)),
-            // Refresh every 2 s in ordered mode. Compatibility mode stays all-IDR.
+            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: keyFrameInterval)),
+            // Ordered mode refreshes on the interval above. Compatibility mode stays all-IDR.
             (kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: profile.bitrate)),
             (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: profile.fps)),
             (kVTCompressionPropertyKey_ColorPrimaries, kCMFormatDescriptionColorPrimaries_ITU_R_709_2 as CFTypeRef),
@@ -256,6 +259,10 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
                 throw StreamError.message("無法設定視訊編碼參數")
             }
         }
+        // Lower latency where the encoder supports it; an encoder that does not keeps its default.
+        for (key, value) in Self.latencyHints {
+            _ = VTSessionSetProperty(session, key: key, value: value)
+        }
         guard VTCompressionSessionPrepareToEncodeFrames(session) == noErr else {
             throw StreamError.message("無法準備視訊編碼器")
         }
@@ -267,6 +274,12 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             throw StreamError.message("已取消舊串流請求")
         }
     }
+    /// Each frame comes out as soon as it is encoded, and speed wins over quality when the
+    /// encoder must choose: a late frame of a live desktop is worth less than a sharper one.
+    static let latencyHints: [(CFString, CFTypeRef)] = [
+        (kVTCompressionPropertyKey_MaxFrameDelayCount, NSNumber(value: 0)),
+        (kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue),
+    ]
     private func acceptsFrame(_ generation: UInt, ageMS: Double) -> Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -388,7 +401,7 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         lastPTS = pts
         let requested = refreshRequested?() == true
         if requested { frameGate.recordRefreshRequest() }
-        let refresh = submitted % UInt64(profile.keyFrameInterval) == 0 || requested
+        let refresh = submitted % UInt64(keyFrameInterval) == 0 || requested
         submitted &+= 1
         let result = VTCompressionSessionEncodeFrame(
             encoder, imageBuffer: buffer, presentationTimeStamp: pts,

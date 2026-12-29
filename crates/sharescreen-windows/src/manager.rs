@@ -971,6 +971,14 @@ extern "C" fn callback(pointer: *const c_char) -> *mut c_char {
 }
 pub fn run(directory: PathBuf, background: bool) -> Result<(), String> {
     use windows_sys::Win32::{Foundation::*, System::Threading::CreateMutexW};
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        crate::stall::log_only(
+            PathBuf::from(local)
+                .join("ShareScreen")
+                .join("logs")
+                .join("manager.log"),
+        );
+    }
     let singleton = unsafe {
         CreateMutexW(
             std::ptr::null(),

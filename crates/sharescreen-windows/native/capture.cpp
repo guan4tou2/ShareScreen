@@ -2,7 +2,9 @@
 #include <windows.h>
 #include <wincodec.h>
 #include <algorithm>
+#include <new>
 #include "avc_encoder.hpp"
+#include "desktop_capture.hpp"
 
 template<typename T> struct Com {
  T* p=nullptr;
@@ -27,8 +29,18 @@ static int encode(BYTE* bits,BYTE* dst,UINT capacity){
  len.QuadPart>capacity)return 0;
  return int(len.QuadPart);
 }
-extern "C" int ss_capture(void* encoder,const wchar_t* name,int width,int height,BYTE* dst,UINT capacity){
- if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return 0;
+
+// One capture-and-encode lifetime per share: the H.264 encoder plus its DXGI capture.
+struct Share {
+ DesktopAVC avc;
+ DesktopCapture dxgi;
+ BYTE* nv12=nullptr;
+ // Frames by source since the share started, for diagnostics.
+ unsigned long long dxgi_frames=0,gdi_frames=0;
+ ~Share(){delete[] nv12;}
+};
+
+static int capture_gdi(void* encoder,const wchar_t* name,int width,int height,BYTE* dst,UINT capacity){
  HDC src=CreateDCW(L"DISPLAY",name,nullptr,nullptr);
  HDC mem=src?CreateCompatibleDC(src):nullptr;
  BITMAPINFO bi{};bi.bmiHeader={sizeof(BITMAPINFOHEADER),1920,-1080,1,24,BI_RGB,0,0,0,0,0};
@@ -40,11 +52,47 @@ extern "C" int ss_capture(void* encoder,const wchar_t* name,int width,int height
  int w=int(width*scale),h=int(height*scale);
  SetStretchBltMode(mem,HALFTONE);SetBrushOrgEx(mem,0,0,nullptr);
  if(old&&PatBlt(mem,0,0,1920,1080,BLACKNESS)&&StretchBlt(mem,(1920-w)/2,(1080-h)/2,w,h,src,0,0,width,height,SRCCOPY)&&GdiFlush())
- result=encoder?static_cast<DesktopAVC*>(encoder)->frame(static_cast<BYTE*>(bits),dst,capacity):encode(static_cast<BYTE*>(bits),dst,capacity);
+ result=encoder?static_cast<Share*>(encoder)->avc.frame(static_cast<BYTE*>(bits),dst,capacity):encode(static_cast<BYTE*>(bits),dst,capacity);
  if(old)SelectObject(mem,old);
  }
  if(bmp)DeleteObject(bmp);
  if(mem)DeleteDC(mem);
  if(src)DeleteDC(src);
+ return result;
+}
+
+extern "C" int ss_capture(void* encoder,const wchar_t* name,int width,int height,BYTE* dst,UINT capacity){
+ if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return 0;
+ int result=0;
+ auto share=static_cast<Share*>(encoder);
+ if(share&&!share->nv12)share->nv12=new(std::nothrow) BYTE[DesktopCapture::NV12_BYTES];
+ if(share&&share->nv12&&share->dxgi.frame(name,width,height,share->nv12)==DesktopCapture::Result::Frame){
+  share->dxgi_frames++;
+  result=share->avc.frame_nv12(share->nv12,dst,capacity);
+ }else{
+  if(share)share->gdi_frames++;
+  result=capture_gdi(encoder,name,width,height,dst,capacity);
+ }
  CoUninitialize();return result;
+}
+
+extern "C" void* ss_avc_open(){
+ auto share=new(std::nothrow) Share;
+ if(share&&share->avc.start())return share;
+ delete share;return nullptr;
+}
+extern "C" void ss_avc_close(void* handle){delete static_cast<Share*>(handle);}
+// Sets the encoder's target bitrate (clamped to 1/4..1x of the base); returns the value in use.
+extern "C" unsigned ss_avc_bitrate(void* handle,unsigned bits_per_second){
+ auto share=static_cast<Share*>(handle);
+ if(!share)return 0;
+ share->avc.set_bitrate(bits_per_second);
+ return share->avc.current_bitrate();
+}
+// Writes what the share is using: hardware or software encoder, frames by capture source.
+extern "C" void ss_avc_report(void* handle,int* hardware,unsigned long long* dxgi_frames,unsigned long long* gdi_frames){
+ auto share=static_cast<Share*>(handle);
+ if(!share)return;
+ *hardware=share->avc.is_hardware()?1:0;
+ *dxgi_frames=share->dxgi_frames;*gdi_frames=share->gdi_frames;
 }

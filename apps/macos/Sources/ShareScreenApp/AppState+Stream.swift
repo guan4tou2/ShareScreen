@@ -74,6 +74,7 @@ extension AppState {
         }
         startupRetried = retrying
         displayStream.profile = profile
+        displayStream.receiverAsksForKeyFrames = peerPlatform == "windows"
         if !retrying { rememberModePointer() }
         stopControl(preservingMode: true)
         // Ask macOS to put the virtual display where the applied arrangement has

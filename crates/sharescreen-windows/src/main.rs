@@ -532,6 +532,10 @@ mod runtime {
                 println!("Revoked: {}",TrustStore::open(&dir)?.revoke(&args[1])?);
             }
             "connections" => { println!("{}",serde_json::to_string_pretty(&sharescreen_windows::network::inventory(&[]))?); }
+            "probe-share" => {
+                let seconds=args.get(1).and_then(|v|v.parse().ok()).unwrap_or(5u64).clamp(1,60);
+                println!("{}",serde_json::to_string_pretty(&sharescreen_windows::controller::probe_share(seconds).map_err(std::io::Error::other)?)?);
+            }
             "displays" => { println!("{}",serde_json::to_string_pretty(&inventory().map_err(std::io::Error::other)?)?); }
             "serve" => {
                 if args.len()<2 || args.len()>9 {return Err("usage: ShareScreenAgent serve <local-IP:53001> [<other-local-IP:53001> ...]".into());}

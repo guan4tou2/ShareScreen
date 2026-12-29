@@ -341,6 +341,8 @@ use sharescreen_session::video;
 unsafe extern "C" {
     fn ss_avc_open() -> *mut c_void;
     fn ss_avc_close(handle: *mut c_void);
+    fn ss_avc_bitrate(handle: *mut c_void, bits_per_second: u32) -> u32;
+    fn ss_avc_report(handle: *mut c_void, hardware: *mut i32, dxgi: *mut u64, gdi: *mut u64);
     fn ss_capture(
         encoder: *mut c_void,
         id: *const u16,
@@ -351,8 +353,25 @@ unsafe extern "C" {
     ) -> i32;
 }
 struct Encoder(*mut c_void);
+impl Encoder {
+    /// Hardware or software encoder, and frames captured by DXGI and by GDI so far.
+    fn report(&self) -> Option<(bool, u64, u64)> {
+        if self.0.is_null() {
+            return None;
+        }
+        let (mut hardware, mut dxgi, mut gdi) = (0, 0, 0);
+        unsafe { ss_avc_report(self.0, &mut hardware, &mut dxgi, &mut gdi) };
+        Some((hardware != 0, dxgi, gdi))
+    }
+}
 impl Drop for Encoder {
     fn drop(&mut self) {
+        if let Some((hardware, dxgi, gdi)) = self.report() {
+            crate::stall::note(&format!(
+                "share ended encoder={} dxgi_frames={dxgi} gdi_frames={gdi}",
+                if hardware { "hardware" } else { "software" }
+            ));
+        }
         unsafe { ss_avc_close(self.0) }
     }
 }
@@ -408,6 +427,14 @@ impl Outgoing {
         std::thread::spawn(move || {
             let mut encoder = Encoder(unsafe { ss_avc_open() });
             let avc = !encoder.0.is_null();
+            crate::stall::note(&format!(
+                "share started encoder={}",
+                match encoder.report() {
+                    Some((true, ..)) => "hardware",
+                    Some((false, ..)) => "software",
+                    None => "jpeg",
+                }
+            ));
             let result = video::prepare_mode(
                 &s,
                 "primary".into(),
@@ -437,6 +464,9 @@ impl Outgoing {
             let mut frame = 0;
             let mut start = Instant::now();
             let mut buffered = 0;
+            // Bitrate follows how long each second waited for room on the link.
+            let mut rate = crate::share_rate::ShareRate::new(10_000_000);
+            let (mut second, mut sent, mut waited_ms) = (Instant::now(), 0u32, 0u32);
             while !s.is_breaking_down()
                 && epoch.load(std::sync::atomic::Ordering::SeqCst) == generation
             {
@@ -457,8 +487,17 @@ impl Outgoing {
                 if !matches_source() {
                     break;
                 }
+                if second.elapsed() >= Duration::from_secs(1) {
+                    let before = rate.current();
+                    let next = rate.next(sent, waited_ms);
+                    if next != before && !encoder.0.is_null() {
+                        unsafe { ss_avc_bitrate(encoder.0, next) };
+                    }
+                    (second, sent, waited_ms) = (Instant::now(), 0, 0);
+                }
                 if !s.video.has_room(id) {
                     std::thread::sleep(Duration::from_millis(2));
+                    waited_ms += 2;
                     continue;
                 }
                 let n = unsafe {
@@ -487,6 +526,7 @@ impl Outgoing {
                             .is_ok()
                     {
                         frame += 1;
+                        sent += 1;
                         std::thread::sleep(
                             Duration::from_micros(33333).saturating_sub(now.elapsed()),
                         );
@@ -555,4 +595,88 @@ impl Outgoing {
         });
         ready.recv().map_err(|_| "無法啟動編碼器".to_string())?
     }
+}
+
+/// Captures and encodes the main screen for `seconds` the way a share does, in memory only
+/// (no frame is kept or sent), and reports what ran: for checking a computer's encoder.
+pub fn probe_share(seconds: u64) -> Result<serde_json::Value, String> {
+    use std::time::{Duration, Instant};
+    let m = crate::detect_monitors()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|m| m.x == 0 && m.y == 0)
+        .ok_or("找不到主螢幕")?;
+    let encoder = Encoder(unsafe { ss_avc_open() });
+    if encoder.0.is_null() {
+        return Err("無法建立 H.264 編碼器".into());
+    }
+    let name: Vec<u16> = m.id.encode_utf16().chain([0]).collect();
+    let mut data = vec![0; video::MAX_VIDEO];
+    let (mut frames, mut held, mut failed, mut bytes, mut largest, mut key_frames) =
+        (0u64, 0u64, 0u64, 0u64, 0usize, 0u64);
+    let mut slowest = Duration::ZERO;
+    let mut busy = Duration::ZERO;
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(seconds) {
+        let now = Instant::now();
+        let n = unsafe {
+            ss_capture(
+                encoder.0,
+                name.as_ptr(),
+                m.width as i32,
+                m.height as i32,
+                data.as_mut_ptr(),
+                data.len() as u32,
+            )
+        };
+        let spent = now.elapsed();
+        busy += spent;
+        slowest = slowest.max(spent);
+        match n {
+            -2 => held += 1,
+            n if n > 0 && n as usize <= data.len() => {
+                frames += 1;
+                bytes += n as u64;
+                largest = largest.max(n as usize);
+                if annex_b_types(&data[..n as usize]).contains(&5) {
+                    key_frames += 1;
+                }
+            }
+            _ => failed += 1,
+        }
+        std::thread::sleep(Duration::from_micros(33333).saturating_sub(spent));
+    }
+    let (hardware, dxgi, gdi) = encoder.report().unwrap_or_default();
+    let elapsed = started.elapsed().as_secs_f64();
+    let attempts = (frames + held + failed).max(1);
+    Ok(serde_json::json!({
+        "monitor": format!("{}x{}", m.width, m.height),
+        "encoder": if hardware { "hardware" } else { "software" },
+        "dxgi_frames": dxgi,
+        "gdi_frames": gdi,
+        "frames": frames,
+        "held": held,
+        "failed": failed,
+        "key_frames": key_frames,
+        "fps": (frames as f64 / elapsed * 10.0).round() / 10.0,
+        "mbps": (bytes as f64 * 8.0 / elapsed / 1e5).round() / 10.0,
+        "largest_kib": largest / 1024,
+        "average_ms": (busy.as_secs_f64() * 1000.0 / attempts as f64 * 10.0).round() / 10.0,
+        "slowest_ms": slowest.as_millis() as u64,
+    }))
+}
+
+/// NAL unit types in an Annex B access unit.
+fn annex_b_types(data: &[u8]) -> Vec<u8> {
+    let mut types = Vec::new();
+    let mut i = 0;
+    while i + 3 < data.len() {
+        if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 {
+            types.push(data[i + 3] & 31);
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    types
 }
