@@ -22,18 +22,19 @@ struct StreamProfile: Codable, Equatable {
         }
         return result
     }
-    /// The formats this choice allows, best first: HEVC, then H.264, then independent frames.
+    /// The formats this choice allows, best first: HEVC, then H.264, then independent frames as
+    /// the automatic fallback. Independent frames are no longer a choice of their own; a saved
+    /// `inter == false` from 0.14 counts as automatic.
     private func preferred() -> [Self] {
         var independent = self
         independent.inter = false
         independent.hevc = false
-        guard inter != false else { return [independent] }
         var avc = self
         avc.inter = true
         avc.hevc = false
         var high = avc
         high.hevc = true
-        return hevc || inter == nil ? [high, avc, independent] : [avc, independent]
+        return hevc || inter != true ? [high, avc, independent] : [avc, independent]
     }
     static let responsive = Self(height: 1080, fps: 60, hevc: false, adaptive: true)
     var normalized: Self {
@@ -165,25 +166,18 @@ struct QualitySettings: View {
                 Picker(
                     "編碼方式",
                     selection: Binding(
-                        get: {
-                            stream.profile.inter == false
-                                ? 2 : stream.profile.inter == true && !stream.profile.hevc ? 1 : 0
-                        },
+                        get: { stream.profile.inter == true && !stream.profile.hevc ? 1 : 0 },
                         set: { choice in
                             stream.profile.hevc = choice == 0
-                            stream.profile.inter = choice != 2
+                            stream.profile.inter = true
                         })
                 ) {
                     Text("自動，優先 HEVC").tag(0)
                     Text("H.264 低延遲").tag(1)
-                    Text("H.264 獨立幀").tag(2)
                 }
                 Toggle("依延遲與丟幀調整位元率", isOn: $stream.profile.adaptive)
                 Hint("只會使用對方能接收的格式。自動模式會在 HEVC 無法啟動時改用 H.264。")
-                HStack {
-                    Button("流暢捲動，1080p 60 fps") { stream.profile = .responsive }
-                    Button("使用獨立幀") { stream.profile = StreamProfile(inter: false) }
-                }
+                Button("流暢捲動，1080p 60 fps") { stream.profile = .responsive }
                 Hint("有線連線捲動或拖曳不順時，可先試 60 fps。若 Windows 顯示幀率跟不上，請改回 30 fps。")
             }.padding(8)
         }.disabled(!stream.phase.isIdle).onChange(of: stream.profile) { _ in

@@ -110,27 +110,20 @@ mod workspace_tests {
         // 3 asked for the 0.14 two-way invitation, which the shared pointer replaced.
         assert_eq!(read(), 0);
         assert!(!a.workspace_access.load(Ordering::SeqCst));
-        let propose = || {
-            dispatch_body(
-                &a,
-                &body(
-                    &b,
-                    ControlMsg::WorkspaceEdit {
-                        revision: 42,
-                        positions: vec![[0, 0], [1920, 0]],
-                    },
-                ),
-                true,
-            )
-            .unwrap()
-        };
-        propose();
-        assert!(a.workspace_edit.lock().unwrap().is_none());
+        // A 0.14 receiver's arrangement suggestion is accepted and dropped.
+        dispatch_body(
+            &a,
+            &body(
+                &b,
+                ControlMsg::WorkspaceEdit {
+                    revision: 42,
+                    positions: vec![[0, 0], [1920, 0]],
+                },
+            ),
+            true,
+        )
+        .unwrap();
         grant(3);
-        propose();
-        let snapshot = || serde_json::from_str::<serde_json::Value>(&a.status_json()).unwrap();
-        assert_eq!(snapshot()["workspace_edit"]["revision"], 42);
-        assert!(snapshot()["workspace_edit"].is_null());
         assert!(b.workspace_access.load(Ordering::SeqCst));
         send();
         assert_eq!(read(), 2);

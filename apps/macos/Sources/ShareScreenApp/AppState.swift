@@ -54,10 +54,7 @@ final class AppState: ObservableObject {
     @Published var alertMessage: String?
     var baselineDisplayNames: [String: String] = [:]
     @Published var remoteAddress = ""
-    @Published var peerCertificate = ""
     @Published var expectedFingerprint = ""
-    @Published var ownFingerprint = ""
-    @Published var ownCertificatePath = ""
     var pairing: PairingBridge?
     var pairingTimer: Timer?
     @Published var controlling = false
@@ -186,8 +183,6 @@ final class AppState: ObservableObject {
     var clipboardAnnounced = false
     /// Sends the Mac cursor to a receiver that draws it itself; nil while it is captured into the video.
     var cursorOverlay: CursorOverlaySender?
-    var sentLayout: String?
-    var layoutRevision: UInt32 = 0
     @Published var allowWindowsModes = false
     /// The person allowed this device to switch modes; granted again whenever control starts.
     @Published var rememberWorkspaceAccess = false

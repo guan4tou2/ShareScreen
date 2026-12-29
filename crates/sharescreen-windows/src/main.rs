@@ -161,7 +161,7 @@ mod runtime {
                         }
                         if request["op"] == "workspace" {
                             let active = control.lock().unwrap().upgrade();
-                            if let (Some(s), Some(action @ (1 | 2 | 5))) =
+                            if let (Some(s), Some(action @ (1 | 2))) =
                                 (active, request["action"].as_u64())
                             {
                                 if request["token"].as_str() != Some(&s.nonce_get().to_string())
@@ -169,25 +169,7 @@ mod runtime {
                                 {
                                     continue;
                                 }
-                                if action == 5 {
-                                    if s.workspace_access.load(Ordering::SeqCst) {
-                                        if let (Some((revision, _)), Ok(positions)) = (
-                                            s.workspace_layout.lock().unwrap().clone(),
-                                            serde_json::from_value::<Vec<[i32; 2]>>(
-                                                request["positions"].clone(),
-                                            ),
-                                        ) {
-                                            if request["revision"]
-                                                .as_str()
-                                                .and_then(|v| v.parse::<u64>().ok())
-                                                == Some(revision)
-                                                && (2..=8).contains(&positions.len())
-                                            {
-                                                let _=s.try_enqueue(sharescreen_protocol::ControlMsg::WorkspaceEdit{revision,positions});
-                                            }
-                                        }
-                                    }
-                                } else if s.workspace_access.load(Ordering::SeqCst) {
+                                if s.workspace_access.load(Ordering::SeqCst) {
                                     let _ = s.try_enqueue(
                                         sharescreen_protocol::ControlMsg::WorkspaceRequest {
                                             action: action as u8,

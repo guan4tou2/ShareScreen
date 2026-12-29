@@ -36,10 +36,6 @@ struct SessionRoles: Decodable, Equatable {
     }
 }
 
-struct LayoutProposal: Decodable {
-    let revision: UInt32
-    let positions: [[Int64]]
-}
 /// An update of the Windows app with the installer this Mac carries (peer_update.rs).
 struct PeerUpdate: Decodable, Equatable {
     let phase: String
@@ -68,7 +64,6 @@ struct PeerUpdate: Decodable, Equatable {
 }
 
 struct SessionSnapshot: Decodable {
-    var workspace_edit: LayoutProposal? = nil
     var workspace_request: Int? = nil
     var roles: SessionRoles? = nil
     let state: String
@@ -139,16 +134,6 @@ final class SessionBridge {
     }
     func identity() -> [String: Any] {
         object(directory.withCString { string(ss_session_init_identity($0)) })
-    }
-    func trust(certificate: String, fingerprint: String) -> [String: Any] {
-        object(
-            directory.withCString { dir in
-                certificate.withCString { cert in
-                    fingerprint.withCString { fp in
-                        string(ss_session_trust(dir, cert, fp))
-                    }
-                }
-            })
     }
     func revoke(fingerprint: String) -> [String: Any] {
         object(directory.withCString { dir in fingerprint.withCString { string(ss_session_revoke(dir, $0)) } })

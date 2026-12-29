@@ -143,7 +143,6 @@ pub struct SessionInner {
     pub video: crate::video::VideoHub,
     pub clipboard: crate::clipboard::Clipboard,
     pub workspace_layout: Mutex<Option<(u64, String)>>,
-    pub workspace_edit: Mutex<Option<serde_json::Value>>,
     pub workspace_access: AtomicBool,
     pub workspace_request: std::sync::atomic::AtomicU8,
     /// Accepted remote input, for the receiver to show that someone controls it now.
@@ -218,7 +217,6 @@ impl SessionInner {
             },
             roles: OnceLock::new(),
             workspace_layout: Default::default(),
-            workspace_edit: Default::default(),
             workspace_access: AtomicBool::new(false),
             workspace_request: Default::default(),
             input_activity: Default::default(),
@@ -324,7 +322,7 @@ impl SessionInner {
             _ => None,
         };
         serde_json::json!({
-            "workspace_edit":self.workspace_edit.lock().unwrap().take(),"workspace_request":self.workspace_request.swap(0,Ordering::SeqCst),
+            "workspace_request":self.workspace_request.swap(0,Ordering::SeqCst),
             "state": phase.state_str(),
             "roles":self.roles.get(),
             "error": error,
@@ -520,25 +518,9 @@ fn apply_payload(
             }
             Ok(())
         }
-        ControlMsg::WorkspaceEdit {
-            revision,
-            positions,
-        } => {
-            if !role_client
-                || !(2..=8).contains(&positions.len())
-                || positions
-                    .iter()
-                    .flatten()
-                    .any(|v| v.unsigned_abs() > 1_000_000)
-            {
-                return Err("layout-invalid".into());
-            }
-            if inner.workspace_access.load(Ordering::SeqCst) {
-                *inner.workspace_edit.lock().unwrap() =
-                    Some(serde_json::json!({"revision":revision,"positions":positions}))
-            }
-            Ok(())
-        }
+        // A 0.14 receiver's arrangement suggestion. 0.15 edits the arrangement only on the
+        // controller, so it is accepted (the session goes on) and dropped.
+        ControlMsg::WorkspaceEdit { .. } => Ok(()),
         ControlMsg::WorkspaceAccess { enabled }
             if !role_client
                 && inner

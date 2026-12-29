@@ -62,7 +62,8 @@ final class QualityTests: XCTestCase {
         XCTAssertEqual(chain.map(\.bitrate), [12_000_000, 16_000_000, 72_000_000])
         XCTAssertEqual(automatic.candidates(receiver: nil), [])
         XCTAssertEqual(chain[1].candidates(receiver: Self.windows), Array(chain.dropFirst()))
-        XCTAssertEqual(chain[2].candidates(receiver: Self.windows), [chain[2]])
+        // Independent frames are only the automatic fallback; a 0.14 setting that chose them counts as automatic.
+        XCTAssertEqual(chain[2].candidates(receiver: Self.windows), chain)
     }
     func testWithoutHEVCTheBestCommonFormatIsH264() {
         var noHEVC = Self.windows

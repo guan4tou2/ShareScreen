@@ -57,7 +57,7 @@ static unsigned readInputOptions(){
 }
 static HWND out_ip,out_code,out_info,out_peer;
 static std::vector<HWND> out_controls;
-static bool setup=false,quiet=false,advanced=false,diag=false,tray_hint=false,op_active=false;
+static bool setup=false,quiet=false,diag=false,tray_hint=false,op_active=false;
 // 配對區塊只在配對進行中展開；state_colour 讓狀態列一眼可辨（共享中綠色、需要處理橘色）。
 static bool pairing_open=false;static COLORREF state_colour=0;static std::string announced_request,tray_state;
 static HFONT font,head,big,title; // 一般／小標（粗體）／配對碼大字／狀態標題，全依視窗 DPI 縮放
@@ -69,10 +69,10 @@ struct Placed{HWND c;int x,y,w,h,bottom,zone;};static std::vector<Placed> placem
 static HWND page_title,state_label,next_label,summary_label,btn_start,btn_stop,btn_refresh,startup,notice,hint_label,pair_title;
 // An update offered by the paired Mac: one line and a button above the footer, on every page.
 static HWND update_label,btn_update,auto_update;
-static HWND fingerprint,certificate,path_edit,peer_edit,confirmed,btn_trust,peers,btn_copy,btn_export,btn_choose,btn_revoke;
-static HWND pair_code_edit,btn_pair_show,btn_pair_enter,btn_pair_cancel,pair_peer_label,pair_status_label,pair_detail_label,pair_allow,pair_deny,view_toggle,diag_edit;
+static HWND peers,btn_revoke;
+static HWND pair_code_edit,btn_pair_show,btn_pair_enter,btn_pair_cancel,pair_peer_label,pair_status_label,pair_detail_label,pair_allow,pair_deny,diag_edit;
 static HWND details,btn_install,btn_uninstall,btn_close,btn_launch;
-static std::vector<HWND> quick_controls,advanced_controls;
+static std::vector<HWND> quick_controls;
 static std::vector<std::string> peer_fps; // 完整指紋清單，索引對應下拉選單；撤銷一律使用完整指紋
 static std::string last_trusted;
 static std::string shown_request; // 目前畫面上顯示的待確認要求權杖；允許／拒絕只使用這個值
@@ -119,7 +119,7 @@ static bool copy(const std::wstring& s){
 static void rebuild_peers(int keep=-1){ // 下拉：快速檢視顯示短標籤，撤銷永遠用 peer_fps 的完整指紋
     SendMessageW(peers,CB_RESETCONTENT,0,0);int index=0,restore=0;
     for(const auto& fp:peer_fps){
-        std::string label=advanced?fp:("裝置 "+fp.substr(0,std::min<size_t>(8,fp.size())));
+        std::string label="裝置 "+fp.substr(0,std::min<size_t>(8,fp.size()));
         SendMessageW(peers,CB_ADDSTRING,0,(LPARAM)wide(label).c_str());
         if(index==keep)restore=index;index++;
     }SendMessageW(peers,CB_SETCURSEL,restore,0);
@@ -338,8 +338,7 @@ static void accSetup(){
     accSignature=~0ull;
     accName(screen_info,L"螢幕與連線資訊");accName(diag_edit,L"診斷內容");accName(pair_code_edit,L"本機配對碼");
     accName(out_ip,WorkspaceUI::peerAddress);accName(out_code,WorkspaceUI::sixDigitCode);accName(out_peer,WorkspaceUI::pairedDevices);
-    accName(fingerprint,L"本機指紋");accName(certificate,L"本機公開憑證");accName(path_edit,L"對方匯出的憑證");
-    accName(peer_edit,L"對方顯示的指紋");accName(peers,L"已配對的裝置");
+    accName(peers,L"已配對的裝置");
     accName(GetDlgItem(window,34),WorkspaceUI::windowsMode);accName(GetDlgItem(window,35),WorkspaceUI::macMode);
 }
 static bool contains(const std::vector<HWND>& group, HWND c){
@@ -404,7 +403,7 @@ static void relayout(){
             if(p.c==detail_button&&session_busy){x=S(438);width=S(114);}
             if(id==34||id==35){x=S(id==34?20:386);y=S(180);width=S(354);height=S(WorkspaceUI::cardHeight);}
             if(id==45||id==46){x=S(id==45?23:176);y=S(150);width=S(150);height=S(30);}
-            if(id==37){x=S(386);y=S(266);width=S(354);}
+            if(id==37){x=S(386);y=S(266);width=S(354);height=S(44);}
             if(p.c==screen_info&&workspace_live)y=S(312);
             if(p.c==screen_info&&!workspace_live)y=S(page==1?274:319);
             if(p.c==home_help)y=S(235);
@@ -428,8 +427,8 @@ static void relayout(){
             if(GetDlgCtrlID(p.c)==49)y=S(pairForm?410:316);
             if(p.c==out_info&&pairForm)y=S(458);
             if(p.c==transfer_state&&page==0&&pairForm)y=S(507);
-            if(contains(quick_controls,p.c)||contains(advanced_controls,p.c)||p.c==view_toggle)y+=S(16);
-            if((p.c==peers||p.c==btn_revoke)&&!advanced)y=S(p.c==peers?268:266);
+            if(contains(quick_controls,p.c))y+=S(16);
+            if(p.c==peers||p.c==btn_revoke)y=S(p.c==peers?268:266);
             if(p.c==startup){x=S(36);y=S(252);width=S(460);}
             if(p.c==check_update){y=S(248);x=S(540);}
             if(page==3){
@@ -505,7 +504,7 @@ static void revealSetting(HWND c){
 static void updateAnimation();
 static void apply_view(){
     if(setup)return;
-    outbound=page==0&&!workspace_live&&!receive_selected&&!can_send; if(page!=2||pairing_open)advanced=false; diag=page==4;
+    outbound=page==0&&!workspace_live&&!receive_selected&&!can_send; diag=page==4;
     auto show=[](HWND c,bool yes){ShowWindow(c,yes?SW_SHOWNA:SW_HIDE);};
     for(auto c:pages)InvalidateRect(c,nullptr,TRUE);
     {const wchar_t* names[]={WorkspaceUI::home,WorkspaceUI::displays,WorkspaceUI::devices,WorkspaceUI::settings,WorkspaceUI::diagnostics};
@@ -547,12 +546,10 @@ static void apply_view(){
     show(GetDlgItem(window,49),outbound&&hasPeers&&!session_busy);
     set(GetDlgItem(window,49),pairForm?"收起配對碼":"配對其他裝置…");
     for(auto c:quick_controls)show(c,page==2&&pairing_open);
-    for(auto c:advanced_controls)show(c,page==2&&advanced);
     for(HWND c:{pair_title,summary_label,btn_pair_show})show(c,page==2);
-    show(view_toggle,page==2&&!pairing_open);
     // 已配對裝置與移除不藏在進階裡，連線中也能移除；進階展開時沿用原位置。
     show(btn_pair_enter,page==2&&!pairing_open);EnableWindow(btn_pair_enter,!session_busy&&!workspace_live);
-    for(HWND c:{peers,btn_revoke})show(c,page==2&&!pairing_open&&(advanced||hasPeers));
+    for(HWND c:{peers,btn_revoke})show(c,page==2&&!pairing_open&&hasPeers);
     const bool controls=page==1||(page==0&&workspace_live);
     show(screen_info,controls||host||(page==0&&can_send));
     show(GetDlgItem(window,37),controls&&workspace_live);
@@ -566,7 +563,6 @@ static void apply_view(){
     const bool files=settings||(page==0&&canTransfer);
     show(transfer_state,files);
     show(GetDlgItem(window,30),files);show(GetDlgItem(window,31),files);
-    SetWindowTextW(view_toggle,advanced?L"收起憑證與手動配對":L"憑證與手動配對");
     relayout();InvalidateRect(window,nullptr,TRUE);
     updateAccessibility();
     updateAnimation();
@@ -586,7 +582,46 @@ static void enable_visual_styles(){
 }
 static NOTIFYICONDATAW tray={};
 static std::string transfer_token,workspace_token;
-#include "layout_editor.hpp"
+// Read-only view of the arrangement the controller set; editing happens on the controller.
+namespace preview {
+struct Screen{int x,y,w,h;std::wstring name;};
+static std::vector<Screen> screens;
+static std::string shown;
+static bool load(const std::string& status){
+    std::vector<Screen> next;std::string key;
+    for(int i=0;i<8;i++){
+        auto rect=field(status,("rect"+std::to_string(i)).c_str()),name=field(status,("name"+std::to_string(i)).c_str());
+        Screen s{};std::istringstream in(rect);
+        if(!(in>>s.x>>s.y>>s.w>>s.h)||s.w<=0||s.h<=0)break;
+        s.name=wide(name);next.push_back(s);key+=rect+"\n"+name+"\n";
+    }
+    if(key==shown)return false;
+    shown=key;screens=next;return true;
+}
+static void paint(const DRAWITEMSTRUCT& item){
+    auto dc=item.hDC;RECT box=item.rcItem;
+    FillRect(dc,&box,canvasBrush);
+    const int saved=SaveDC(dc);SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);
+    if(screens.empty()){
+        SetTextColor(dc,mutedColor);
+        DrawTextW(dc,L"排列由主控端設定",-1,&box,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+        RestoreDC(dc,saved);return;
+    }
+    int l=screens[0].x,t=screens[0].y,r=l,b=t;
+    for(auto&s:screens){l=std::min(l,s.x);t=std::min(t,s.y);r=std::max(r,s.x+s.w);b=std::max(b,s.y+s.h);}
+    const double scale=std::min(double(box.right-box.left-S(4))/(r-l),double(box.bottom-box.top-S(4))/(b-t));
+    const int ox=box.left+(box.right-box.left-int((r-l)*scale))/2,oy=box.top+(box.bottom-box.top-int((b-t)*scale))/2;
+    auto fill=CreateSolidBrush(panelColor);auto pen=CreatePen(PS_SOLID,S(1),lineColor);
+    SelectObject(dc,fill);SelectObject(dc,pen);SetTextColor(dc,inkColor);
+    for(auto&s:screens){
+        RECT cell{ox+int((s.x-l)*scale),oy+int((s.y-t)*scale),0,0};
+        cell.right=cell.left+std::max(2,int(s.w*scale)-S(2));cell.bottom=cell.top+std::max(2,int(s.h*scale)-S(2));
+        Rectangle(dc,cell.left,cell.top,cell.right,cell.bottom);
+        DrawTextW(dc,s.name.c_str(),-1,&cell,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+    }
+    RestoreDC(dc,saved);DeleteObject(fill);DeleteObject(pen);
+}
+}
 static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"status\"}");set(state_label,field(status,"state_label"));
     if(setup){ // 安裝模式：標題由 Rust 依 fresh/update/--uninstall 給予；這裡只填細節與按鈕可見性
         auto error=field(status,"error");set(details,error.empty()?field(status,"details"):error);
@@ -605,7 +640,7 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     // 通知區提示文字跟著狀態；視窗縮到通知區時滑鼠移上去就知道目前情況。
     {auto label=field(status,"state_label");if(label!=tray_state&&tray.hWnd){tray_state=label;auto tip=wide("ShareScreen — "+label);tip.resize(std::min<size_t>(tip.size(),120));wcscpy_s(tray.szTip,tip.c_str());tray.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;Shell_NotifyIconW(NIM_MODIFY,&tray);}}
     // 配對區塊只在配對進行中展開。
-    {auto phase=field(status,"pair_phase");bool open=phase=="offering"||phase=="pending"||phase=="approving";if(open!=pairing_open){pairing_open=open;if(open){page=2;advanced=false;}apply_view();}}
+    {auto phase=field(status,"pair_phase");bool open=phase=="offering"||phase=="pending"||phase=="approving";if(open!=pairing_open){pairing_open=open;if(open)page=2;apply_view();}}
     set(btn_pair_show,WorkspaceUI::utf8::showCode);
     EnableWindow(btn_start,(paired&&!sharing&&!stopping)?TRUE:FALSE);EnableWindow(btn_stop,(sharing||stopping)?TRUE:FALSE);
     bool busy=flag(status,"out_busy");
@@ -664,7 +699,7 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     EnableWindow(GetDlgItem(window,35),allowed&&!mac);
     SetDlgItemTextW(window,34,(std::wstring(live&&!mac&&!changing?L"✓ ":L"")+WorkspaceUI::windowsMode).c_str());
     SetDlgItemTextW(window,35,(std::wstring(live&&mac&&!changing?L"✓ ":L"")+WorkspaceUI::macMode).c_str());
-    EnableWindow(GetDlgItem(window,37),allowed&&flag(status,"editable"));
+    if(preview::load(status))InvalidateRect(GetDlgItem(window,37),nullptr,FALSE);
     bool sending=flag(status,"sending");
     EnableWindow(GetDlgItem(window,38),flag(status,"can_share"));
     set(GetDlgItem(window,38),sending?"停止分享本機畫面":"分享本機畫面…");
@@ -705,7 +740,7 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
         if(!page)next=receive_selected?(paired?"準備好後按「開始共享」，等待另一台電腦連線。":"先顯示配對碼，讓對方加入這台電腦。"):(paired?"選擇已配對裝置後按「連線到裝置」，自動偵測位址。":"對方按「顯示配對碼」後，輸入對方位址與六位配對碼。");
         else if(page==1)next="已連線時可選擇顯示模式或分享畫面。";
     }else if(busy)next=info;
-    if(live&&!fatal)next=changing?"正在切換顯示模式…":allowed?"已連線。可切換顯示模式或調整螢幕排列。":"已連線。要切換模式，請在主控電腦開啟「本次允許對方切換模式與提議螢幕排列」。";
+    if(live&&!fatal)next=changing?"正在切換顯示模式…":allowed?"已連線。可切換顯示模式。":"已連線。要切換模式，請在主控電腦開啟「允許對方切換顯示模式」。";
     if(!fatal&&!changing&&!stopping){
         if(page==3)next="所有設定都在這一頁，可用滑鼠滾輪往下捲動。";
         if(page==4)next="檢查連線與畫面，或在「除錯」複製診斷摘要。";
@@ -726,8 +761,6 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     }
     if(request.empty())announced_request.clear();
     BOOL pending=request.empty()?FALSE:TRUE;EnableWindow(pair_allow,pending);EnableWindow(pair_deny,pending);
-    // 進階：完整指紋與憑證路徑（唯讀輸出，不覆寫任何使用者正在編輯的輸入欄位）
-    set(fingerprint,field(status,"fingerprint"));set(certificate,field(status,"certificate"));
     SendMessageW(startup,BM_SETCHECK,flag(status,"startup")?BST_CHECKED:BST_UNCHECKED,0);
     SendMessageW(auto_update,BM_SETCHECK,flag(status,"auto_update")?BST_CHECKED:BST_UNCHECKED,0);
     {
@@ -967,6 +1000,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         paintHero(mem,box);BitBlt(item.hDC,0,0,box.right,box.bottom,mem,0,0,SRCCOPY);
         SelectObject(mem,old);DeleteObject(bmp);DeleteDC(mem);return TRUE;
     }
+    if(msg==WM_DRAWITEM&&!setup&&wp==37){preview::paint(*reinterpret_cast<DRAWITEMSTRUCT*>(lp));return TRUE;}
     if(msg==WM_DRAWITEM&&!setup&&drawWorkspaceButton(*reinterpret_cast<DRAWITEMSTRUCT*>(lp)))return TRUE;
     if(msg==WM_CREATE){diagnostic=0;settingsScroll=0;clippedControls.clear();heroAnimating=false;nextReport=0;reportText.clear();pairForm=false;hasPeers=false;canTransfer=false;receive_selected=false;can_send=false;session_busy=false;cancel_role();workspace_live=false;page=0;window=h;link={};stageAt=0;linkReceiver=false;
         if(!setup&&!gdiplusToken){Gdiplus::GdiplusStartupInput input;Gdiplus::GdiplusStartup(&gdiplusToken,&input,nullptr);}HDC dc=GetDC(h);dpi=(UINT)GetDeviceCaps(dc,LOGPIXELSY);ReleaseDC(h,dc);
@@ -1021,7 +1055,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         home_help=control(L"STATIC",L"主控其他電腦：輸入對方位址。首次配對請先在對方按「顯示配對碼」。",0,20,174,720,26,0,SS_NOPREFIX);
         control(L"BUTTON",WorkspaceUI::windowsMode,34,20,178,225,32,0,WS_TABSTOP|BS_OWNERDRAW);
         control(L"BUTTON",WorkspaceUI::macMode,35,255,178,225,32,0,WS_TABSTOP|BS_OWNERDRAW);
-        control(L"BUTTON",WorkspaceUI::adjustArrangement,37,20,220,218,32,0,WS_TABSTOP);
+        control(L"STATIC",L"螢幕排列預覽",37,20,220,218,44,0,SS_OWNERDRAW|SS_NOPREFIX);
         control(L"BUTTON",L"分享本機畫面…",38,248,220,252,32,0,WS_TABSTOP|BS_OWNERDRAW);
         control(L"BUTTON",L"設定延伸桌面…",39,510,220,230,32,0,WS_TABSTOP);
         screen_info=control(L"EDIT",L"",0,20,220,720,190,0,ES_READONLY|ES_MULTILINE|WS_VSCROLL|WS_TABSTOP);
@@ -1075,24 +1109,10 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         out_peer=control(L"COMBOBOX",L"",0,180,301,300,170,0,CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL);out_controls.push_back(out_peer);
         out_controls.push_back(control(L"BUTTON",WorkspaceUI::connectDevice,27,500,298,240,34,0,WS_TABSTOP|BS_OWNERDRAW));
         out_info=control(L"STATIC",L"",0,20,352,720,46,0,SS_NOPREFIX);out_controls.push_back(out_info);
-        // 進階（與配對區塊互斥，y204–428：手動憑證／完整指紋／撤銷信任）
-        advanced_controls.push_back(control(L"STATIC",L"本機指紋 (SHA-256)",0,20,210,150,20,0));
-        fingerprint=control(L"EDIT",L"",0,180,206,420,28,0,ES_READONLY|ES_AUTOHSCROLL);advanced_controls.push_back(fingerprint);
-        btn_copy=control(L"BUTTON",L"複製指紋",5,612,206,128,28,0,WS_TABSTOP);advanced_controls.push_back(btn_copy);
-        advanced_controls.push_back(control(L"STATIC",L"本機公開憑證",0,20,248,150,20,0));
-        certificate=control(L"EDIT",L"",0,180,244,420,28,0,ES_READONLY|ES_AUTOHSCROLL);advanced_controls.push_back(certificate);
-        btn_export=control(L"BUTTON",L"匯出 .pem",6,612,244,128,28,0,WS_TABSTOP);advanced_controls.push_back(btn_export);
-        advanced_controls.push_back(control(L"STATIC",L"對方匯出的憑證",0,20,290,150,20,0));
-        path_edit=control(L"EDIT",L"",0,180,286,420,28,0,ES_AUTOHSCROLL|WS_TABSTOP);advanced_controls.push_back(path_edit);
-        btn_choose=control(L"BUTTON",WorkspaceUI::chooseFile,7,612,286,128,28,0,WS_TABSTOP);advanced_controls.push_back(btn_choose);
-        advanced_controls.push_back(control(L"STATIC",L"對方顯示的指紋",0,20,332,150,20,0));
-        peer_edit=control(L"EDIT",L"",0,180,328,420,28,0,ES_AUTOHSCROLL|WS_TABSTOP);SendMessageW(peer_edit,EM_SETLIMITTEXT,64,0);advanced_controls.push_back(peer_edit);
-        confirmed=control(L"BUTTON",L"我已在主控端畫面核對指紋",8,20,366,320,26,0,BS_AUTOCHECKBOX|WS_TABSTOP);advanced_controls.push_back(confirmed);
-        btn_trust=control(L"BUTTON",L"核對後信任裝置",9,410,364,190,30,0,WS_TABSTOP);advanced_controls.push_back(btn_trust);
-        peers=control(L"COMBOBOX",L"",0,20,402,380,200,0,CBS_DROPDOWNLIST|WS_VSCROLL|WS_TABSTOP);advanced_controls.push_back(peers);
-        btn_revoke=control(L"BUTTON",L"移除所選裝置",10,410,400,190,30,0,WS_TABSTOP);advanced_controls.push_back(btn_revoke);
+        // 已配對的裝置與移除（配對區塊收合時顯示）
+        peers=control(L"COMBOBOX",L"",0,20,402,380,200,0,CBS_DROPDOWNLIST|WS_VSCROLL|WS_TABSTOP);
+        btn_revoke=control(L"BUTTON",L"移除所選裝置",10,410,400,190,30,0,WS_TABSTOP);
         // 摺疊開關列與診斷面板：排在區塊下方，區塊收合時整組上移
-        view_toggle=control(L"BUTTON",L"憑證與手動配對",16,20,440,300,30,0,WS_TABSTOP);placements.back().zone=1;
         diag_edit=control(L"EDIT",L"",0,20,185,720,66,0,ES_READONLY|ES_MULTILINE|WS_VSCROLL|WS_TABSTOP);placements.back().zone=1;ShowWindow(diag_edit,SW_HIDE);
         // 底部資訊與控制（對齊視窗底緣，永不被版面擠出）
         notice=control(L"STATIC",L"",0,20,0,720,44,76,SS_NOPREFIX);
@@ -1200,7 +1220,6 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         if(!setup&&id==49){pairForm=!pairForm;if(!manual&&!pairForm)SetWindowTextW(out_ip,L"");if(!pairForm)SetWindowTextW(out_code,L"");apply_view();refresh();return 0;}
         if(!setup&&id==47){page=2;apply_view();result(call(R"({"op":"pair_start"})"));refresh();return 0;}
         if(!setup&&id==48){diagnostic=0;nextReport=0;page=4;apply_view();refresh(true);return 0;}
-        if(!setup&&id==37){editScreens();return 0;}
         if(!setup&&id==39){
             if(MessageBoxW(window,L"已安裝虛擬顯示器或已接上第二台螢幕時，請在 Windows 顯示設定選擇「延伸」。開啟顯示設定？",L"設定延伸桌面",MB_OKCANCEL)==IDOK)
                 ShellExecuteW(window,L"open",L"ms-settings:display",nullptr,nullptr,SW_SHOWNORMAL);
@@ -1251,9 +1270,6 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         else if(id==19)result(call("{\"op\":\"update_now\"}"));
         else if(id==20)result(call(std::string("{\"op\":\"auto_update\",\"enabled\":")+(SendMessageW(auto_update,BM_GETCHECK,0,0)==BST_CHECKED?"true}":"false}")));
         else if(id==4)result(call(std::string("{\"op\":\"startup\",\"enabled\":")+(SendMessageW(startup,BM_GETCHECK,0,0)==BST_CHECKED?"true}":"false}")));
-        else if(id==5)copy(text(fingerprint));else if(id==6){auto dst=choose(true);if(!dst.empty())result(call("{\"op\":\"export\",\"path\":"+quote(utf8(dst))+"}"));}
-        else if(id==7){auto file=choose(false);if(!file.empty())SetWindowTextW(path_edit,file.c_str());}
-        else if(id==9){if(SendMessageW(confirmed,BM_GETCHECK,0,0)!=BST_CHECKED){set(notice,"請先在主控端畫面核對指紋");return 0;}result(call("{\"op\":\"trust\",\"path\":"+quote(utf8(text(path_edit)))+",\"fingerprint\":"+quote(utf8(text(peer_edit)))+"}"));refresh();}
         else if(id==10){int selected=(int)SendMessageW(peers,CB_GETCURSEL,0,0);if(selected>=0&&selected<(int)peer_fps.size()){
             if(MessageBoxW(h,L"移除所選裝置？\n\n這台電腦會立即停止信任它；若它正在連線，連線會中斷。之後需要重新配對才能連線。",L"ShareScreen",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES)return 0;
             result(call("{\"op\":\"revoke\",\"fingerprint\":"+quote(peer_fps[(size_t)selected])+"}"));refresh();}}
@@ -1274,7 +1290,6 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             }
             refresh();
         }
-        else if(id==16){outbound=false;advanced=!advanced;apply_view();}
         else if(id==18)result(call("{\"op\":\"launch\"}"));
         else if(id==11){if(!setup)call("{\"op\":\"stop\"}");DestroyWindow(h);}
         else if(id==101)begin_op("{\"op\":\"install\"}");
@@ -1327,7 +1342,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     if(msg==WM_DESTROY){if(canvasBrush)DeleteObject(canvasBrush);if(panelBrush)DeleteObject(panelBrush);if(sideBrush)DeleteObject(sideBrush);canvasBrush=panelBrush=sideBrush=nullptr;if(accProps){accProps->Release();accProps=nullptr;}KillTimer(h,1);if(!setup)Shell_NotifyIconW(NIM_DELETE,&tray);if(font)DeleteObject(font);if(head)DeleteObject(head);if(big)DeleteObject(big);if(title)DeleteObject(title);PostQuitMessage(0);return 0;}
     return DefWindowProcW(h,msg,wp,lp);
 }
-extern "C" int ss_manager_show(Action a,Free f,int is_setup,int hidden){action=a;free_result=f;setup=is_setup!=0;quiet=hidden!=0;advanced=false;diag=false;tray_hint=false;op_active=false;pairing_open=false;state_colour=inkColor;announced_request.clear();tray_state.clear();tray={};enable_visual_styles();placements.clear();quick_controls.clear();advanced_controls.clear();peer_fps.clear();last_trusted.clear();const wchar_t* cls=setup?L"ShareScreenSetup":L"ShareScreenManager";if(HWND old=FindWindowW(cls,nullptr)){ShowWindow(old,SW_RESTORE);SetForegroundWindow(old);return 0;}WNDCLASSW c={};c.lpfnWndProc=proc;c.hInstance=GetModuleHandleW(nullptr);c.lpszClassName=cls;c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hIcon=app_icon(SM_CXICON,SM_CYICON);c.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);RegisterClassW(&c);
+extern "C" int ss_manager_show(Action a,Free f,int is_setup,int hidden){action=a;free_result=f;setup=is_setup!=0;quiet=hidden!=0;diag=false;tray_hint=false;op_active=false;pairing_open=false;state_colour=inkColor;announced_request.clear();tray_state.clear();tray={};enable_visual_styles();placements.clear();quick_controls.clear();peer_fps.clear();last_trusted.clear();const wchar_t* cls=setup?L"ShareScreenSetup":L"ShareScreenManager";if(HWND old=FindWindowW(cls,nullptr)){ShowWindow(old,SW_RESTORE);SetForegroundWindow(old);return 0;}WNDCLASSW c={};c.lpfnWndProc=proc;c.hInstance=GetModuleHandleW(nullptr);c.lpszClassName=cls;c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hIcon=app_icon(SM_CXICON,SM_CYICON);c.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);RegisterClassW(&c);
     DWORD style=WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN;RECT rc={0,0,setup?760:760+SIDE,setup?470:780};AdjustWindowRectEx(&rc,style,FALSE,0);
     font=nullptr;head=nullptr;big=nullptr;title=nullptr;
     HWND h=CreateWindowW(cls,setup?L"ShareScreen 安裝程式":WorkspaceUI::workspaceTitle,style,CW_USEDEFAULT,CW_USEDEFAULT,rc.right-rc.left,rc.bottom-rc.top,nullptr,nullptr,c.hInstance,nullptr);if(!h)return 1;SendMessageW(h,WM_SETICON,ICON_SMALL,(LPARAM)app_icon(SM_CXSMICON,SM_CYSMICON));

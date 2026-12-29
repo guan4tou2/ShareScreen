@@ -214,7 +214,6 @@ extension AppState {
                     }
                 }
             }
-            if let proposal = snapshot.workspace_edit { receiveProposal(proposal) }
             if let action = snapshot.workspace_request, action != 0 { handleWorkspaceRequest(action) }
             resumeIfChosen()
             resumeAfterUnlockIfReady()

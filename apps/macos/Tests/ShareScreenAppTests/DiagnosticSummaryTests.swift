@@ -7,9 +7,7 @@ final class DiagnosticSummaryTests: XCTestCase {
     func testSummaryNeverCopiesIdentityCodesNamesPathsOrRawErrors() {
         let app = RemoteLayoutTests().makeState()
         app.expectedFingerprint = "SECRET_PIN"
-        app.ownFingerprint = "SECRET_LOCAL_PIN"
         app.pairingCode = "123456"
-        app.peerCertificate = "/Users/PRIVATE_PERSON/secret.pem"
         app.pairingMessage = "SECRET_PAIRING"
         app.statusMessage = "TYPED_INPUT"
         app.connectionState = .error

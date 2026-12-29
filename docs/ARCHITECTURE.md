@@ -283,6 +283,6 @@ Mac 的 event tap 繼續使用主執行緒。網路列舉和定期權限檢查�
 
 ### 0.14.8 螢幕操作
 
-WorkspaceLayout 僅在授權後送出，包含本次修訂號與替代 ID。Windows 沿用 ArrangeEdit 做吸附，WorkspaceEdit 只回傳修訂號與座標。Mac 依原始排列重建，核對授權、版本與本機草稿後才能手動套用。
+WorkspaceLayout 僅在授權後送出，包含本次修訂號與替代 ID；Windows 只用它畫「螢幕」頁的唯讀預覽。0.15 起排列只在主控端編輯：0.14 接收端送來的 WorkspaceEdit 仍被接受（連線不中斷），但直接丟棄。
 
 Windows 主控在 Mac 同意後以 GDI 擷取所選螢幕，前後重新核對來源與桌面可用性。優先使用 Media Foundation H.264 1080p30，編碼器不可用時使用 WIC JPEG 1080p24。Mac 分別以 VideoToolbox 和 ImageIO 解碼。

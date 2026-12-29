@@ -164,7 +164,6 @@ fn main() {
     println!("cargo:rerun-if-changed=native/cursor_overlay.hpp");
     println!("cargo:rerun-if-changed=native/manager.cpp");
     println!("cargo:rerun-if-changed=native/image_codec.cpp");
-    println!("cargo:rerun-if-changed=native/layout_editor.hpp");
     println!("cargo:rerun-if-changed=native/covered_window.hpp");
     println!("cargo:rerun-if-changed=native/app.rc");
     println!("cargo:rerun-if-changed=native/app.ico");

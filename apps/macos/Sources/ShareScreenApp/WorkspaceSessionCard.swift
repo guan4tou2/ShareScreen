@@ -42,18 +42,6 @@ struct SessionCard: View {
                 .disabled(
                     !app.allowWindowsModes
                         && (!app.macModeTargetReady || !app.screenCaptureGranted || app.switchingMode))
-                if let draft = app.layoutProposal {
-                    Text("對方建議的新排列")
-                    if let layout = try? JSONDecoder().decode(AppState.Arrangement.self, from: Data(draft.utf8)) {
-                        ForEach(layout.blocks) { b in
-                            Text("\(app.displayName(for:b))，(\(b.x), \(b.y))").font(.caption)
-                        }
-                    }
-                    HStack {
-                        Button("停止控制並套用") { app.acceptProposal() }.disabled(app.switchingMode)
-                        Button("拒絕") { app.layoutProposal = nil }
-                    }
-                }
                 Hint(
                     app.allowWindowsModes
                         ? "對方可在首頁或螢幕頁切換。此裝置會記住這個選擇，之後每次開始控制都自動允許。"

@@ -343,60 +343,29 @@ fn launch() -> Result<(), String> {
     });
     Ok(())
 }
-fn edit_layout(status: &Value, v: &Value) -> Result<Value, String> {
-    use sharescreen_core::{ArrangeEdit, ArrangeLayout};
-    let revision = status["layout"][0]
-        .as_u64()
-        .ok_or("請在主控端開啟排列授權")?
-        .to_string();
-    let mut layout: ArrangeLayout =
-        serde_json::from_str(status["layout"][1].as_str().ok_or("無法讀取排列")?)
-            .map_err(|_| "排列格式錯誤")?;
-    if !(2..=8).contains(&layout.blocks.len())
-        || status["mode_access"] != true
-        || status["changing"] == true
-    {
-        return Err("無法編輯目前排列".into());
+/// The arrangement the controller shared, as `rect{i}`/`name{i}` fields for the read-only preview
+/// on the screen page. Editing happens only on the controller.
+fn layout_preview(output: &mut Value) {
+    let Some(layout) = output["layout"][1]
+        .as_str()
+        .and_then(|text| serde_json::from_str::<sharescreen_core::ArrangeLayout>(text).ok())
+    else {
+        return;
+    };
+    // The C++ preview adds these in 32-bit ints.
+    let sane = |b: &sharescreen_core::ArrangeBlock| {
+        b.x.abs() <= 1_000_000
+            && b.y.abs() <= 1_000_000
+            && (1..=100_000).contains(&b.width)
+            && (1..=100_000).contains(&b.height)
+    };
+    if !(1..=8).contains(&layout.blocks.len()) || !layout.blocks.iter().all(sane) {
+        return;
     }
-    ArrangeEdit::validate_blocks(&layout.blocks).map_err(|e| e.to_string())?;
-    if v["op"] != "layout_read" {
-        if v["revision"] != revision || v["token"] != status["workspace_token"] {
-            return Err("排列已變更，請重新開啟".into());
-        }
-        let p: Vec<[i32; 2]> =
-            serde_json::from_value(v["positions"].clone()).map_err(|_| "無效座標")?;
-        if p.len() != layout.blocks.len()
-            || p.iter().flatten().any(|x| x.unsigned_abs() > 1_000_000)
-        {
-            return Err("無效排列".into());
-        }
-        for (b, [x, y]) in layout.blocks.iter_mut().zip(p) {
-            b.x = x.into();
-            b.y = y.into()
-        }
-        if v["op"] == "layout_drag" {
-            let n = v["index"].as_u64().ok_or("未選擇螢幕")? as usize;
-            let id = layout.blocks.get(n).ok_or("無效螢幕")?.id.clone();
-            let mut edit = ArrangeEdit::from_layouts(layout.clone(), layout);
-            edit.magnetic_drag(
-                &id,
-                v["dx"].as_i64().ok_or("dx")?,
-                v["dy"].as_i64().ok_or("dy")?,
-                v["radius"].as_i64().unwrap_or(24),
-                true,
-            )
-            .map_err(|e| e.to_string())?;
-            layout = edit.working().clone()
-        } else {
-            ArrangeEdit::validate_blocks(&layout.blocks).map_err(|e| e.to_string())?
-        }
-    }
-    let mut result = json!({"revision":revision,"token":status["workspace_token"]});
     for (i, b) in layout.blocks.iter().enumerate() {
-        result[format!("name{i}")] = json!(b.name);
-        result[format!("rect{i}")] = json!(format!("{} {} {} {}", b.x, b.y, b.width, b.height));
+        output[format!("name{i}")] = json!(b.name);
+        output[format!("rect{i}")] = json!(format!("{} {} {} {}", b.x, b.y, b.width, b.height));
     }
-    Ok(result)
 }
 fn action(value: Value) -> Result<Value, String> {
     let state = STATE
@@ -417,12 +386,11 @@ fn action(value: Value) -> Result<Value, String> {
             Ok(json!({}))
         }
         "update_result" => Ok(json!({"message":UPDATE.lock().unwrap().take()})),
-        "layout_read" | "layout_drag" => edit_layout(&report(), &value),
         "workspace" => {
             let token = text("token")?;
             let action = value["action"]
                 .as_u64()
-                .filter(|v| matches!(v, 1 | 2 | 5))
+                .filter(|v| matches!(v, 1 | 2))
                 .ok_or("未知操作")?;
             let worker = state.worker.lock().map_err(|_| "無法確認共享狀態")?;
             let mut child = worker
@@ -440,16 +408,11 @@ fn action(value: Value) -> Result<Value, String> {
             {
                 return Err("請在 Mac 允許本次操作".into());
             }
-            if action == 5 {
-                edit_layout(&status.0, &value)?;
-            }
             drop(status);
-            let command = json!({"op":"workspace","action":action,"positions":value["positions"],"revision":value["revision"],"token":token});
+            let command = json!({"op":"workspace","action":action,"token":token});
             writeln!(child.stdin.as_mut().ok_or("未開始共享")?, "{command}")
                 .map_err(|_| "無法送出要求")?;
-            Ok(
-                json!({"message":if action==5{"已送出建議，請在 Mac 確認。"}else{"已要求切換，請查看上方連線狀態。"}}),
-            )
+            Ok(json!({"message":"已要求切換，請查看上方連線狀態。"}))
         }
         "file_send" | "file_save" => {
             let worker = state.worker.lock().map_err(|_| "無法確認共享狀態")?;
@@ -546,7 +509,7 @@ fn action(value: Value) -> Result<Value, String> {
         }
         "status" => {
             let mut output = report();
-            output["editable"] = json!(output["layout"].is_array());
+            layout_preview(&mut output);
             {
                 let mut out = state.outgoing.lock().unwrap();
                 output["out_message"] = json!(out.poll());
@@ -595,9 +558,6 @@ fn action(value: Value) -> Result<Value, String> {
                 output["pair_status"] = json!("先顯示配對碼，再到另一台電腦輸入");
                 output["pair_detail"] = json!("只需配對一次；之後不用交換憑證或輸入指紋。");
             }
-            output["fingerprint"] = json!(state.identity.fingerprint_hex);
-            output["certificate"] =
-                json!(sharescreen_session::identity::cert_path(&state.directory).to_string_lossy());
             let trusted = TrustStore::open(&state.directory)
                 .map_err(|e| e.to_string())?
                 .list()
@@ -864,29 +824,6 @@ fn action(value: Value) -> Result<Value, String> {
             let allow = text("op")? == "pair_approve";
             host.server.decide(text("request_id")?, allow)?;
             Ok(json!({"message":if allow {"正在完成配對…"} else {"已拒絕此配對要求。"}}))
-        }
-        "export" => {
-            let target = PathBuf::from(text("path")?);
-            if target.extension().and_then(|s| s.to_str()) != Some("pem") {
-                return Err("請以 .pem 保存公開憑證。".into());
-            }
-            let source = sharescreen_session::identity::cert_path(&state.directory);
-            if source != target {
-                std::fs::copy(source, target).map_err(|e| e.to_string())?;
-            }
-            Ok(json!({"message":"公開憑證已匯出；請交給 Mac 並在主控端 核對 Windows 指紋。"}))
-        }
-        "trust" => {
-            let path = PathBuf::from(text("path")?);
-            if std::fs::metadata(&path).map_err(|e| e.to_string())?.len() > 20 * 1024 {
-                return Err("公開憑證檔過大。".into());
-            }
-            let pem = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-            TrustStore::open(&state.directory)
-                .map_err(|e| e.to_string())?
-                .add_with_expected_sha256(&pem, text("fingerprint")?)
-                .map_err(|e| format!("指紋與憑證不符或無法保存：{e}"))?;
-            Ok(json!({"message":"已信任 Mac。請在主控端信任此 Windows，再開始共享。"}))
         }
         "revoke" => {
             state.outgoing.lock().unwrap().stop();

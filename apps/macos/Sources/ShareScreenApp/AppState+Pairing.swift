@@ -1,19 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// 配對與信任：本機身分、六位配對碼、手動憑證、撤銷。
+/// 配對與信任：六位配對碼與撤銷。
 extension AppState {
-    func createIdentity() {
-        disconnect()
-        let reply = session.identity()
-        if reply["ok"] as? Bool == true {
-            ownFingerprint = reply["fingerprint"] as? String ?? ""
-            ownCertificatePath = reply["certificate_path"] as? String ?? ""
-            connectionMessage = "本機身分已建立；請將公開憑證交給對方並核對指紋"
-        } else {
-            connectionMessage = reply["error"] as? String ?? "身分建立失敗"
-        }
-    }
     func beginQuickPair() {
         let code = pairingCode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard code.count == 6, code.utf8.allSatisfy({ (48...57).contains($0) }) else {
@@ -92,26 +81,6 @@ extension AppState {
         pairingCode = ""
         pairingPhase = .idle
         pairingMessage = "已取消配對；已配對裝置不受影響"
-    }
-    func trustPeer(certificate: String? = nil, fingerprint: String? = nil) {
-        disconnect()
-        let certificate = certificate ?? peerCertificate
-        let fingerprint = (fingerprint ?? expectedFingerprint).trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        guard !certificate.isEmpty, !fingerprint.isEmpty else {
-            connectionMessage = "請選擇對方公開憑證並輸入已核對的指紋"
-            return
-        }
-        let reply = session.trust(certificate: certificate, fingerprint: fingerprint)
-        connectionMessage =
-            reply["ok"] as? Bool == true ? "已信任此裝置身分；對方也須信任本機公開憑證" : reply["error"] as? String ?? "配對失敗"
-        if reply["ok"] as? Bool == true {
-            if expectedFingerprint == fingerprint {
-                saveConnectionSettings()
-            } else {
-                selectProfile(fingerprint, pairedNow: true)
-            }
-        }
     }
     /// This Mac showed the code and the other computer entered it. Remember that computer the same
     /// way as when this Mac enters the code, so either side can start the pairing. Its address is

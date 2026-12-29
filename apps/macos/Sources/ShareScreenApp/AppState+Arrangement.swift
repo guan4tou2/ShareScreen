@@ -353,33 +353,3 @@ extension AppState {
         }
     }
 }
-
-extension AppState {
-    func receiveProposal(_ edit: LayoutProposal) {
-        guard allowWindowsModes, controlling, !switchingMode, edit.revision == layoutRevision,
-            sentLayout == layout.baseline, layout.working == layout.baseline,
-            var draft = (try? JSONDecoder().decode(Arrangement.self, from: Data(layout.baseline.utf8)))?.blocks,
-            edit.positions.count == draft.count
-        else { return }
-        for i in draft.indices {
-            let pair = edit.positions[i]
-            guard pair.count == 2, pair.allSatisfy({ $0.magnitude <= 1_000_000 }) else { return }
-            draft[i].x = pair[0]
-            draft[i].y = pair[1]
-        }
-        guard let data = try? JSONEncoder().encode(Arrangement(blocks: draft)) else { return }
-        let json = String(decoding: data, as: UTF8.self)
-        if Self.validationError(json) == nil { layoutProposal = json }
-    }
-    func acceptProposal() {
-        guard let draft = layoutProposal, allowWindowsModes, controlling, !switchingMode,
-            sentLayout == layout.baseline, layout.working == layout.baseline, Self.validationError(draft) == nil
-        else {
-            layoutProposal = nil
-            return
-        }
-        layout.working = draft
-        reloadWorking()
-        apply()
-    }
-}

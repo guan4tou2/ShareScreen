@@ -140,8 +140,6 @@ extension AppState {
 
 extension AppState {
     func clearWorkspaceAccess() {
-        sentLayout = nil
-        layoutProposal = nil
         allowWindowsModes = false
         modePointer = nil
     }
@@ -165,8 +163,8 @@ extension AppState {
             routeFingerprint == expectedFingerprint, !expectedFingerprint.isEmpty, sessionRoles?.send_video == true
         else { return }
         allowWindowsModes = session.deskCommand(3)
+        // The receiver shows this arrangement read-only; only this Mac edits it.
         if allowWindowsModes, layout.working == layout.baseline {
-            layoutRevision = UInt32.random(in: 1...UInt32.max)
             var copy = blocks
             for i in copy.indices {
                 let b = blocks[i]
@@ -174,10 +172,8 @@ extension AppState {
                     id: "panel-\(i)", name: String(displayName(for: b).prefix(48)), x: b.x, y: b.y, width: b.width,
                     height: b.height, ppi: b.ppi, dell: b.dell)
             }
-            if let data = try? JSONEncoder().encode(Arrangement(blocks: copy)),
-                session.deskCommand(5, [layoutRevision, String(decoding: data, as: UTF8.self)])
-            {
-                sentLayout = layout.baseline
+            if let data = try? JSONEncoder().encode(Arrangement(blocks: copy)) {
+                _ = session.deskCommand(5, [UInt32.random(in: 1...UInt32.max), String(decoding: data, as: UTF8.self)])
             }
         }
     }

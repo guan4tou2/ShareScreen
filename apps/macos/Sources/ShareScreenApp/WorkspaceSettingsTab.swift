@@ -209,13 +209,12 @@ struct SettingsTab: View {
     }
 }
 
-/// Rarely needed tools: addresses, pairing management, hardware and manual trust.
+/// Rarely needed tools: addresses, pairing management and hardware.
 struct AdvancedTab: View {
     @ObservedObject var app: AppState
     let pairAnother: () -> Void
     let openStatus: () -> Void
     @State var section = 0
-    @State private var peerFingerprintDraft = ""
     @State private var confirmForget = false
     private var busy: Bool { app.setupReadiness.busy }
     private var sessionActive: Bool { app.controlling || app.switchingMode || app.videoPhase == .active }
@@ -237,7 +236,6 @@ struct AdvancedTab: View {
             case 2:
                 diagnosticsCard
                 connectionCard
-                manualTrustCard
             default:
                 DiagnosticOverview(app: app)
                 HStack {
@@ -246,7 +244,6 @@ struct AdvancedTab: View {
                 }
             }
         }
-        .onAppear { peerFingerprintDraft = app.expectedFingerprint }
         .confirmationDialog("忘記已配對裝置？之後需要重新配對才能連線。", isPresented: $confirmForget) {
             Button("忘記此裝置", role: .destructive) { app.revokePeer() }
             Button("取消", role: .cancel) {}
@@ -287,39 +284,6 @@ struct AdvancedTab: View {
             Text(app.connectionMessage).textSelection(.enabled)
             Text(app.videoMessage).textSelection(.enabled)
             DiagnosticCopyView(app: app, alwaysVisible: true)
-        }
-    }
-
-    private var manualTrustCard: some View {
-        DashboardCard {
-            DisclosureGroup("手動憑證配對（備援）") {
-                Hint("一般使用只需要配對碼。建立身分或信任操作會中斷目前的連線。")
-                Button("建立／讀取本機身分") { app.createIdentity() }.disabled(app.controlling || app.switchingMode)
-                if !app.ownFingerprint.isEmpty {
-                    Text("本機指紋：\(app.ownFingerprint)").font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                    Button("顯示公開憑證") {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: app.ownCertificatePath)])
-                    }
-                }
-                HStack {
-                    TextField("對方公開憑證路徑", text: $app.peerCertificate)
-                    Button(WorkspaceUI.chooseFile) {
-                        let panel = NSOpenPanel()
-                        panel.canChooseDirectories = false
-                        panel.allowsMultipleSelection = false
-                        if panel.runModal() == .OK, let url = panel.url { app.peerCertificate = url.path }
-                    }
-                }
-                TextField("已核對的裝置指紋", text: $peerFingerprintDraft)
-                    .font(.system(.caption, design: .monospaced))
-                Button("核對後信任此裝置") {
-                    app.trustPeer(certificate: app.peerCertificate, fingerprint: peerFingerprintDraft)
-                }
-                .disabled(
-                    app.controlling || app.switchingMode || app.peerCertificate.isEmpty
-                        || peerFingerprintDraft.isEmpty)
-            }
         }
     }
 }

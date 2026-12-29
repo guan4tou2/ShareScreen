@@ -29,7 +29,6 @@ final class ArrangementStore: ObservableObject {
     @Published var inlineError: String?
     @Published var demoMode = true
     @Published var savedAtText: String?
-    @Published var layoutProposal: String?
 }
 
 /// The extended desktop: its phase, chosen screen and quality.
@@ -117,10 +116,6 @@ extension AppState {
     var savedAtText: String? {
         get { arrangement.savedAtText }
         set { arrangement.savedAtText = newValue }
-    }
-    var layoutProposal: String? {
-        get { arrangement.layoutProposal }
-        set { arrangement.layoutProposal = newValue }
     }
 
     var videoPhase: VideoPhase {
