@@ -44,7 +44,6 @@ pub type ControllerOpen = Arc<dyn Fn(std::sync::Weak<SessionInner>, u32, u32) + 
 pub struct SessionLimits {
     pub receiver_grant: Option<Arc<crate::host::Grant>>,
     pub workspace: Option<Arc<Mutex<std::sync::Weak<SessionInner>>>>,
-    pub open_desk: Option<crate::desk::Open>,
     pub open_controller: Option<ControllerOpen>,
     pub receive_target: Option<(u32, u32, Arc<dyn InputBackend>)>,
     pub clipboard_only: bool,
@@ -98,7 +97,6 @@ impl Default for SessionLimits {
         SessionLimits {
             receiver_grant: None,
             workspace: None,
-            open_desk: None,
             open_controller: None,
             receive_target: None,
             clipboard_only: false,
@@ -150,7 +148,6 @@ pub struct SessionInner {
     pub workspace_request: std::sync::atomic::AtomicU8,
     /// Accepted remote input, for the receiver to show that someone controls it now.
     pub input_activity: InputActivity,
-    pub desk: crate::desk::Desk,
     pub peer_jpeg: AtomicBool,
     pub peer_video: AtomicBool,
     pub roles: OnceLock<sharescreen_protocol::roles::Offer>,
@@ -225,7 +222,6 @@ impl SessionInner {
             workspace_access: AtomicBool::new(false),
             workspace_request: Default::default(),
             input_activity: Default::default(),
-            desk: Default::default(),
             peer_jpeg: Default::default(),
             peer_video: AtomicBool::new(false),
             fingerprint_hex,
@@ -557,7 +553,10 @@ fn apply_payload(
         ControlMsg::WorkspaceRequest {
             action: action @ 1..=3,
         } if role_client => {
-            if (action == 3 || inner.workspace_access.load(Ordering::SeqCst))
+            // 3 asked for the 0.14 two-way invitation (replaced by the shared pointer): accepted
+            // so an older receiver's request does not end the session, and dropped.
+            if action != 3
+                && inner.workspace_access.load(Ordering::SeqCst)
                 && inner
                     .roles
                     .get()
@@ -571,12 +570,11 @@ fn apply_payload(
             Err("workspace-direction".into())
         }
         ControlMsg::DeskGrant { epoch, edges } if !role_client => {
-            crate::desk::open(inner, epoch, edges)
+            crate::desk::refuse(inner, epoch, &edges)
         }
-        ControlMsg::DeskEvent { epoch, data } if role_client => inner.desk.receive(epoch, data),
-        ControlMsg::DeskPause { epoch, landing } if !role_client => {
-            crate::desk::pause(inner, epoch, landing)
-        }
+        // Only follow a desk this app never opens (0.14 peers); nothing to do.
+        ControlMsg::DeskEvent { .. } if role_client => Ok(()),
+        ControlMsg::DeskPause { .. } if !role_client => Ok(()),
         ControlMsg::DeskGrant { .. }
         | ControlMsg::DeskEvent { .. }
         | ControlMsg::DeskPause { .. } => Err("desk-direction".into()),
@@ -697,8 +695,7 @@ fn apply_payload(
                 }
                 // Only park beneath this session's existing Mac receiver, after
                 // all held inputs have been released. Never click a covered desktop.
-                if returning_to_mac && !inner.desk.armed() && inner.video.status().phase == "active"
-                {
+                if returning_to_mac && inner.video.status().phase == "active" {
                     if let Some(id) = inner.video.blocked_monitor() {
                         if let Some(monitor) = inner.monitors().into_iter().find(|m| m.id == id) {
                             backend

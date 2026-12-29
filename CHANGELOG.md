@@ -6,6 +6,7 @@
 
 ## 未發佈
 
+- 連線期間的雙向鍵鼠只保留「共用游標」：移除 0.14.6 的「開啟／停止雙向鍵鼠」、Windows「螢幕」的「要求雙向鍵鼠」、Windows 白底邀請視窗與藍邊跨屏條，以及 Mac 首頁的雙向邀請列。Windows 主控 Mac 的控制視窗與 F8 右側藍邊不受影響。0.14 的 Mac 仍送出雙向邀請時，Windows 立即回覆邀請已結束，連線與原本的控制不中斷；0.14 的 Windows 送來「要求雙向鍵鼠」時，Mac 直接忽略。C ABI 移除 `ss_desk_read` 與 `ss_desk_events`。尚未實機驗收。
 - 移除 0.11.0 的「讓對方控制本機」（中斷連線後交換鍵鼠方向；連線期間的雙向鍵鼠改用共用游標），以及 Mac「下次只連線共用剪貼簿」設定與 Windows 首頁「僅剪貼簿」按鈕。一般連線在未開始控制時本來就只同步剪貼簿。0.14 的對端仍以僅剪貼簿連線時，兩端標示「對方只開放剪貼簿」，不提供鍵鼠與畫面。Windows 若上次選的是僅剪貼簿，登入後不再自動開始共享，等你手動按「開始共享」。C ABI 移除 `ss_receive_input` 與 `ss_receive_events`。尚未實機驗收。
 - Mac 送出鍵鼠的熱路徑不再經過 JSON：新增定型 C ABI `ss_session_send_move`／`_button`／`_key`／`_scroll`，以整數狀態碼回報（0 已排入、-1 參數無效、-2 未連線、-3 被拒、-4 已攔截的內部錯誤），每筆事件不再序列化、解析與配置字串。`release_all` 等低頻訊息仍走 `ss_session_send`。尚未實機驗收。
 - 內部整理：Mac 的 `RemoteInputController.swift`（1,200 行）依責任拆成四個檔案：類別本體、`EventTapLifecycle.swift`（event tap 建立／重啟、安全輸入、螢幕清單與前景租約）、`RemoteInputDispatcher.swift`（本機指標、按鍵與捲動分派）、`DeskInputConsumer.swift`（Windows 藍邊、模式切換的指標保存與 Windows 自己的鍵鼠），每檔不超過 400 行，行為不變。尚未實機驗收。

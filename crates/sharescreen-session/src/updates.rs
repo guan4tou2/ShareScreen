@@ -24,10 +24,6 @@ fn version(tag: &str) -> Option<([u32; 3], bool)> {
     parts.next().is_none().then_some((result, raw == number))
 }
 
-/// Before 0.14.7, requesting the keyboard invitation required display access.
-pub fn independent_desk_request(peer: &str) -> bool {
-    version(&format!("v{peer}")).is_some_and(|(numbers, _)| numbers >= [0, 14, 7])
-}
 fn latest(rows: &[Value], stable: bool) -> Option<String> {
     let current = (version(concat!("v", env!("CARGO_PKG_VERSION")))?.0, stable);
     let newest = rows
@@ -126,13 +122,15 @@ mod tests {
             {"name":"ShareScreen-Mac.dmg","state":"uploaded"},{"name":"ShareScreenSetup-Windows-x64.exe","state":"uploaded"}]})
     }
     #[test]
-    fn desk_request_requires_compatible_version() {
-        for version in ["0.14.7", "0.14.7-dev", "0.15.0", "1.0.0"] {
-            assert!(independent_desk_request(version))
+    fn versions_parse_only_plain_and_dev_releases() {
+        for tag in ["v0.14.7", "v0.14.7-dev", "v0.15.0", "v1.0.0"] {
+            assert!(version(tag).is_some(), "{tag}")
         }
-        for version in ["", "0.14.6", "0.14.6-dev", "0.14.7-beta"] {
-            assert!(!independent_desk_request(version))
+        for tag in ["v", "v0.14.7-beta", "v0.14"] {
+            assert!(version(tag).is_none(), "{tag}")
         }
+        assert!(version("v0.14.7").unwrap().0 > version("v0.14.6").unwrap().0);
+        assert_eq!(version("v0.14.7-dev").map(|v| v.1), Some(false));
     }
     #[test]
     fn channels_and_numeric_order() {

@@ -171,13 +171,6 @@ final class SessionBridge {
         }
         return json.withCString { ss_desk_command(handle, action, $0) == 1 }
     }
-    func readDesk(into buffer: inout [Int32]) -> Int {
-        guard let handle else { return -1 }
-        return buffer.withUnsafeMutableBufferPointer { words in
-            guard let base = words.baseAddress else { return -1 }
-            return Int(ss_desk_read(handle, base, Int32(words.count)))
-        }
-    }
     /// Tells Windows whether its own mouse and keyboard drive this Mac's pointer; false when it cannot.
     func sharedPointer(active: Bool, onPeer: Bool) -> Bool {
         guard let handle else { return false }

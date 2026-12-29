@@ -277,8 +277,8 @@ Mac 的 event tap 繼續使用主執行緒。網路列舉和定期權限檢查�
 
 ## 雙向工作區（0.14.6）
 
-- WorkspaceAccess 由 Mac 依本次使用者設定送出。Windows 管理視窗透過既有子程序管道傳送要求，核對當次連線識別及時效後送出 WorkspaceRequest。Mac 只處理最新一筆，重新檢查授權、角色、配對及切換狀態。Windows 模式、Mac 延伸、請求雙向鍵鼠分別為 1、2、3。第 3 項只顯示請求。
-- DeskGrant 只描述本次授權代次與可見 Windows 螢幕的相接區段。Windows 確認並取得前景焦點後才送 DeskEvent。事件包含釋放、位移、按鈕、鍵盤、捲動、進入、接受或結束。Mac 主執行緒從有上限的佇列取用。DeskPause 讓 Windows 端放回本機游標，選用的落點只能在可見螢幕內。雙向控制沿用原本的雙向 TLS 連線，不改變原來的輸入角色。
+- WorkspaceAccess 由 Mac 依本次使用者設定送出。Windows 管理視窗透過既有子程序管道傳送要求，核對當次連線識別及時效後送出 WorkspaceRequest。Mac 只處理最新一筆，重新檢查授權、角色、配對及切換狀態。Windows 模式與 Mac 延伸分別為 1、2。0.14 的 3（請求雙向鍵鼠）仍被接受以免斷線，但直接丟棄。
+- 0.15 移除 DeskGrant／DeskEvent／DeskPause 的雙向鍵鼠（藍邊邀請）；連線期間的雙向鍵鼠只用共用游標。協定型別保留：0.14 主控端送 DeskGrant 時，接收端立即回 DeskEvent 結束（7），連線不中斷；DeskPause 與 DeskEvent 直接忽略。
 - ModePointer 保存切換前的設備、排列、螢幕識別與邏輯座標。新路由就緒後才還原。虛擬畫面用原生桌面座標，Windows 以螢幕內像素定位。失敗或中斷時丟棄。雙向控制區在模式切換後重建，需在 Windows 再確認。
 
 ### 0.14.8 螢幕操作

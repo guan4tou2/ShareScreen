@@ -404,7 +404,7 @@ static void relayout(){
             if(p.c==detail_button&&session_busy){x=S(438);width=S(114);}
             if(id==34||id==35){x=S(id==34?20:386);y=S(180);width=S(354);height=S(WorkspaceUI::cardHeight);}
             if(id==45||id==46){x=S(id==45?23:176);y=S(150);width=S(150);height=S(30);}
-            if(id==36||id==37){x=S(id==36?20:386);y=S(266);width=S(354);}
+            if(id==37){x=S(386);y=S(266);width=S(354);}
             if(p.c==screen_info&&workspace_live)y=S(312);
             if(p.c==screen_info&&!workspace_live)y=S(page==1?274:319);
             if(p.c==home_help)y=S(235);
@@ -456,7 +456,7 @@ static void relayout(){
                 int span=r.right-2*S(20)+S(4);
                 x=S(20)+span*(id-40)/5;
                 width=S(20)+span*(id-39)/5-x-S(4);
-            }else if(id==34||id==35||id==36||id==37){
+            }else if(id==34||id==35||id==37){
                 width=(r.right-2*S(20)-S(WorkspaceUI::gutter))/2;
                 x=(id==46||id==35||id==37)?r.right-S(20)-width:S(20);
             }else if(width==S(720))width+=extra;
@@ -585,7 +585,7 @@ static void enable_visual_styles(){
     LoadLibraryW(L"comctl32.dll");
 }
 static NOTIFYICONDATAW tray={};
-static std::string transfer_token,workspace_token,desk_epoch;
+static std::string transfer_token,workspace_token;
 #include "layout_editor.hpp"
 static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"status\"}");set(state_label,field(status,"state_label"));
     if(setup){ // 安裝模式：標題由 Rust 依 fresh/update/--uninstall 給予；這裡只填細節與按鈕可見性
@@ -627,7 +627,6 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
     set(transfer_state,received?"已收到檔案，請按「另存檔案」並填寫檔名與副檔名。":(file.empty()?"可拖入單一檔案傳送（最多 16 MiB），請在兩端啟用共用剪貼簿。":file));
     if(!file.empty()&&received)set(transfer_state,file+"：尚有檔案待另存");
     workspace_token=field(status,"workspace_token");
-    desk_epoch=field(status,"desk_epoch");
     bool live=sharing&&!stopping&&!workspace_token.empty();
     bool active=busy||sharing||stopping||waiting;
     bool videoAllowed=flag(status,"can_share");
@@ -661,14 +660,10 @@ static void refresh(bool explicitReport=false){auto status=call("{\"op\":\"statu
         macSelected=mac;
         for(int id:{34,35})InvalidateRect(GetDlgItem(window,id),nullptr,TRUE);
     }
-    bool dual=flag(status,"dual");
     EnableWindow(GetDlgItem(window,34),allowed&&mac);
     EnableWindow(GetDlgItem(window,35),allowed&&!mac);
-    bool can_request=flag(status,"can_request");
-    EnableWindow(GetDlgItem(window,36),live&&((!changing&&can_request)||!desk_epoch.empty()));
     SetDlgItemTextW(window,34,(std::wstring(live&&!mac&&!changing?L"✓ ":L"")+WorkspaceUI::windowsMode).c_str());
     SetDlgItemTextW(window,35,(std::wstring(live&&mac&&!changing?L"✓ ":L"")+WorkspaceUI::macMode).c_str());
-    set(GetDlgItem(window,36),dual?WorkspaceUI::utf8::stopDualInput:(!desk_epoch.empty()?"取消邀請":WorkspaceUI::utf8::startDualInput));
     EnableWindow(GetDlgItem(window,37),allowed&&flag(status,"editable"));
     bool sending=flag(status,"sending");
     EnableWindow(GetDlgItem(window,38),flag(status,"can_share"));
@@ -1026,7 +1021,6 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         home_help=control(L"STATIC",L"主控其他電腦：輸入對方位址。首次配對請先在對方按「顯示配對碼」。",0,20,174,720,26,0,SS_NOPREFIX);
         control(L"BUTTON",WorkspaceUI::windowsMode,34,20,178,225,32,0,WS_TABSTOP|BS_OWNERDRAW);
         control(L"BUTTON",WorkspaceUI::macMode,35,255,178,225,32,0,WS_TABSTOP|BS_OWNERDRAW);
-        control(L"BUTTON",L"要求雙向鍵鼠",36,490,178,250,32,0,WS_TABSTOP);
         control(L"BUTTON",WorkspaceUI::adjustArrangement,37,20,220,218,32,0,WS_TABSTOP);
         control(L"BUTTON",L"分享本機畫面…",38,248,220,252,32,0,WS_TABSTOP|BS_OWNERDRAW);
         control(L"BUTTON",L"設定延伸桌面…",39,510,220,230,32,0,WS_TABSTOP);
@@ -1231,9 +1225,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             }
             return 0;
         }
-        if(!setup&&id>=34&&id<=36){
-            const int action=id==36&&!desk_epoch.empty()?4:id-33;
-            result(call("{\"op\":\"workspace\",\"action\":"+std::to_string(action)+",\"token\":"+quote(workspace_token)+",\"epoch\":"+quote(desk_epoch)+"}"));
+        if(!setup&&(id==34||id==35)){
+            result(call("{\"op\":\"workspace\",\"action\":"+std::to_string(id-33)+",\"token\":"+quote(workspace_token)+"}"));
             return 0;
         }
         if(!setup&&id==33&&!checking_update){

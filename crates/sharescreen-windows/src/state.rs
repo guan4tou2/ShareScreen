@@ -62,18 +62,16 @@ impl State {
         CODES.iter().find(|(_, c)| *c == code).map(|(s, _)| *s)
     }
 
-    /// Text for people. `dual` adds that two-way input is on.
-    pub fn label(self, dual: bool) -> &'static str {
-        match (self, dual) {
-            (State::Starting, _) => "正在啟動…",
-            (State::Changing, _) => "已連線，正在切換顯示模式…",
-            (State::MacExtended, true) => "已連線，延伸桌面，雙向鍵鼠",
-            (State::Windows, true) => "已連線，各自顯示，雙向鍵鼠",
-            (State::Reverse, _) => "已連線，本機主控",
-            (State::TextOnly, _) => "已連線，對方只開放剪貼簿",
-            (State::MacExtended, false) => "已連線，延伸桌面",
-            (State::Windows, false) => "已連線，各自顯示",
-            (State::Waiting, _) => "已啟動，等待已配對 Mac",
+    /// Text for people.
+    pub fn label(self) -> &'static str {
+        match self {
+            State::Starting => "正在啟動…",
+            State::Changing => "已連線，正在切換顯示模式…",
+            State::Reverse => "已連線，本機主控",
+            State::TextOnly => "已連線，對方只開放剪貼簿",
+            State::MacExtended => "已連線，延伸桌面",
+            State::Windows => "已連線，各自顯示",
+            State::Waiting => "已啟動，等待已配對 Mac",
         }
     }
 }
@@ -105,14 +103,8 @@ mod tests {
             State::live(false, false, false, false, false),
             State::Waiting
         );
-        assert_eq!(
-            State::live(true, true, true, false, true),
-            State::Changing
-        );
-        assert_eq!(
-            State::live(true, false, true, false, false),
-            State::Reverse
-        );
+        assert_eq!(State::live(true, true, true, false, true), State::Changing);
+        assert_eq!(State::live(true, false, true, false, false), State::Reverse);
         assert_eq!(
             State::live(true, false, false, true, false),
             State::TextOnly
@@ -129,15 +121,13 @@ mod tests {
 
     #[test]
     fn labels_use_no_dot_separators() {
-        for dual in [false, true] {
-            for state in [
-                State::Waiting,
-                State::Windows,
-                State::MacExtended,
-                State::Reverse,
-            ] {
-                assert!(!state.label(dual).contains('·'));
-            }
+        for state in [
+            State::Waiting,
+            State::Windows,
+            State::MacExtended,
+            State::Reverse,
+        ] {
+            assert!(!state.label().contains('·'));
         }
     }
 }

@@ -36,7 +36,7 @@
 
 - [ ] **Phase 0：減法清理（先瘦身再重構；完整保留 Mac↔Win、Mac↔Mac、Win↔Win 跨屏鍵鼠）**
   - [x] Task 0.1：移除舊版 0.11.0 斷線反向鍵鼠（`reverseRequested`）與 `clipboardOnly`／`textSession` 僅剪貼簿模式（已建置驗證，待實機）
-  - [ ] Task 0.2：合併雙向鍵鼠為單一「共用游標（`sharedPeerInput`）」方案，移除重疊的 `DeskGrant` 邀請視窗與多餘藍邊分支（保留同平台 Mac↔Mac、Win↔Win）
+  - [x] Task 0.2：合併雙向鍵鼠為單一「共用游標（`sharedPeerInput`）」方案，移除重疊的 `DeskGrant` 邀請視窗與多餘藍邊分支（保留同平台 Mac↔Mac、Win↔Win）（已建置驗證，待實機）
   - [ ] Task 0.3：移除 Windows 端排列編輯提議（`layout_editor.hpp`）、手動 `.pem`/64 碼指紋 UI 與前台「H.264 獨立幀」手動選項
   - [ ] Task 0.4：移除 USB/Thunderbolt 硬體埠掃描（`HardwareConnections`）、手動「傳送剪貼簿 PNG」按鈕、以及 Mac 遠端推送 Windows 更新（`peerUpdate`）
 - [ ] **Phase 1：架構底座與協定解耦**

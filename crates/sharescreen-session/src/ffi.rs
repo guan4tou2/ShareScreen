@@ -990,39 +990,3 @@ pub unsafe extern "C" fn ss_desk_command(
         },
     )
 }
-/// out must be a writable, exclusively borrowed buffer of at least 768 i32 words.
-#[no_mangle]
-pub unsafe extern "C" fn ss_desk_read(handle: *mut SessionInner, out: *mut i32, words: i32) -> i32 {
-    guard(
-        || -1,
-        || {
-            if handle.is_null() || out.is_null() || words < 768 {
-                return -1;
-            }
-            let s = inner_of(handle);
-            if s.is_breaking_down() {
-                return -1;
-            }
-            s.desk
-                .drain_into(unsafe { &mut *out.cast::<[[i32; 3]; 256]>() }) as i32
-        },
-    )
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn ss_desk_events(handle: *mut SessionInner) -> *mut c_char {
-    guard(std::ptr::null_mut, || {
-        if handle.is_null() {
-            return std::ptr::null_mut();
-        }
-        let inner = inner_of(handle);
-        if inner.is_breaking_down() {
-            return to_c("[[7,0,0]]".into());
-        }
-        let events = inner.desk.drain();
-        if events.is_empty() {
-            return std::ptr::null_mut();
-        }
-        to_c(serde_json::to_string(&events).unwrap())
-    })
-}

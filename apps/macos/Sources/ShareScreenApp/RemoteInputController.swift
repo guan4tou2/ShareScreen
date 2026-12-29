@@ -4,14 +4,6 @@ import CoreGraphics
 
 /// Native event tap on the main run loop; the transport callback must never block.
 final class RemoteInputController {
-    weak var deskSession: SessionBridge?
-    var deskTimer: Timer?
-    var deskBuffer = [Int32](repeating: 0, count: 768)
-    var deskStatus: ((String?) -> Void)?
-    var deskEdges = [DeskEdge]()
-    var deskAccepted = false
-    var deskActive = false
-    let deskInput = ReverseInput()
     var tap: CFMachPort?
     var source: CFRunLoopSource?
     var router: NativeInputRouter?

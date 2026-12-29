@@ -246,7 +246,7 @@ fn launch() -> Result<(), String> {
     }
     // Recorded so a background start knows sharing was chosen (see run()).
     sharescreen_session::fsutil::write_atomic(&state.directory.join("sharing-mode"), b"auto")
-    .map_err(|e| format!("無法儲存共享用途：{e}"))?;
+        .map_err(|e| format!("無法儲存共享用途：{e}"))?;
     let mut child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
         .args(["--identity-dir"])
         .arg(&state.directory)
@@ -263,7 +263,7 @@ fn launch() -> Result<(), String> {
     let stopped = Arc::new(Mutex::new(None::<Instant>));
     let progress = state.report.clone();
     *progress.lock().unwrap() = (
-        json!({"state":Live::Starting.code(),"state_label":Live::Starting.label(false),"details":"正在啟動輸入監視程序並偵測可用的私人網路。"}),
+        json!({"state":Live::Starting.code(),"state_label":Live::Starting.label(),"details":"正在啟動輸入監視程序並偵測可用的私人網路。"}),
         Instant::now(),
     );
     let reader_report = progress.clone();
@@ -422,7 +422,7 @@ fn action(value: Value) -> Result<Value, String> {
             let token = text("token")?;
             let action = value["action"]
                 .as_u64()
-                .filter(|v| (1..=5).contains(v))
+                .filter(|v| matches!(v, 1 | 2 | 5))
                 .ok_or("未知操作")?;
             let worker = state.worker.lock().map_err(|_| "無法確認共享狀態")?;
             let mut child = worker
@@ -434,11 +434,8 @@ fn action(value: Value) -> Result<Value, String> {
             let status = state.report.lock().map_err(|_| "無法確認連線")?;
             if token.is_empty()
                 || status.0["workspace_token"] != token
-                || (action != 4 && status.0["changing"] == true)
+                || status.0["changing"] == true
                 || (action <= 2 && status.0["mode_access"] != true)
-                || (action == 3 && status.0["can_request"] != true)
-                || (action == 4
-                    && (text("epoch")?.is_empty() || status.0["desk_epoch"] != value["epoch"]))
                 || status.1.elapsed() > Duration::from_secs(5)
             {
                 return Err("請在 Mac 允許本次操作".into());
@@ -447,11 +444,11 @@ fn action(value: Value) -> Result<Value, String> {
                 edit_layout(&status.0, &value)?;
             }
             drop(status);
-            let command = json!({"op":"workspace","action":action,"positions":value["positions"],"revision":value["revision"],"token":token,"epoch":value["epoch"]});
+            let command = json!({"op":"workspace","action":action,"positions":value["positions"],"revision":value["revision"],"token":token});
             writeln!(child.stdin.as_mut().ok_or("未開始共享")?, "{command}")
                 .map_err(|_| "無法送出要求")?;
             Ok(
-                json!({"message":if action==5{"已送出建議，請在 Mac 確認。"}else if action==4{"正在結束雙向鍵鼠，保留顯示模式。"}else if action==3{"請在 Mac 確認雙向鍵鼠。"}else{"已要求切換，請查看上方連線狀態。"}}),
+                json!({"message":if action==5{"已送出建議，請在 Mac 確認。"}else{"已要求切換，請查看上方連線狀態。"}}),
             )
         }
         "file_send" | "file_save" => {
@@ -645,10 +642,6 @@ fn action(value: Value) -> Result<Value, String> {
                 "接收端發生錯誤，請停止共享並確認連線後重試。"
             } else if running && output["changing"] == true {
                 "正在切換，完成後可繼續操作。"
-            } else if running && output["dual"] == true {
-                "雙向鍵鼠已就緒。移到藍邊或點一下進入 Mac，按 Esc 結束。"
-            } else if running && output["desk_epoch"].as_str().is_some_and(|s| !s.is_empty()) {
-                "請點一下雙向鍵鼠邀請視窗確認，或取消邀請。"
             } else if running && output["mode_access"] == true {
                 "可從首頁或螢幕頁切換顯示模式。"
             } else if running

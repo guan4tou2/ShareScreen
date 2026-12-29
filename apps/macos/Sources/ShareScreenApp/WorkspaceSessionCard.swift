@@ -3,7 +3,6 @@ import SwiftUI
 /// Shown once setup is complete: start or stop control and choose the mode.
 struct SessionCard: View {
     @ObservedObject var app: AppState
-    @State private var confirmDesk = false
     let performNextStep: () -> Void
     let openArrangement: () -> Void
     private var readiness: SetupReadiness { app.setupReadiness }
@@ -59,35 +58,6 @@ struct SessionCard: View {
                     app.allowWindowsModes
                         ? "對方可在首頁或螢幕頁切換。此裝置會記住這個選擇，之後每次開始控制都自動允許。"
                         : "允許後，對方能在所選螢幕啟動\(WorkspaceUI.macMode)。")
-            }
-            if app.windowsDeskRequest && app.controlling && app.deskStatus == nil {
-                HStack {
-                    Text("對方要求操作本機與延伸桌面").fixedSize(horizontal: false, vertical: true)
-                    Button("允許本次控制本機") { app.enableDesk() }.disabled(app.remoteOwnership || app.switchingMode)
-                    Button("拒絕") { app.windowsDeskRequest = false }
-                }
-            }
-            if let status = app.deskStatus {
-                HStack {
-                    Hint(status)
-                    Spacer()
-                    Button(WorkspaceUI.stopDualInput) { app.input.stopDesk() }
-                }
-            } else if !app.windowsDeskRequest && app.controlling && app.sessionRoles?.send_input == true
-                && app.videoSupported
-            {
-                Button(WorkspaceUI.startDualInput) { confirmDesk = true }
-                    .disabled(app.remoteOwnership || app.switchingMode)
-                    .confirmationDialog(
-                        "允許對方操作本機與延伸桌面？", isPresented: $confirmDesk, titleVisibility: .visible
-                    ) {
-                        Button("僅允許本次") {
-                            app.enableDesk()
-                        }
-                        Button("取消", role: .cancel) {}
-                    } message: {
-                        Text("請在對方電腦確認，再從藍邊進入。鍵盤跟隨游標。Windows 按 Esc 或 Mac 按 Ctrl＋Option＋Escape 結束。")
-                    }
             }
             if app.workspaceIssue == nil { Hint(app.connectionMessage) }
             if app.videoSupported {

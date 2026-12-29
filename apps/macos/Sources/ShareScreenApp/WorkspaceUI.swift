@@ -81,8 +81,6 @@ enum WorkspaceUI {
     static let receiverCodeHint = "在另一台電腦輸入這六位數字，兩分鐘內有效"
     static let receiverApproveHint = "確認這是你剛剛在另一台電腦發起的要求，再按「允許此裝置」"
     static let workspaceTitle = "ShareScreen 工作區"
-    static let stopDualInput = "停止雙向鍵鼠"
-    static let startDualInput = "開啟雙向鍵鼠"
     static let sixDigitCode = "六位配對碼"
     static let peerAddress = "對方 IPv4 位址"
     static let manualAddress = "找不到電腦？手動輸入對方位址"

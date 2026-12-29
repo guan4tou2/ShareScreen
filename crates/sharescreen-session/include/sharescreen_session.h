@@ -66,9 +66,6 @@ char* ss_session_revoke(const char* directory, const char* fingerprint);
 int64_t ss_host_frame(uint8_t* dst, size_t capacity, uint64_t ack);
 char* ss_host_action(const char* directory, const char* request);
 int32_t ss_desk_command(ss_session_handle_t* handle, int32_t action, const char* json);
-/* Caller provides 256 triplets. Returns event count, or -1 on disconnect or invalid arguments. */
-int32_t ss_desk_read(ss_session_handle_t* handle, int32_t* out, int32_t words);
-char* ss_desk_events(ss_session_handle_t* handle);
 /* Shared pointer: the agent's own mouse and keyboard drive this Mac's pointer. */
 int32_t ss_session_shared_pointer(ss_session_handle_t* handle, int32_t active, int32_t on_peer);
 char* ss_session_shared_events(ss_session_handle_t* handle);

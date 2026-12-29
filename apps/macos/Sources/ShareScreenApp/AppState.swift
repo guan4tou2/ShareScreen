@@ -60,7 +60,6 @@ final class AppState: ObservableObject {
     @Published var ownCertificatePath = ""
     var pairing: PairingBridge?
     var pairingTimer: Timer?
-    @Published var deskStatus: String?
     @Published var controlling = false
     @Published var remoteOwnership = false
     @Published var accessibilityGranted = false
@@ -192,9 +191,7 @@ final class AppState: ObservableObject {
     @Published var allowWindowsModes = false
     /// The person allowed this device to switch modes; granted again whenever control starts.
     @Published var rememberWorkspaceAccess = false
-    @Published var windowsDeskRequest = false
     var modePointer: ModePointer?
-    var resumeDeskForPeer: String?
     var resumeWindowsControl = false
     lazy var session = SessionBridge(directory: store.directory + "/identity")
     let input = RemoteInputController()

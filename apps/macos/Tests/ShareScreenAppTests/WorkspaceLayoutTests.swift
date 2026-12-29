@@ -26,8 +26,6 @@ final class WorkspaceLayoutTests: XCTestCase {
         app.receiverMonitor = "test"
         for phase in [VideoPhase.off, .preparing, .active, .error] {
             app.videoPhase = phase
-            app.windowsDeskRequest = phase == .off
-            app.deskStatus = phase == .active ? "雙向鍵鼠已就緒，從 Windows 藍邊進入" : nil
             for width: CGFloat in [570, 900] {
                 let card = SessionCard(app: app, performNextStep: {}, openArrangement: {})
                 let view = NSHostingView(rootView: card.frame(width: width))

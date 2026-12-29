@@ -33,12 +33,6 @@ extension RemoteInputController {
             stop(reason: EnvironmentStop.secureInput.reason, disposition: .pause)
             return pass
         }
-        if deskActive
-            && (measuresMotion || type == .keyDown || type == .leftMouseDown || type == .rightMouseDown
-                || type == .scrollWheel)
-        {
-            pauseDesk()
-        }
         let code = UInt16(clamping: event.getIntegerValueField(.keyboardEventKeycode))
         if type == .keyDown && KeyMapping.isEmergency(code: code, flags: event.flags) {
             stop(reason: "已緊急停止遠端控制")

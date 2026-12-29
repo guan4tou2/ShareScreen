@@ -115,7 +115,6 @@ extension RemoteInputController {
     }
 
     func stop(reason: String? = nil, disposition: InputStopDisposition = .disconnect) {
-        stopDesk()
         if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
         spaceObserver = nil
         if displayObserverRegistered {
@@ -264,7 +263,6 @@ extension RemoteInputController {
     }
 
     func recoverTap() -> Bool {
-        stopDesk()
         guard let tap,
             recoveryBudget.allow(
                 at: ProcessInfo.processInfo.systemUptime, trusted: AXIsProcessTrusted(),

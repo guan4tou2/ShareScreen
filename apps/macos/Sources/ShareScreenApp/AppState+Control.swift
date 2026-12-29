@@ -143,8 +143,6 @@ extension AppState {
         sentLayout = nil
         layoutProposal = nil
         allowWindowsModes = false
-        windowsDeskRequest = false
-        resumeDeskForPeer = nil
         modePointer = nil
     }
     /// Saves the choice for this device and applies it now when control is running.
@@ -184,7 +182,7 @@ extension AppState {
         }
     }
     func handleWorkspaceRequest(_ action: Int) {
-        guard (allowWindowsModes || action == 3), controlling, !switchingMode, routeFingerprint == expectedFingerprint,
+        guard allowWindowsModes, controlling, !switchingMode, routeFingerprint == expectedFingerprint,
             !expectedFingerprint.isEmpty,
             connectionState == .connected
         else { return }
@@ -192,31 +190,20 @@ extension AppState {
         case 1 where videoPhase == .active: chooseWindowsMode()
         case 2 where videoPhase != .active && macModeTargetReady && screenCaptureGranted && accessibilityGranted:
             startMacMode()
-        case 3 where deskStatus == nil: windowsDeskRequest = true
         default: break
         }
     }
-    func enableDesk() {
-        windowsDeskRequest = false
-        input.startDesk(session) { [weak self] in self?.deskStatus = $0 }
-    }
     func rememberModePointer() {
         modePointer = nil
-        resumeDeskForPeer = nil
         guard controlling, let peer = routeFingerprint else { return }
         modePointer = input.capturePointer(peer: peer, layout: layout.baseline)
-        if input.deskGranted { resumeDeskForPeer = peer }
     }
     func restoreModePointer() {
-        defer {
-            modePointer = nil
-            resumeDeskForPeer = nil
-        }
+        defer { modePointer = nil }
         guard controlling, let peer = routeFingerprint else { return }
         if let saved = modePointer, saved.peer == peer, saved.layout == layout.baseline {
             input.restorePointer(saved)
         }
-        if resumeDeskForPeer == peer { enableDesk() }
     }
 }
 
