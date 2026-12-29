@@ -155,13 +155,7 @@ impl AgentServer {
         let Some(client_fp) = peer_fingerprint_hex(&tls) else {
             return Ok(());
         };
-        if !self.trust.is_trusted_hex(&client_fp)?
-            || self
-                .limits
-                .receiver_grant
-                .as_ref()
-                .is_some_and(|g| !g.admits(&client_fp))
-        {
+        if !self.trust.is_trusted_hex(&client_fp)? {
             return Ok(());
         }
         let mut frames = Accum::default();
@@ -181,6 +175,18 @@ impl AgentServer {
             },
             _ => return Ok(()),
         };
+        // A video link belongs to a session the person already allowed; accept_video binds it to
+        // that session's peer, nonce and single-use grant. Asking again would refuse a share
+        // started after the approval window and raise a new request on screen.
+        if !matches!(first.payload, ControlMsg::VideoOpen { .. })
+            && self
+                .limits
+                .receiver_grant
+                .as_ref()
+                .is_some_and(|g| !g.admits(&client_fp))
+        {
+            return Ok(());
+        }
         if matches!(first.payload, ControlMsg::LinkProbe) {
             if self.limits.network_inventory.is_some()
                 && first.seq == 1

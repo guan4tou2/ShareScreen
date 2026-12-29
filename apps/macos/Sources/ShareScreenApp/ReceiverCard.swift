@@ -32,6 +32,8 @@ final class ReceiverState: ObservableObject {
     @Published var standby = false
     /// The computer whose standby connection waits for an answer.
     @Published var standbyRequest = ""
+    /// A standby setting changed during a session: restart standby with it once the session ends.
+    var restartAfterSession: (() -> Void)?
     /// Idle, or in standby with nobody connected: pairing and device changes may go ahead.
     var free: Bool { phase == "idle" || standby && phase == "waiting" }
     /// Tells the app when a standby session starts (true) or ends (false).
@@ -92,6 +94,7 @@ final class ReceiverState: ObservableObject {
         if phase == "connected" { onControl?(false) }
         standby = false
         standbyRequest = ""
+        restartAfterSession = nil
         phase = "idle"
         request = ""
         code = ""
@@ -259,6 +262,10 @@ final class ReceiverState: ObservableObject {
             phase = "waiting"
             message = ""
             onControl?(false)
+            if let restart = restartAfterSession {
+                restartAfterSession = nil
+                DispatchQueue.main.async(execute: restart)
+            }
         }
         if let viewer, !viewer.poll() {
             stop()

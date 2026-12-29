@@ -103,6 +103,13 @@ impl Grant {
         }
         true
     }
+    /// Ends every allowance as if the approval window had passed. For tests.
+    #[doc(hidden)]
+    pub fn expire_allowances(&self) {
+        if let Some(ask) = &self.ask {
+            ask.lock().unwrap().allowed.clear();
+        }
+    }
     pub(crate) fn take(&self) -> bool {
         self.reusable || !self.used.swap(true, Ordering::SeqCst)
     }

@@ -680,9 +680,13 @@ extension AppState {
         else { return }
         hostReceiver.startStandby(self)
     }
-    /// Applies a changed standby setting; a session in progress keeps running until it ends.
+    /// Applies a changed standby setting; a session in progress keeps running and standby
+    /// restarts with the setting when it ends.
     func restartStandby() {
-        guard hostReceiver.phase != "connected" else { return }
+        guard hostReceiver.phase != "connected" else {
+            hostReceiver.restartAfterSession = { [weak self] in self?.restartStandby() }
+            return
+        }
         if hostReceiver.standby { hostReceiver.stop() }
         resumeStandby()
     }

@@ -146,6 +146,14 @@ final class StartupAndInputTests: XCTestCase {
 
 /// Task 3.1: settings change while in use, each through a safe stop.
 final class LiveChangeTests: XCTestCase {
+    func testAStandbySettingChangedDuringASessionWaitsForItToEnd() {
+        let app = RemoteLayoutTests().makeState()
+        app.hostReceiver.phase = "connected"
+        app.restartStandby()
+        XCTAssertNotNil(app.hostReceiver.restartAfterSession, "applied once the session ends")
+        app.hostReceiver.stop()
+        XCTAssertNil(app.hostReceiver.restartAfterSession, "a full stop starts fresh next time")
+    }
     func testQualityChangeStopsTheStreamThenStartsItAgain() {
         let app = RemoteLayoutTests().makeState()
         app.connectionState = .connected
