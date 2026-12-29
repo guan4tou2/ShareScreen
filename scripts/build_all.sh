@@ -73,7 +73,7 @@ PY
 }
 run_stage "建置環境檢查" preflight
 # One build identifier for the Mac app and the Windows installer it carries, so the Mac can
-# tell an older Windows build apart and offer its installer (crates/sharescreen-session/src/peer_update.rs).
+# and Windows report the same build in diagnostics (crates/sharescreen-session/src/build_info.rs).
 # Builds of uncommitted changes add their build time.
 if [[ -z "${SHARESCREEN_BUILD_ID:-}" ]] && git rev-parse --verify -q HEAD >/dev/null; then
   SHARESCREEN_BUILD_ID="$(git log -1 --format=%ct)-$(git rev-parse --short=12 HEAD)"

@@ -45,9 +45,9 @@ pub mod video;
 
 pub mod diagnostics;
 
+pub mod build_info;
 pub mod link_probe;
 pub mod pairing;
 pub mod pairing_ffi;
 pub mod peer_names;
-pub mod peer_update;
 pub mod shared;

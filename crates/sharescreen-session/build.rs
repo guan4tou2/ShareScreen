@@ -15,7 +15,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", version_file.display());
     println!("cargo:rustc-env=SHARESCREEN_APP_VERSION={version}");
     // Set by scripts/build_all.sh for the Mac app and the Windows installer it carries, so
-    // both report the same build; see peer_update.rs.
+    // both report the same build; see build_info.rs.
     println!("cargo:rerun-if-env-changed=SHARESCREEN_BUILD_ID");
     let build = std::env::var("SHARESCREEN_BUILD_ID").unwrap_or_default();
     assert!(

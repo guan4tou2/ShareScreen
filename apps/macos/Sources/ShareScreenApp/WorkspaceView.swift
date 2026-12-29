@@ -150,16 +150,6 @@ struct WorkspaceView: View {
                 model: connectionModel, quality: app.receiverVisible ? nil : app.liveQuality,
                 openDetails: { openWindow(id: "connection-status") })
             StandbyBanner(app: app, host: app.hostReceiver)
-            if !app.receiverVisible, let update = app.peerUpdate, let message = update.message {
-                DashboardCard {
-                    Label("Windows 可以更新", systemImage: "arrow.down.circle").font(.headline)
-                    Text(message).fixedSize(horizontal: false, vertical: true)
-                    if update.phase == "sending" {
-                        ProgressView(value: Double(update.done), total: Double(max(update.size, 1)))
-                            .accessibilityLabel("傳送更新到 Windows")
-                    }
-                }
-            }
             if app.receiverVisible {
                 ReceiverCard(app: app, host: app.hostReceiver)
             } else {

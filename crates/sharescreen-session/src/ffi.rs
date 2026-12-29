@@ -311,12 +311,6 @@ unsafe fn connect_mode(
     }
     let limits = SessionLimits {
         clipboard_only,
-        // The Mac app offers the Windows installer it carries to an older Windows build.
-        update_source: if cfg!(target_os = "macos") {
-            crate::peer_update::UpdateSource::bundled().map(Arc::new)
-        } else {
-            None
-        },
         ..Default::default()
     };
     match crate::client::connect(identity, pins, address, limits) {

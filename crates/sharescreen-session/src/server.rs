@@ -413,13 +413,9 @@ async fn handshake(
             Vec::new()
         },
         clipboard_text: resolved.text,
-        build: inner
-            .limits
-            .update_sink
-            .as_ref()
-            .map(|s| s.build.clone())
-            .unwrap_or_else(|| crate::peer_update::BUILD.into()),
-        update_receiver: inner.limits.update_sink.is_some(),
+        build: crate::build_info::BUILD.into(),
+        // 0.15 takes no installer from the controller.
+        update_receiver: false,
         shared_input: inner.limits.shared_input,
     };
     for msg in [

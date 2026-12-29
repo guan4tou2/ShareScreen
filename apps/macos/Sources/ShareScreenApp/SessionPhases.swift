@@ -7,8 +7,6 @@ import Foundation
 /// The connection to the paired computer.
 enum ConnectionPhase: String {
     case disconnected, connecting, reconnecting, connected
-    /// Connected only to update the peer's app; control, screens and the clipboard wait.
-    case updating
     /// The last attempt failed; connectionMessage says why.
     case error
 

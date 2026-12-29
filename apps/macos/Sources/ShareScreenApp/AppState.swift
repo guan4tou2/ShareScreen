@@ -96,7 +96,6 @@ final class AppState: ObservableObject {
     @Published var sharedMouseGain = InputTuning.sharedRecommended
     @Published var checkingLink = false
     /// Updating the Windows app from this Mac, while connected.
-    @Published var peerUpdate: PeerUpdate?
     var resumeAfterUnlock = false
     /// Set at an unlock that should resume control; cleared once it resumes or gives up.
     var unlockResumeDeadline: Date?

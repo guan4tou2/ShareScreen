@@ -70,10 +70,6 @@ pub struct SessionLimits {
     pub status_observer: Option<Arc<dyn Fn(String) + Send + Sync>>,
     pub network_inventory:
         Option<Arc<dyn Fn() -> sharescreen_protocol::NetworkInventory + Send + Sync>>,
-    /// Controller: the agent installer this app carries, offered to older agents.
-    pub update_source: Option<Arc<crate::peer_update::UpdateSource>>,
-    /// Agent: the directory a received installer is saved in. None: updates are not accepted.
-    pub update_sink: Option<Arc<crate::peer_update::UpdateSink>>,
     /// Agent: its own mouse and keyboard may drive the controller's pointer (shared.rs).
     pub shared_input: bool,
 }
@@ -111,8 +107,6 @@ impl Default for SessionLimits {
             environment_check: None,
             network_inventory: None,
             status_observer: None,
-            update_source: None,
-            update_sink: None,
             shared_input: false,
         }
     }
@@ -160,7 +154,6 @@ pub struct SessionInner {
     pub peer_app_version: RwLock<Option<String>>,
     /// What the peer's video receiver decodes; None until its Capabilities arrive.
     pub peer_video_caps: RwLock<Option<sharescreen_protocol::VideoCapabilities>>,
-    pub update: crate::peer_update::Update,
     pub shared: crate::shared::Shared,
     /// Agent: the controller handles AgentLocked, so a lock pauses the session instead of ending it.
     pub peer_lock_aware: AtomicBool,
@@ -234,7 +227,6 @@ impl SessionInner {
             peer_fingerprint: RwLock::new(None),
             peer_app_version: RwLock::new(None),
             peer_video_caps: RwLock::new(None),
-            update: Default::default(),
             shared: Default::default(),
             peer_lock_aware: AtomicBool::new(false),
             peer_large_files: AtomicBool::new(false),
@@ -335,7 +327,6 @@ impl SessionInner {
             "peer_fingerprint": self.peer_fingerprint.read().unwrap().clone(),
             "peer_app_version": self.peer_app_version.read().unwrap().clone(),
             "peer_video_caps": self.peer_video_caps.read().unwrap().clone(),
-            "update": self.update.status_json(),
             "peer_locked": self.agent_locked.load(Ordering::SeqCst),
             "peer_platform": *self.peer_platform.read().unwrap(),
             "peer_display_name": self.peer_display_name.read().unwrap().clone(),
@@ -739,18 +730,14 @@ fn apply_payload(
             }
             Ok(())
         }
-        // In-app update (peer_update.rs): offers and pieces go to an agent, requests to a
-        // controller. Either end refuses one in the wrong direction.
-        ControlMsg::UpdateOffer {
-            version,
-            build,
-            size,
-            sha256,
-        } => {
+        // In-app updates from the paired Mac were removed in 0.15 (updates come from GitHub
+        // Releases). A 0.14 peer still knows these messages: they are accepted in the right
+        // direction and ignored, so an older controller never ends the session over them.
+        ControlMsg::UpdateOffer { .. } => {
             if role_client {
                 return Err("unexpected-update-offer".into());
             }
-            inner.update.on_offer(inner, version, build, size, sha256)
+            Ok(())
         }
         ControlMsg::AgentLocked { locked } => {
             if !role_client {
@@ -778,13 +765,14 @@ fn apply_payload(
             if !role_client {
                 return Err("unexpected-update-request".into());
             }
-            inner.update.on_request(inner, &build)
+            let _ = build;
+            Ok(())
         }
-        ControlMsg::UpdateChunk { index, count, data } => {
+        ControlMsg::UpdateChunk { .. } => {
             if role_client {
                 return Err("unexpected-update-chunk".into());
             }
-            inner.update.on_chunk(inner, index, count, data)
+            Ok(())
         }
         ControlMsg::AttachmentChunk {
             transfer,

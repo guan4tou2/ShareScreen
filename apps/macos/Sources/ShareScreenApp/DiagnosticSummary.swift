@@ -41,7 +41,6 @@ enum DiagnosticSummary {
         case .reconnecting: connection = "重新連線中"
         case .disconnected: connection = "尚未連線"
         case .error: connection = "連線失敗"
-        case .updating: connection = "只用來更新 Windows"
         }
         let mode: String
         switch app.videoPhase {

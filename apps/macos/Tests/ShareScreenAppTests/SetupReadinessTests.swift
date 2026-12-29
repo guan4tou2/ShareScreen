@@ -109,7 +109,8 @@ final class SetupReadinessTests: XCTestCase {
 final class SessionPhaseTests: XCTestCase {
     func testSessionNamesMapToCasesAndUnknownNamesToTheRestingCase() {
         XCTAssertEqual(ConnectionPhase(session: "connected"), .connected)
-        XCTAssertEqual(ConnectionPhase(session: "updating"), .updating)
+        // The in-app Windows update was removed in 0.15; its old phase reads as disconnected.
+        XCTAssertEqual(ConnectionPhase(session: "updating"), .disconnected)
         XCTAssertEqual(ConnectionPhase(session: "error"), .error)
         XCTAssertEqual(ConnectionPhase(session: "later-phase"), .disconnected)
         XCTAssertEqual(VideoPhase(session: "presented"), .presented)
