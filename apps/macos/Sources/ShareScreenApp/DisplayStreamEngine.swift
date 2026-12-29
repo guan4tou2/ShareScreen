@@ -30,6 +30,9 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
                 == noErr
         {
             targetRate = next
+            // The peak follows the average; an encoder without the property keeps the old one.
+            _ = VTSessionSetProperty(
+                encoder, key: kVTCompressionPropertyKey_DataRateLimits, value: Self.dataRateLimits(bitrate: next))
         }
     }
     private var displayHandle: UnsafeMutableRawPointer?
@@ -209,35 +212,24 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         config.showsCursor = capturesCursor
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        // Low-latency rate control suits a live desktop. HEVC asks for it first and goes on without it
+        // where the encoder refuses; H.264 has always had it.
         var session: VTCompressionSession?
-        let result = VTCompressionSessionCreate(
-            allocator: kCFAllocatorDefault, width: Int32(profile.width), height: Int32(profile.height),
-            codecType: profile.hevc ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264,
-            encoderSpecification: [
-                kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: true,
-                kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: profile.hevc,
-                kVTVideoEncoderSpecification_EnableLowLatencyRateControl: !profile.hevc,
-            ] as CFDictionary,
-            imageBufferAttributes: nil, compressedDataAllocator: nil,
-            outputCallback: { ref, frameRef, status, flags, sample in
-                guard let ref else { return }
-                let engine = Unmanaged<DisplayStreamEngine>.fromOpaque(ref).takeUnretainedValue()
-                guard let finished = engine.frameGate.complete(UInt(bitPattern: frameRef)),
-                    finished.ticket.generation == engine.currentEpoch()
-                else { return }
-                let generation = finished.ticket.generation
-                if status == noErr
-                    && (flags.contains(.frameDropped) || !engine.acceptsFrame(generation, ageMS: finished.ageMS))
-                {
-                    engine.frameGate.recordResult(sent: false, ageMS: finished.ageMS)
-                    return
-                }
-                guard status == noErr, let sample else {
-                    engine.fail("視訊編碼失敗", generation: generation)
-                    return
-                }
-                engine.encoded(sample, generation: generation, ageMS: finished.ageMS)
-            }, refcon: Unmanaged.passUnretained(self).toOpaque(), compressionSessionOut: &session)
+        var result: OSStatus = -1
+        for lowLatency in [true, false] {
+            result = VTCompressionSessionCreate(
+                allocator: kCFAllocatorDefault, width: Int32(profile.width), height: Int32(profile.height),
+                codecType: profile.hevc ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264,
+                encoderSpecification: [
+                    kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: true,
+                    kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: profile.hevc,
+                    kVTVideoEncoderSpecification_EnableLowLatencyRateControl: lowLatency,
+                ] as CFDictionary,
+                imageBufferAttributes: nil, compressedDataAllocator: nil,
+                outputCallback: Self.encoderOutput, refcon: Unmanaged.passUnretained(self).toOpaque(),
+                compressionSessionOut: &session)
+            if result == noErr || !profile.hevc { break }
+        }
         guard result == noErr, let session else { throw StreamError.message("無法建立視訊編碼器") }
         encoder = session
         for (key, value) in [
@@ -260,7 +252,9 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             }
         }
         // Lower latency where the encoder supports it; an encoder that does not keeps its default.
-        for (key, value) in Self.latencyHints {
+        for (key, value) in Self.latencyHints + [
+            (kVTCompressionPropertyKey_DataRateLimits, Self.dataRateLimits(bitrate: profile.bitrate))
+        ] {
             _ = VTSessionSetProperty(session, key: key, value: value)
         }
         guard VTCompressionSessionPrepareToEncodeFrames(session) == noErr else {
@@ -273,6 +267,30 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             try? await stream.stopCapture()
             throw StreamError.message("已取消舊串流請求")
         }
+    }
+    private static let encoderOutput: VTCompressionOutputCallback = { ref, frameRef, status, flags, sample in
+        guard let ref else { return }
+        let engine = Unmanaged<DisplayStreamEngine>.fromOpaque(ref).takeUnretainedValue()
+        guard let finished = engine.frameGate.complete(UInt(bitPattern: frameRef)),
+            finished.ticket.generation == engine.currentEpoch()
+        else { return }
+        let generation = finished.ticket.generation
+        if status == noErr
+            && (flags.contains(.frameDropped) || !engine.acceptsFrame(generation, ageMS: finished.ageMS))
+        {
+            engine.frameGate.recordResult(sent: false, ageMS: finished.ageMS)
+            return
+        }
+        guard status == noErr, let sample else {
+            engine.fail("視訊編碼失敗", generation: generation)
+            return
+        }
+        engine.encoded(sample, generation: generation, ageMS: finished.ageMS)
+    }
+    /// At most 1.5 times the average bit rate in any one second, in bytes: a scroll then cannot
+    /// burst far past what the link carries and fill the socket buffer.
+    static func dataRateLimits(bitrate: Int) -> CFArray {
+        [NSNumber(value: bitrate * 3 / 16), NSNumber(value: 1.0)] as CFArray
     }
     /// Each frame comes out as soon as it is encoded, and speed wins over quality when the
     /// encoder must choose: a late frame of a live desktop is worth less than a sharper one.
@@ -453,15 +471,11 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             fail("視訊影格過大", generation: generation)
             return
         }
-        var avcc = Data(count: length)
-        let result = avcc.withUnsafeMutableBytes {
-            CMBlockBufferCopyDataBytes(buffer, atOffset: 0, dataLength: length, destination: $0.baseAddress!)
-        }
-        guard result == noErr, let converted = Self.annexB(avcc) else {
+        annex.reserveCapacity(annex.count + length)
+        guard Self.appendAnnexB(from: buffer, length: length, to: &annex) else {
             fail("視訊影格格式無效", generation: generation)
             return
         }
-        annex.append(converted)
         lock.lock()
         guard running && epoch == generation else {
             lock.unlock()
@@ -478,22 +492,68 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         frameGate.recordResult(sent: sent, ageMS: ageMS, sendMS: sendMS)
         if !sent { fail("影像傳輸已中斷", generation: generation) }
     }
+    /// Annex B for a whole AVCC payload; nil when it is empty or a length runs past the end.
     static func annexB(_ avcc: Data) -> Data? {
-        let bytes = [UInt8](avcc)
-        var offset = 0
         var result = Data()
-        while offset < bytes.count {
-            guard bytes.count - offset >= 4 else { return nil }
-            let size =
-                Int(bytes[offset]) << 24 | Int(bytes[offset + 1]) << 16 | Int(bytes[offset + 2]) << 8
-                | Int(bytes[offset + 3])
-            offset += 4
-            guard size > 0, size <= bytes.count - offset else { return nil }
-            result.append(contentsOf: [0, 0, 0, 1])
-            result.append(contentsOf: bytes[offset..<offset + size])
-            offset += size
+        guard !avcc.isEmpty, avcc.withUnsafeBytes({ appendAnnexB($0, to: &result) }) else { return nil }
+        return result
+    }
+    /// Appends the encoder's payload as Annex B with one copy. A 4-byte AVCC length and a 4-byte
+    /// start code have the same size, so the bytes go in as they are and each length is then
+    /// overwritten with 00 00 00 01. A contiguous block buffer is read in place; only a block
+    /// split over several memory blocks is gathered first.
+    static func appendAnnexB(from buffer: CMBlockBuffer, length: Int, to annex: inout Data) -> Bool {
+        var contiguous = 0
+        var total = 0
+        var pointer: UnsafeMutablePointer<CChar>?
+        if CMBlockBufferGetDataPointer(
+            buffer, atOffset: 0, lengthAtOffsetOut: &contiguous, totalLengthOut: &total, dataPointerOut: &pointer)
+            == noErr, contiguous == length, total == length, let pointer
+        {
+            return appendAnnexB(UnsafeRawBufferPointer(start: pointer, count: length), to: &annex)
         }
-        return result.isEmpty ? nil : result
+        let start = annex.count
+        annex.count += length
+        let copied = annex.withUnsafeMutableBytes {
+            CMBlockBufferCopyDataBytes(
+                buffer, atOffset: 0, dataLength: length, destination: $0.baseAddress!.advanced(by: start))
+        }
+        guard copied == noErr, rewriteLengths(in: &annex, from: start) else {
+            annex.count = start
+            return false
+        }
+        return true
+    }
+    static func appendAnnexB(_ avcc: UnsafeRawBufferPointer, to annex: inout Data) -> Bool {
+        let start = annex.count
+        annex.append(contentsOf: avcc)
+        guard rewriteLengths(in: &annex, from: start) else {
+            annex.count = start
+            return false
+        }
+        return true
+    }
+    /// Replaces each 4-byte big-endian NAL length after `start` with a start code. False when a
+    /// length is zero, runs past the end, or a header is cut short.
+    private static func rewriteLengths(in data: inout Data, from start: Int) -> Bool {
+        data.withUnsafeMutableBytes { raw in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            var offset = start
+            guard offset < bytes.count else { return false }
+            while offset < bytes.count {
+                guard bytes.count - offset >= 4 else { return false }
+                let size =
+                    Int(bytes[offset]) << 24 | Int(bytes[offset + 1]) << 16 | Int(bytes[offset + 2]) << 8
+                    | Int(bytes[offset + 3])
+                guard size > 0, size <= bytes.count - offset - 4 else { return false }
+                bytes[offset] = 0
+                bytes[offset + 1] = 0
+                bytes[offset + 2] = 0
+                bytes[offset + 3] = 1
+                offset += 4 + size
+            }
+            return true
+        }
     }
     private func fail(_ message: String, generation expected: UInt? = nil, source: SCStream? = nil) {
         lock.lock()
