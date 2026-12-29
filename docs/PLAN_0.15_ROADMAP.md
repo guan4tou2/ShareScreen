@@ -49,7 +49,7 @@
   - [x] Task 2.1：Mac 零拷貝 Annex-B 轉換 + `VTCompressionSession` 參數與長 GOP 優化（已建置驗證，待實機；長 GOP 沿用 1f1dbd3：可要求 IDR 的接收端 20 秒、不能要求的維持 2 秒）
   - [ ] Task 2.2：文字清晰度升級（Full-Range／有線 HEVC 4:4:4、動態比例、HiDPI 與 HEVC flush 優化）（部分完成，已建置驗證，待實機：Full-Range、動態長寬比、HiDPI 選項、flush 縮短；HEVC 4:4:4「文字銳利」已實作：兩端以獨立探測確認硬體支援（M2 Pro 輸出 RExt 4:4:4，Iris Xe 的系統 HEVC MFT 在軟體與 D3D11 模式都輸出 AYUV），協定 `StreamPrepare.chroma`、Windows AYUV 解碼與呈現、Mac BGRA→4:4:4 轉換（1080p 約 1.5 ms）與首幀 `hvcC` 檢查，完整串流待實機。120 fps 與 10-bit 未做：接收端與虛擬顯示器目前只支援 30／60 fps，10-bit 需 P010／Y410 呈現路徑）
   - [x] Task 2.3：Windows 接收端改用 `FLIP_DISCARD` Child HWND + 低延遲呈現（保留 GDI fallback）（已建置驗證，待實機；影像縮放本來就在 VideoProcessorBlt 完成，D2D 只做 1:1 繪製，內插調整只用在游標；GPU 失敗路徑需在 Windows 實機以 SHARESCREEN_SOFTWARE_VIDEO 與裝置移除驗證）
-  - [ ] Task 2.4：Windows → Mac 反向分享改為 DXGI Desktop Duplication + GPU NV12 + 硬體 MFT（部分完成，已建置驗證，待實機：DXGI、GPU NV12、硬體 MFT 與低延遲已在 1f1dbd3；本次加上畫面不變不編碼與 High Profile，匯入檢查通過。WGC 備援、IMFDXGIDeviceManager 零拷貝與 1080p60 未做：Mac 檢視端目前只宣告 1080p30）
+  - [ ] Task 2.4：Windows → Mac 反向分享改為 DXGI Desktop Duplication + GPU NV12 + 硬體 MFT（部分完成，已建置驗證，待實機：DXGI、GPU NV12、硬體 MFT 與低延遲已在 1f1dbd3；本次加上畫面不變不編碼與 High Profile，匯入檢查通過。1080p60 已實作：Mac 檢視端宣告 1080p60 低延遲 H.264（每秒取幀 120 次），Windows 送出端依宣告以 60 fps 編碼、位元率上限 14 Mbps，舊版 Mac 維持 30 fps，待實機。WGC 備援與 IMFDXGIDeviceManager 零拷貝未做）
   - [x] Task 2.5：傳輸層調優（`TCP_NODELAY`／有界緩衝）與高靈敏度 `RateControl`（已建置驗證，待實機；nodelay 與 512 KiB SO_SNDBUF 原本就有；DataRateLimits 隨 adapt 更新已在 Task 2.1）
 - [ ] **Phase 3：產品功能與心智模型收斂**
   - [x] Task 3.1：改為「對等待機模式」（移除手動角色切換）與核心流程自動化（一鍵連線並控制、自動停啟切畫質／裝置、自動多介面監聽、單外接螢幕自動預選）——已建置驗證，待實機：對等待機、連入核准、多介面監聽、一鍵連線並控制、新裝置共用修飾鍵、單外接螢幕預選（既有）；使用中改畫質或延伸目標自動停止再重啟、控制中改修飾鍵自動停止控制再開始、連線中切換已配對裝置、對方螢幕 `stable_id` 全部相符時自動套用保存的排列。放開吸附沿用既有的 18 pt 貼齊半徑，未另做強制吸附。SPEC.md 有他人未提交變更，本次未改；Mac↔Mac、Win↔Win 待實機。

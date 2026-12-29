@@ -267,7 +267,7 @@ impl Outgoing {
 
 use sharescreen_session::video;
 unsafe extern "C" {
-    fn ss_avc_open() -> *mut c_void;
+    fn ss_avc_open(fps: u32) -> *mut c_void;
     fn ss_avc_close(handle: *mut c_void);
     fn ss_avc_bitrate(handle: *mut c_void, bits_per_second: u32) -> u32;
     fn ss_avc_report(handle: *mut c_void, hardware: *mut i32, dxgi: *mut u64, gdi: *mut u64);
@@ -345,6 +345,13 @@ impl Outgoing {
             .ok_or("螢幕已變更")?;
         // The Mac declares what it decodes: H.264 when it can, JPEG otherwise.
         let peer_avc = video::peer_allows(&s, video::STANDARD, true);
+        // A Mac that declared 1080p60 (0.15) gets twice the frames; older ones stay at 30.
+        let smooth = (1920, 1080, 60, false);
+        let fps: u32 = if video::peer_allows(&s, smooth, true) {
+            60
+        } else {
+            30
+        };
         if !peer_avc && !video::peer_allows(&s, video::JPEG, false) {
             return Err("對方的 ShareScreen 不支援接收這台電腦的畫面，請更新對方".into());
         }
@@ -356,7 +363,7 @@ impl Outgoing {
         let (started, ready) = std::sync::mpsc::sync_channel(0);
         std::thread::spawn(move || {
             let mut encoder = Encoder(if peer_avc {
-                unsafe { ss_avc_open() }
+                unsafe { ss_avc_open(fps) }
             } else {
                 std::ptr::null_mut()
             });
@@ -372,7 +379,13 @@ impl Outgoing {
             let result = video::prepare_mode(
                 &s,
                 "primary".into(),
-                if avc { video::STANDARD } else { video::JPEG },
+                if !avc {
+                    video::JPEG
+                } else if fps == 60 {
+                    smooth
+                } else {
+                    video::STANDARD
+                },
                 avc,
             );
             let mut id = match result {
@@ -399,7 +412,9 @@ impl Outgoing {
             let mut start = Instant::now();
             let mut buffered = 0;
             // Bitrate follows how long each second waited for room on the link.
-            let mut rate = crate::share_rate::ShareRate::new(10_000_000);
+            let mut rate =
+                crate::share_rate::ShareRate::new(if fps == 60 { 14_000_000 } else { 10_000_000 });
+            let interval = Duration::from_micros(1_000_000 / u64::from(fps));
             let (mut second, mut sent, mut waited_ms) = (Instant::now(), 0u32, 0u32);
             while !s.is_breaking_down()
                 && epoch.load(std::sync::atomic::Ordering::SeqCst) == generation
@@ -449,13 +464,13 @@ impl Outgoing {
                 }
                 if n == -3 {
                     // The desktop did not change: nothing to send until the next frame time.
-                    std::thread::sleep(Duration::from_micros(33333).saturating_sub(now.elapsed()));
+                    std::thread::sleep(interval.saturating_sub(now.elapsed()));
                     continue;
                 }
                 if !encoder.0.is_null() {
                     if n == -2 && buffered < 4 {
                         buffered += 1;
-                        std::thread::sleep(Duration::from_millis(33));
+                        std::thread::sleep(interval);
                         continue;
                     }
                     buffered = 0;
@@ -466,9 +481,7 @@ impl Outgoing {
                     {
                         frame += 1;
                         sent += 1;
-                        std::thread::sleep(
-                            Duration::from_micros(33333).saturating_sub(now.elapsed()),
-                        );
+                        std::thread::sleep(interval.saturating_sub(now.elapsed()));
                         continue;
                     }
                     // Switch only a failed encoder on the same live share, never a user stop.
@@ -545,7 +558,7 @@ pub fn probe_share(seconds: u64) -> Result<serde_json::Value, String> {
         .into_iter()
         .find(|m| m.x == 0 && m.y == 0)
         .ok_or("找不到主螢幕")?;
-    let encoder = Encoder(unsafe { ss_avc_open() });
+    let encoder = Encoder(unsafe { ss_avc_open(30) });
     if encoder.0.is_null() {
         return Err("無法建立 H.264 編碼器".into());
     }

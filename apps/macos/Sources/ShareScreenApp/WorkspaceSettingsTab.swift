@@ -18,7 +18,7 @@ struct SettingsTab: View {
                 }
                 QualitySettings(app: app)
                 if app.peerPlatform == "macos" {
-                    Hint("對方是 Mac：延伸桌面固定使用 1080p、30 fps、H.264 低延遲，上方畫質設定只套用到 Windows 接收端。")
+                    Hint("對方是 Mac：延伸桌面固定使用 1080p、H.264 低延遲；更新率依上方設定，最高 60 fps。")
                 }
                 Divider()
                 Text("跨螢幕視窗").font(.headline)

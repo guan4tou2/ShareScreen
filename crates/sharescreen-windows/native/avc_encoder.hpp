@@ -22,18 +22,22 @@ class DesktopAVC {
     UINT pendingInput=0;
     LONGLONG index=0;
     UINT32 bitrate=BASE_BITRATE;
+    UINT fps=30;  // 30, or 60 for a Mac that declared 1080p60 (0.15)
     BYTE* scratch=nullptr;  // NV12 converted from a GDI capture
 public:
-    static constexpr UINT W=1920,H=1080,bytes=W*H*3/2,FPS=30;
+    static constexpr UINT W=1920,H=1080,bytes=W*H*3/2;
     static constexpr UINT32 BASE_BITRATE=10000000;
+    // The ceiling the rate control works under: more for twice the frames.
+    UINT32 base_bitrate() const {return fps==60?14000000:BASE_BITRATE;}
+    UINT frame_rate() const {return fps;}
     // Two seconds: the Mac viewer cannot ask for a key frame, so this bounds a broken picture.
-    static constexpr UINT32 GOP=FPS*2;
+    UINT32 gop() const {return fps*2;}
 private:
-    static bool configure(IMFMediaType *type,GUID format){
+    bool configure(IMFMediaType *type,GUID format) const {
         return SUCCEEDED(type->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video)) &&
             SUCCEEDED(type->SetGUID(MF_MT_SUBTYPE,format)) &&
             SUCCEEDED(type->SetUINT64(MF_MT_FRAME_SIZE,(UINT64(W)<<32)|H)) &&
-            SUCCEEDED(type->SetUINT64(MF_MT_FRAME_RATE,(UINT64(FPS)<<32)|1)) &&
+            SUCCEEDED(type->SetUINT64(MF_MT_FRAME_RATE,(UINT64(fps)<<32)|1)) &&
             SUCCEEDED(type->SetUINT64(MF_MT_PIXEL_ASPECT_RATIO,(UINT64(1)<<32)|1)) &&
             SUCCEEDED(type->SetUINT32(MF_MT_INTERLACE_MODE,MFVideoInterlace_Progressive));
     }
@@ -71,7 +75,7 @@ private:
         if(FAILED(encoder->QueryInterface(IID_ICodecAPI,reinterpret_cast<void**>(controls.ReleaseAndGetAddressOf()))))return false;
         VARIANT on={};on.vt=VT_BOOL;on.boolVal=VARIANT_TRUE;
         if(FAILED(controls->SetValue(&CODECAPI_AVLowLatencyMode,&on))&&!hardware)return false;
-        set(CODECAPI_AVEncMPVGOPSize,GOP);
+        set(CODECAPI_AVEncMPVGOPSize,gop());
         set(CODECAPI_AVEncMPVDefaultBPictureCount,0);
         set(CODECAPI_AVEncCommonRateControlMode,eAVEncCommonRateControlMode_CBR);
         set(CODECAPI_AVEncCommonMeanBitRate,bitrate);
@@ -93,7 +97,7 @@ private:
            FAILED(buf->Lock(&p,nullptr,nullptr)))return false;
         memcpy(p,nv12,bytes);
         return SUCCEEDED(buf->Unlock())&&SUCCEEDED(buf->SetCurrentLength(bytes))&&SUCCEEDED(sample->AddBuffer(buf.Get()))&&
-            SUCCEEDED(sample->SetSampleTime(index*10000000LL/FPS))&&SUCCEEDED(sample->SetSampleDuration(10000000LL/FPS));
+            SUCCEEDED(sample->SetSampleTime(index*10000000LL/fps))&&SUCCEEDED(sample->SetSampleDuration(10000000LL/fps));
     }
     // Copies one finished access unit. -1 on failure.
     int take_output(BYTE* dst,UINT capacity){
@@ -128,7 +132,7 @@ private:
     // frame when the encoder asks, then wait up to two frame times for its output.
     int frame_async(const BYTE* nv12,BYTE* dst,UINT capacity){
         bool fed=false;
-        const ULONGLONG deadline=GetTickCount64()+2*1000/FPS;
+        const ULONGLONG deadline=GetTickCount64()+2*1000/fps;
         while(GetTickCount64()<deadline){
             if(!fed&&pendingInput>0){
                 Ptr<IMFSample> in;
@@ -151,7 +155,8 @@ private:
     }
 public:
     ~DesktopAVC(){reset();delete[] scratch;if(mf)MFShutdown();if(com)CoUninitialize();}
-    bool start(){
+    bool start(UINT rate=30){
+        fps=rate==60?60:30;bitrate=base_bitrate();
         com=SUCCEEDED(CoInitializeEx(nullptr,COINIT_MULTITHREADED));
         if(!com)return false;
         mf=SUCCEEDED(MFStartup(MF_VERSION,MFSTARTUP_LITE));
@@ -161,7 +166,7 @@ public:
     UINT32 current_bitrate() const {return bitrate;}
     // Changes the target bitrate of the running encoder, within 1/4 to 1x of the base.
     bool set_bitrate(UINT32 value){
-        value=std::clamp<UINT32>(value,BASE_BITRATE/4,BASE_BITRATE);
+        value=std::clamp<UINT32>(value,base_bitrate()/4,base_bitrate());
         if(!controls)return false;
         VARIANT v={};v.vt=VT_UI4;v.ulVal=value;
         if(FAILED(controls->SetValue(&CODECAPI_AVEncCommonMeanBitRate,&v)))return false;

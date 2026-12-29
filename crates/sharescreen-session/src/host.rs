@@ -361,16 +361,27 @@ struct Slot {
 }
 #[derive(Default)]
 struct Frames(Mutex<Slot>);
+/// 1080p60 H.264 (0.15): the viewer takes a frame up to 120 times a second.
+pub const SMOOTH: crate::video::Profile = (1920, 1080, 60, false);
 impl crate::video::VideoBackend for Frames {
     fn jpeg(&self) -> bool {
         true
+    }
+    /// JPEG, and ordered H.264 at 1080p up to 60 fps (0.15; was 30).
+    fn capabilities(&self) -> sharescreen_protocol::VideoCapabilities {
+        use sharescreen_protocol::frames::{RANGE_STUDIO, VIDEO_H264_INTER, VIDEO_JPEG};
+        sharescreen_protocol::VideoCapabilities::new(
+            &[VIDEO_JPEG, VIDEO_H264_INTER],
+            (1920, 1080, 60),
+            &[RANGE_STUDIO],
+        )
     }
     fn prepare_profile(
         &self,
         m: &sharescreen_protocol::MonitorInfo,
         p: crate::video::Profile,
     ) -> Result<(), String> {
-        if p != crate::video::JPEG && p != crate::video::STANDARD {
+        if p != crate::video::JPEG && p != crate::video::STANDARD && p != SMOOTH {
             return Err("unsupported format".into());
         }
         self.prepare(m)
@@ -432,6 +443,33 @@ unsafe fn host_frame(dst: *mut u8, capacity: usize, ack: u64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_viewer_takes_1080p60_h264_and_nothing_larger() {
+        use crate::video::VideoBackend;
+        use sharescreen_protocol::frames::{VIDEO_H264_INTER, VIDEO_HEVC_INTER, VIDEO_JPEG};
+        let caps = Frames::default().capabilities();
+        assert!(caps.allows(VIDEO_H264_INTER, 1920, 1080, 60));
+        assert!(caps.allows(VIDEO_JPEG, 1920, 1080, 24));
+        assert!(!caps.allows(VIDEO_H264_INTER, 2560, 1440, 60));
+        assert!(!caps.allows(VIDEO_HEVC_INTER, 1920, 1080, 30));
+        let monitor = sharescreen_protocol::MonitorInfo {
+            stable_id: None,
+            connector: None,
+            is_internal: None,
+            id: "m".into(),
+            name: "m".into(),
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            scale: 100,
+        };
+        let frames = Frames::default();
+        assert!(frames.prepare_profile(&monitor, SMOOTH).is_ok());
+        assert!(frames
+            .prepare_profile(&monitor, (2560, 1440, 60, false))
+            .is_err());
+    }
     #[test]
     fn only_local_links_and_one_use() {
         for ip in ["0.0.0.0", "127.0.0.1", "8.8.8.8", "::1", ""] {

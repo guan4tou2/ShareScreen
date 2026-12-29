@@ -582,7 +582,8 @@ pub fn prepare_picture(
         return Err(Error::State("not connected".into()));
     }
     let viewer = inner.peer_jpeg.load(Ordering::SeqCst);
-    if (profile == JPEG) != viewer && !(viewer && inter && profile == STANDARD) {
+    // A JPEG viewer also takes ordered H.264 at the sizes and rates it declared.
+    if (profile == JPEG) != viewer && !(viewer && inter && !profile.3 && profile != JPEG) {
         return Err(Error::State("codec mismatch".into()));
     }
     if !inner.peer_video.load(std::sync::atomic::Ordering::SeqCst) {
@@ -674,7 +675,7 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
             }
             if (inter && spec == JPEG)
                 || ((spec == JPEG) != backend.jpeg()
-                    && !(backend.jpeg() && inter && spec == STANDARD))
+                    && !(backend.jpeg() && inter && !spec.3 && spec != JPEG))
             {
                 return Err("codec mismatch".into());
             }

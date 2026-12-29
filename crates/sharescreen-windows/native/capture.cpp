@@ -74,7 +74,7 @@ extern "C" int ss_capture(void* encoder,const wchar_t* name,int width,int height
  const auto captured=share&&share->nv12?share->dxgi.frame(name,width,height,share->nv12):DesktopCapture::Result::Unavailable;
  if(captured!=DesktopCapture::Result::Unavailable){
   share->unchanged=captured==DesktopCapture::Result::Unchanged?share->unchanged+1:0;
-  if(share->unchanged&&!sharescreen::encode_unchanged(share->unchanged,DesktopAVC::FPS)){CoUninitialize();return -3;}
+  if(share->unchanged&&!sharescreen::encode_unchanged(share->unchanged,share->avc.frame_rate())){CoUninitialize();return -3;}
   share->dxgi_frames++;
   result=share->avc.frame_nv12(share->nv12,dst,capacity);
  }else{
@@ -85,9 +85,10 @@ extern "C" int ss_capture(void* encoder,const wchar_t* name,int width,int height
  CoUninitialize();return result;
 }
 
-extern "C" void* ss_avc_open(){
+// `fps` is 30, or 60 for a viewer that declared 1080p60.
+extern "C" void* ss_avc_open(unsigned fps){
  auto share=new(std::nothrow) Share;
- if(share&&share->avc.start())return share;
+ if(share&&share->avc.start(fps))return share;
  delete share;return nullptr;
 }
 extern "C" void ss_avc_close(void* handle){delete static_cast<Share*>(handle);}
