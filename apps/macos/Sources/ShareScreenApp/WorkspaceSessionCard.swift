@@ -56,7 +56,7 @@ struct SessionCard: View {
                 HStack {
                     Text("顯示模式").font(.headline)
                         .help(
-                            "延伸桌面一次使用一個螢幕，影像為 \(app.displayStream.profile.label)，保持比例置中，必要時留黑邊。合計最多 8 個螢幕。"
+                            "延伸桌面一次使用一個螢幕，影像為 \([.active, .presented].contains(app.videoPhase) ? app.displayStream.profile.label : app.streamProfile.choiceLabel)，保持比例置中，必要時留黑邊。合計最多 8 個螢幕。"
                         )
                     if app.switchingMode {
                         ProgressView().controlSize(.small)

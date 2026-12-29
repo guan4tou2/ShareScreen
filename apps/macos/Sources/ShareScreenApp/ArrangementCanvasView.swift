@@ -76,7 +76,10 @@ struct ArrangeView: View {
                             )
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel("\(app.displayName(for:block))，\(app.displaySource(for:block))")
-                            .accessibilityHint("拖曳排列；按螢幕名稱與詳細資訊可重新命名")
+                            .accessibilityHint("選取後在資訊面板查看與重新命名；拖曳排列")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAddTraits(selectedID == block.id ? .isSelected : [])
+                            .accessibilityAction { selectedID = block.id }
                             .onTapGesture { selectedID = block.id }
                             .contextMenu { Button("螢幕名稱與詳細資訊") { edit(block) } }
                             .gesture(

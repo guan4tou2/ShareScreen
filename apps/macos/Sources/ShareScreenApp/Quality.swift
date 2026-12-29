@@ -117,6 +117,11 @@ struct StreamProfile: Codable, Equatable {
     var label: String {
         "\(frame.map { "\($0.width)×\($0.height)" } ?? "\(height)p")，\(fps) fps，\(hevc ? "HEVC" : "H.264")，\(inter == true ? "低延遲" : "獨立幀")"
     }
+    /// The saved choice in words: the format is decided per stream, HEVC first unless H.264 was
+    /// chosen, so a saved 0.14 `inter == false` must not read as independent frames.
+    var choiceLabel: String {
+        "\(height)p，\(fps) fps，\(hevc || inter != true ? "優先 HEVC" : "H.264")"
+    }
     var bitrate: Int {
         if inter == true {
             let mbps = height == 2160 ? 48 : height == 1440 ? 26 : 16

@@ -238,4 +238,12 @@ extension QualityTests {
         XCTAssertFalse(RateControl.rising([10, 20, 22]), "a step under 3 ms is not a climb")
         XCTAssertTrue(RateControl.rising([4, 9, 16]))
     }
+    func testChoiceLabelDescribesTheSavedPreferenceNotAStream() {
+        // A 0.14 preference saved independent frames; 0.15 treats it as automatic, HEVC first.
+        let legacy = StreamProfile(height: 1080, fps: 30, hevc: false, adaptive: true, inter: false)
+        XCTAssertEqual(legacy.choiceLabel, "1080p，30 fps，優先 HEVC")
+        XCTAssertEqual(StreamProfile().choiceLabel, "1080p，30 fps，優先 HEVC")
+        XCTAssertEqual(StreamProfile.macReceiver.choiceLabel, "1080p，30 fps，H.264")
+        XCTAssertEqual(legacy.label, "1080p，30 fps，H.264，獨立幀", "a running stream keeps its exact format")
+    }
 }

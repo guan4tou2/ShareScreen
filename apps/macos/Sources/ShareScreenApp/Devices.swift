@@ -223,7 +223,7 @@ struct DevicesTab: View {
         profile.name.isEmpty ? "電腦 " + String(id.prefix(8)) : profile.name
     }
     private func details(_ profile: DeviceProfile) -> String {
-        (profile.address.isEmpty ? "位址由自動尋找決定" : profile.address) + "，" + profile.stream.label
+        (profile.address.isEmpty ? "位址由自動尋找決定" : profile.address) + "，" + profile.stream.choiceLabel
     }
     private var available: Bool {
         !app.receiverVisible && app.connectionState == .disconnected && app.layout.working == app.layout.baseline
