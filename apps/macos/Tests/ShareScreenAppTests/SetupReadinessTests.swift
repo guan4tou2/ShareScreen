@@ -157,3 +157,25 @@ final class AppStoreTests: XCTestCase {
         withExtendedLifetime(observers) {}
     }
 }
+
+final class TypedInputTests: XCTestCase {
+    func testTheEventsTheInputControllerSendsTakeTheTypedPath() {
+        XCTAssertEqual(
+            TypedInput(["kind": "move", "monitor": "m1", "x": Int64(640), "y": 360]),
+            .move(monitor: "m1", x: 640, y: 360))
+        XCTAssertEqual(
+            TypedInput(["kind": "button", "button": "right", "down": true]), .button(right: true, down: true))
+        XCTAssertEqual(TypedInput(["kind": "key", "vk": UInt32(65), "down": false]), .key(vk: 65, down: false))
+        XCTAssertEqual(TypedInput(["kind": "key", "vk": 0x10, "down": true]), .key(vk: 16, down: true))
+        XCTAssertEqual(
+            TypedInput(["kind": "scroll", "horizontal": false, "delta": -120]), .scroll(horizontal: false, delta: -120))
+    }
+    func testOtherKindsAndBadFieldsKeepTheJSONPath() {
+        XCTAssertNil(TypedInput(["kind": "release_all", "returning_to_mac": true]))
+        XCTAssertNil(TypedInput(["kind": "move", "x": 1, "y": 1]))
+        XCTAssertNil(TypedInput(["kind": "button", "button": "middle", "down": true]))
+        XCTAssertNil(TypedInput(["kind": "key", "vk": -1, "down": true]))
+        XCTAssertNil(TypedInput(["kind": "key", "vk": 65]))
+        XCTAssertNil(TypedInput(["kind": "scroll", "delta": 120]))
+    }
+}

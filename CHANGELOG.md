@@ -6,6 +6,7 @@
 
 ## 未發佈
 
+- Mac 送出鍵鼠的熱路徑不再經過 JSON：新增定型 C ABI `ss_session_send_move`／`_button`／`_key`／`_scroll`，以整數狀態碼回報（0 已排入、-1 參數無效、-2 未連線、-3 被拒、-4 已攔截的內部錯誤），每筆事件不再序列化、解析與配置字串。`release_all` 等低頻訊息仍走 `ss_session_send`。尚未實機驗收。
 - 內部整理：Mac 的 `RemoteInputController.swift`（1,200 行）依責任拆成四個檔案：類別本體、`EventTapLifecycle.swift`（event tap 建立／重啟、安全輸入、螢幕清單與前景租約）、`RemoteInputDispatcher.swift`（本機指標、按鍵與捲動分派）、`DeskInputConsumer.swift`（Windows 藍邊、模式切換的指標保存與 Windows 自己的鍵鼠），每檔不超過 400 行，行為不變。尚未實機驗收。
 - Mac 的連線、影像與配對狀態改用型別列舉（`ConnectionPhase`、`VideoPhase`、`PairingPhase`），不再比對字串；session 回報的狀態只在讀入時轉換一次，未知值歸為安全的靜止狀態。新增 `ConnectionStore`、`ArrangementStore`、`StreamStore`、`PairingStore` 四個子 Store，「延伸畫質」與排列預覽只觀察自己需要的 Store。修正：配對等待對方核准時，「裝置」分頁的切換與移除按鈕原本仍可按，因為程式比對的是不存在的 `"waiting"` 狀態。「延伸畫質」的提示改為「只會使用對方能接收的格式」。尚未實機驗收。
 - 延伸桌面改為依影像能力協商，不再要求兩端版本完全相同：接收端在 Capabilities 宣告能解碼的格式（`h264_intra`、`h264_inter`、`hevc_inter`、`hevc_444`、`jpeg`）、最大解析度、幀率與色域，Mac 只挑對方支援的格式，超過上限時降到對方能接收的最高解析度與幀率；接收端收到不支援的格式時拒絕並斷開該次串流。0.15 以前的對端由版本推導能力：同版本沿用原有全部格式，不同版本只用獨立幀 H.264（Windows）或 JPEG（Mac）。Windows 分享畫面到 Mac 時，依 Mac 宣告的能力選 H.264 或 JPEG。尚未實機驗收。

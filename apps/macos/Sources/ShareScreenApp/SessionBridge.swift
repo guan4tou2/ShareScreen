@@ -91,6 +91,42 @@ struct SessionSnapshot: Decodable {
     var clipboard_supported: Bool? = nil
 }
 
+/// An input event in the shape of the session's typed entry points. Built from the same
+/// dictionary the JSON entry takes; nil when the event is of another kind or a field is
+/// missing or out of range, so it goes through the JSON entry and fails or succeeds there.
+enum TypedInput: Equatable {
+    case move(monitor: String, x: Int64, y: Int64)
+    case button(right: Bool, down: Bool)
+    case key(vk: UInt32, down: Bool)
+    case scroll(horizontal: Bool, delta: Int64)
+
+    init?(_ event: [String: Any]) {
+        func int(_ key: String) -> Int64? { (event[key] as? NSNumber)?.int64Value }
+        switch event["kind"] as? String {
+        case "move":
+            guard let monitor = event["monitor"] as? String, let x = int("x"), let y = int("y") else { return nil }
+            self = .move(monitor: monitor, x: x, y: y)
+        case "button":
+            guard let down = event["down"] as? Bool else { return nil }
+            switch event["button"] as? String {
+            case "left": self = .button(right: false, down: down)
+            case "right": self = .button(right: true, down: down)
+            default: return nil
+            }
+        case "key":
+            guard let down = event["down"] as? Bool, let vk = int("vk"), let code = UInt32(exactly: vk) else {
+                return nil
+            }
+            self = .key(vk: code, down: down)
+        case "scroll":
+            guard let horizontal = event["horizontal"] as? Bool, let delta = int("delta") else { return nil }
+            self = .scroll(horizontal: horizontal, delta: delta)
+        default:
+            return nil
+        }
+    }
+}
+
 /// All handle operations run on the main run loop. FFI send must only try_send.
 final class SessionBridge {
     private var handle: OpaquePointer?
@@ -237,9 +273,21 @@ final class SessionBridge {
         let json = string(ss_session_status(handle))
         return json.data(using: .utf8).flatMap { try? JSONDecoder().decode(SessionSnapshot.self, from: $0) }
     }
+    /// Moves, buttons, keys and scrolls go through the typed entry points (no JSON per event);
+    /// anything else, such as release_all, through the JSON entry.
     @discardableResult
     func send(_ event: [String: Any]) -> Bool {
-        guard let handle, let data = try? JSONSerialization.data(withJSONObject: event),
+        guard let handle else { return false }
+        if let typed = TypedInput(event) {
+            switch typed {
+            case .move(let monitor, let x, let y):
+                return monitor.withCString { ss_session_send_move(handle, $0, x, y) } == 0
+            case .button(let right, let down): return ss_session_send_button(handle, right ? 1 : 0, down) == 0
+            case .key(let vk, let down): return ss_session_send_key(handle, vk, down) == 0
+            case .scroll(let horizontal, let delta): return ss_session_send_scroll(handle, horizontal, delta) == 0
+            }
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: event),
             let json = String(data: data, encoding: .utf8)
         else { return false }
         return object(json.withCString { string(ss_session_send(handle, $0)) })["ok"] as? Bool == true

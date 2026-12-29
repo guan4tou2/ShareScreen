@@ -37,6 +37,7 @@
 
 #ifndef SHARESCREEN_SESSION_H
 #define SHARESCREEN_SESSION_H
+#include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
 
@@ -91,6 +92,17 @@ char* ss_session_status(ss_session_handle_t* handle);
 
 /* 送出輸入（非阻塞）。隊列滿載/未連線/斷線 → {"ok":false,"error":...}。 */
 char* ss_session_send(ss_session_handle_t* handle, const char* input_json);
+
+/* 定型輸入（熱路徑）：不經 JSON、不配置字串。回傳 0 已排入；-1 NULL handle 或參數無效；
+ * -2 未連線；-3 被拒（未開啟送出輸入、尚未選螢幕、越界或隊列滿載）；-4 內部錯誤（已攔截 panic）。
+ * 低頻訊息（release_all）仍用 ss_session_send。 */
+int32_t ss_session_send_move(ss_session_handle_t* handle, const char* monitor, int64_t x, int64_t y);
+/* button：0 左鍵、1 右鍵。 */
+int32_t ss_session_send_button(ss_session_handle_t* handle, int32_t button, bool down);
+/* vk：Windows virtual-key code。 */
+int32_t ss_session_send_key(ss_session_handle_t* handle, uint32_t vk, bool down);
+/* delta：Windows wheel 單位。 */
+int32_t ss_session_send_scroll(ss_session_handle_t* handle, bool horizontal, int64_t delta);
 
 /* 停止（idempotent；斷線並釋放輸入）。NULL 安全。 */
 void ss_session_stop(ss_session_handle_t* handle);

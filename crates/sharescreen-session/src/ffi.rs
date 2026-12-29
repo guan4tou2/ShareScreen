@@ -428,6 +428,126 @@ pub unsafe extern "C" fn ss_session_send(
     })
 }
 
+// ─── 定型輸入（熱路徑）─────────────────────────────────────────────
+//
+// Pointer motion, scroll, buttons and keys arrive many times a second. These entry points take
+// plain values instead of JSON and return a status code instead of an allocated string, so the
+// event tap neither serializes, parses nor frees anything per event. Rarer messages, such as
+// release_all, still use `ss_session_send`.
+
+/// Queued.
+pub const SEND_OK: i32 = 0;
+/// NULL handle or an argument that is not valid UTF-8 / out of range.
+pub const SEND_INVALID: i32 = -1;
+/// The session is not connected.
+pub const SEND_NOT_CONNECTED: i32 = -2;
+/// Refused: input role off, no monitor chosen yet, out of bounds, or the queue is full.
+pub const SEND_REFUSED: i32 = -3;
+/// A Rust panic was caught.
+pub const SEND_PANIC: i32 = -4;
+
+/// Shared body of the typed senders; each caller runs it inside its own panic guard.
+fn send_typed(handle: *mut SessionInner, payload: impl FnOnce() -> Option<InputPayload>) -> i32 {
+    if handle.is_null() {
+        return SEND_INVALID;
+    }
+    let inner = inner_of(handle);
+    let Some(payload) = payload() else {
+        return SEND_INVALID;
+    };
+    if !matches!(inner.phase(), Phase::Connected { .. }) {
+        return SEND_NOT_CONNECTED;
+    }
+    match encode_client_send(&inner, &payload) {
+        Ok(()) => SEND_OK,
+        Err(crate::error::Error::State(token)) if token == "not-connected" => SEND_NOT_CONNECTED,
+        Err(_) => SEND_REFUSED,
+    }
+}
+
+/// Moves the remote pointer to (x, y) on `monitor`, in that monitor's pixels.
+///
+/// # Safety
+/// `handle` is a live session handle or NULL; `monitor` is a NUL-terminated string or NULL.
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_send_move(
+    handle: *mut SessionInner,
+    monitor: *const c_char,
+    x: i64,
+    y: i64,
+) -> i32 {
+    guard(
+        || SEND_PANIC,
+        || {
+            send_typed(handle, || {
+                let monitor = unsafe { opt_str(monitor) }?;
+                Some(InputPayload::Move {
+                    monitor: monitor.to_owned(),
+                    x,
+                    y,
+                })
+            })
+        },
+    )
+}
+
+/// Presses (down) or releases a mouse button: 0 left, 1 right.
+///
+/// # Safety
+/// `handle` is a live session handle or NULL.
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_send_button(
+    handle: *mut SessionInner,
+    button: i32,
+    down: bool,
+) -> i32 {
+    guard(
+        || SEND_PANIC,
+        || {
+            send_typed(handle, || {
+                let button = match button {
+                    0 => crate::input::ButtonName::Left,
+                    1 => crate::input::ButtonName::Right,
+                    _ => return None,
+                };
+                Some(InputPayload::Button { button, down })
+            })
+        },
+    )
+}
+
+/// Presses (down) or releases the Windows virtual key `vk`.
+///
+/// # Safety
+/// `handle` is a live session handle or NULL.
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_send_key(
+    handle: *mut SessionInner,
+    vk: u32,
+    down: bool,
+) -> i32 {
+    guard(
+        || SEND_PANIC,
+        || send_typed(handle, || Some(InputPayload::Key { vk, down })),
+    )
+}
+
+/// Scrolls by `delta` Windows wheel units, horizontally or vertically.
+///
+/// # Safety
+/// `handle` is a live session handle or NULL.
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_send_scroll(
+    handle: *mut SessionInner,
+    horizontal: bool,
+    delta: i64,
+) -> i32 {
+    guard(
+        || SEND_PANIC,
+        || send_typed(handle, || Some(InputPayload::Scroll { horizontal, delta })),
+    )
+}
+
 /// 停止（idempotent）：斷線、server 端釋放輸入；handle 之後仍可
 /// 查 status，直到 `ss_session_free`。
 #[no_mangle]
