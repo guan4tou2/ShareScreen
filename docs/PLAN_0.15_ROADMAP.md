@@ -57,7 +57,7 @@
   - [ ] Task 3.3：跨螢幕游標落點漣漪（Cursor Ripple）與輕量狀態 HUD——部分完成，已建置驗證，待實機：Mac HUD（鎖定游標、安全輸入暫停、延伸桌面開關、緊急停止）、游標返回 Mac 的 280 ms 漣漪、減少動態效果與「狀態提示」開關。未做：Windows HUD。
 - [ ] **Phase 4：前端設計重構 — 設計系統與 Mac SwiftUI**
   - [x] Task 4.1：升級雙端語意化 Design Token 與 Light／Dark 雙主題——已建置驗證，待實機。偏差：暗色 accent 維持 `0x2F6FE0`（規劃書的 `0x3B82F6` 上白字只有 3.68:1，未達 AA）；側邊欄維持色票底色，未加 `.ultraThinMaterial`。
-  - [ ] Task 4.2：側邊欄 5 頁減為 3 頁（首頁／螢幕／設定）、`SessionCard` 瘦身與 `SetupCard` 精靈化
+  - [ ] Task 4.2：側邊欄 5 頁減為 3 頁（首頁／螢幕／設定）、`SessionCard` 瘦身與 `SetupCard` 精靈化——部分完成，已建置驗證，待實機：雙端 3 頁側邊欄（⌘／Ctrl＋1–3；裝置併入首頁、診斷併入設定）、設定精靈收合、首頁 SessionCard 移除速度與說明折疊、檔案傳輸移到首頁、3 個畫質情境、3 段斷線後選單。未做：首頁已配對裝置「卡片列」視覺、選單列傳檔（Task 4.4）、「銳利」只到 1440p。
   - [ ] Task 4.3：「螢幕」分頁內嵌互動式 `ArrangeView` 與右側 Inspector
   - [ ] Task 4.4：`ConnectionDiagram` 即時畫質膠囊與 `MenuBarExtra(.window)` Popover 化
   - [ ] Task 4.5：細節打磨（檔案另存保留安全原檔名與拖放高亮、配對碼分組倒數、診斷收進設定頁、極簡文案瘦身）

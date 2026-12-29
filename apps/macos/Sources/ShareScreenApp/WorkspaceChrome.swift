@@ -105,9 +105,7 @@ struct WorkspaceSidebar: View {
     @Binding var tab: WorkspaceTab
     static let items: [(WorkspaceTab, String, String)] = [
         (.workspace, WorkspaceUI.home, "house"), (.displays, WorkspaceUI.displays, "display"),
-        (.devices, WorkspaceUI.devices, "laptopcomputer.and.iphone"),
         (.settings, WorkspaceUI.settings, "slider.horizontal.3"),
-        (.advanced, WorkspaceUI.diagnostics, "checklist"),
     ]
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {

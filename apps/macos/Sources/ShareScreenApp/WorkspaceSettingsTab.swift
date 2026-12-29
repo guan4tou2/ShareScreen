@@ -37,8 +37,6 @@ struct SettingsTab: View {
                         ? "目前的接收端版本不支援共用剪貼簿，請更新對方的 ShareScreen。"
                         : "連線期間，在一台電腦複製的文字或 PNG 圖片，可以在另一台貼上。文字上限 256 KiB，圖片 4 MiB；密碼管理工具標記為機密的內容不會傳送。"
                 )
-                Divider()
-                FileTransferView(app: app)
             }
             permissionsCard
             installationCard
@@ -100,23 +98,25 @@ struct SettingsTab: View {
                         app.saveConnectionSettings()
                     }
             }
-            Toggle("自動尋找已配對裝置（有線優先）", isOn: $app.automaticConnection)
-                .onChange(of: app.automaticConnection) { enabled in
-                    if enabled {
+            Picker(
+                "斷線後",
+                selection: Binding(
+                    get: {
+                        ReconnectPolicy(
+                            automatic: app.automaticConnection, resume: app.resumeControlAutomatically)
+                    },
+                    set: { policy in
+                        let wasAutomatic = app.automaticConnection
+                        app.automaticConnection = policy != .manual
+                        app.resumeControlAutomatically = policy == .resume
                         app.saveConnectionSettings()
-                        app.findWindows()
-                    } else {
-                        app.cancelAutomaticRouting()
-                    }
-                }
-            Hint("睡眠喚醒或暫時斷線後，自動尋找同一台裝置。")
-            Toggle("重新連線後恢復原本的控制或延伸桌面", isOn: $app.resumeControlAutomatically)
-                .disabled(!app.automaticConnection)
-                .onChange(of: app.resumeControlAutomatically) { _ in app.saveConnectionSettings() }
-            Hint(
-                app.resumeControlAutomatically
-                    ? "只在斷線前正在使用、同一台已配對裝置、螢幕排列沒變且 Mac 已解鎖時恢復。按中斷連線則不會恢復。"
-                    : "關閉時，重新連線後需要你按「繼續」。")
+                        if app.automaticConnection && !wasAutomatic { app.findWindows() }
+                        if !app.automaticConnection { app.cancelAutomaticRouting() }
+                    })
+            ) {
+                ForEach(ReconnectPolicy.allCases) { Text($0.title).tag($0) }
+            }
+            .help("恢復只在同一台已配對裝置、螢幕排列沒變且 Mac 已解鎖時發生。按中斷連線不會恢復。")
             Toggle(
                 "登入時開啟 ShareScreen",
                 isOn: Binding(
@@ -316,6 +316,22 @@ struct AdvancedTab: View {
             Text(app.connectionMessage).textSelection(.enabled)
             Text(app.videoMessage).textSelection(.enabled)
             DiagnosticCopyView(app: app, alwaysVisible: true)
+        }
+    }
+}
+
+/// What happens after the connection drops: one choice instead of two dependent switches.
+enum ReconnectPolicy: String, CaseIterable, Identifiable {
+    case manual, reconnect, resume
+    var id: String { rawValue }
+    init(automatic: Bool, resume: Bool) {
+        self = !automatic ? .manual : resume ? .resume : .reconnect
+    }
+    var title: String {
+        switch self {
+        case .manual: return "手動連線"
+        case .reconnect: return "自動重連"
+        case .resume: return "自動重連並恢復上次狀態"
         }
     }
 }

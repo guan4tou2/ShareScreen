@@ -222,9 +222,15 @@ static bool heroAnimating=false;
 static bool macSelected=false;
 static bool manual=false;
 // Sidebar tab: a left-aligned row with its shortcut, the same as the Mac sidebar.
+// Three sidebar tabs since 0.15: Home (with Devices), Displays, Settings (with Diagnostics).
+// Devices (page 2) and Diagnostics (page 4) stay as pages reached from Home and the details
+// button; the sidebar marks the tab they belong to.
+static int sidebarTab(int at){return at==2?40:at==4?43:40+at;}
+static int sidebarSlot(int id){return id==43?2:id-40;}
+static bool sidebarVisible(int id){return id==40||id==41||id==43;}
 static void drawSidebarTab(const DRAWITEMSTRUCT& item){
  auto dc=item.hDC;RECT rect=item.rcItem;int saved=SaveDC(dc);
- const bool selected=page==int(item.CtlID)-40;
+ const bool selected=sidebarTab(page)==int(item.CtlID);
  FillRect(dc,&rect,sideBrush);
  if(selected||(item.itemState&ODS_SELECTED)){
    auto tint=CreateSolidBrush(systemContrast?accentColor:rgb24(palette->accentTint));
@@ -238,7 +244,7 @@ static void drawSidebarTab(const DRAWITEMSTRUCT& item){
  auto title=text(item.hwndItem);
  DrawTextW(dc,title.c_str(),-1,&label,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
  SetTextColor(dc,mutedColor);
- auto key=L"Ctrl＋"+std::to_wstring(item.CtlID-39);
+ auto key=L"Ctrl＋"+std::to_wstring(sidebarSlot(int(item.CtlID))+1);
  DrawTextW(dc,key.c_str(),-1,&label,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
  if(item.itemState&ODS_FOCUS){RECT focus=item.rcItem;InflateRect(&focus,-S(3),-S(3));DrawFocusRect(dc,&focus);}
  RestoreDC(dc,saved);
@@ -337,7 +343,7 @@ static void updateAccessibility(){
     }
     if(sig==accSignature)return;
     accSignature=sig;
-    for(int i=0;i<5;i++)accRole(pages[i],ROLE_SYSTEM_PAGETAB,page==i);
+    for(int i=0;i<5;i++)accRole(pages[i],ROLE_SYSTEM_PAGETAB,sidebarTab(page)==40+i);
     for(int id=64;id<=66;id++)accRole(GetDlgItem(window,id),ROLE_SYSTEM_PAGETAB,id-64==diagnostic);
     accRole(roles[0],ROLE_SYSTEM_RADIOBUTTON,!receive_selected);
     accRole(roles[1],ROLE_SYSTEM_RADIOBUTTON,receive_selected);
@@ -472,7 +478,7 @@ static void relayout(){
             }else if(width==S(720))width+=extra;
             else if(p.c==detail_button||p.c==btn_stop)x+=extra;
             else if(y>=S(136)||settingsItem)x+=extra/2;
-            if(id>=40&&id<=44){x=S(16);y=S(16+40*(id-40));width=S(SIDE-32);height=S(34);}
+            if(id>=40&&id<=44){x=S(16);y=S(16+40*sidebarSlot(id));width=S(SIDE-32);height=S(34);}
             else if(p.c==heroView){x=S(SIDE+10);y=S(HERO_TOP);width=int(r.right)+S(SIDE)-S(10)-x;height=S(HERO_HEIGHT);}
             else{
                 x+=S(SIDE);
@@ -517,7 +523,7 @@ static void apply_view(){
     if(setup)return;
     outbound=page==0&&!workspace_live&&!receive_selected&&!can_send; diag=page==4;
     auto show=[](HWND c,bool yes){ShowWindow(c,yes?SW_SHOWNA:SW_HIDE);};
-    for(auto c:pages)InvalidateRect(c,nullptr,TRUE);
+    for(int i=0;i<5;i++){ShowWindow(pages[i],sidebarVisible(40+i)?SW_SHOWNA:SW_HIDE);InvalidateRect(pages[i],nullptr,TRUE);}
     {const wchar_t* names[]={WorkspaceUI::home,WorkspaceUI::displays,WorkspaceUI::devices,WorkspaceUI::settings,WorkspaceUI::diagnostics};
      if(page>=0&&page<5)SetWindowTextW(page_title,names[page]);}
     // No role switch since 0.15: standby receives, the form below controls another computer.
@@ -525,7 +531,9 @@ static void apply_view(){
     // Standby that a person stopped comes back only from this button.
     const bool host=page==0&&!standby_on&&!session_busy&&!workspace_live&&hasPeers;
     show(btn_start,host);
-    for(auto c:{btn_refresh,home_pair})show(c,false);
+    show(btn_refresh,false);
+    // Home opens Devices through the pairing code button.
+    show(home_pair,page==0&&!session_busy&&!workspace_live);
     show(btn_stop,session_busy);
     show(detail_button,true);
     show(heroView,page==0);
@@ -1074,7 +1082,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         control(L"BUTTON",L"配對其他裝置…",49,500,372,240,32,0,WS_TABSTOP);
         roles[0]=control(L"BUTTON",WorkspaceUI::controller,45,20,146,354,WorkspaceUI::cardHeight,0,WS_TABSTOP|BS_OWNERDRAW);
         roles[1]=control(L"BUTTON",WorkspaceUI::receiver,46,386,146,354,WorkspaceUI::cardHeight,0,WS_TABSTOP|BS_OWNERDRAW);
-        home_pair=control(L"BUTTON",WorkspaceUI::showCode,47,494,271,246,30,0,WS_TABSTOP);
+        home_pair=control(L"BUTTON",WorkspaceUI::showCode,47,20,402,246,30,0,WS_TABSTOP);
         detail_button=control(L"BUTTON",WorkspaceUI::details,48,564,13,176,34,0,WS_TABSTOP);
         screen_hint=control(L"STATIC",WorkspaceUI::arrangeTitle,0,20,147,720,26,0,SS_NOPREFIX);
         SendMessageW(screen_hint,WM_SETFONT,(WPARAM)head,TRUE);
@@ -1368,9 +1376,10 @@ extern "C" int ss_manager_show(Action a,Free f,int is_setup,int hidden){action=a
     }
     ShowWindow(h,quiet?SW_HIDE:SW_SHOW);MSG msg;
     while(GetMessageW(&msg,nullptr,0,0)>0){
-        // Ctrl+1..5 open the sidebar tabs, as Command+1..5 do on the Mac.
-        if(!setup&&msg.message==WM_KEYDOWN&&msg.wParam>='1'&&msg.wParam<='5'&&(GetKeyState(VK_CONTROL)&0x8000)&&!(GetKeyState(VK_MENU)&0x8000)){
-            SendMessageW(h,WM_COMMAND,MAKEWPARAM(40+int(msg.wParam-'1'),BN_CLICKED),0);continue;
+        // Ctrl+1..3 open the sidebar tabs, as Command+1..3 do on the Mac.
+        if(!setup&&msg.message==WM_KEYDOWN&&msg.wParam>='1'&&msg.wParam<='3'&&(GetKeyState(VK_CONTROL)&0x8000)&&!(GetKeyState(VK_MENU)&0x8000)){
+            static constexpr int tabs[]={40,41,43};
+            SendMessageW(h,WM_COMMAND,MAKEWPARAM(tabs[msg.wParam-'1'],BN_CLICKED),0);continue;
         }
         // Settings scrolls with the wheel and Page Up/Page Down, like the Mac settings page.
         if(!setup&&page==3&&msg.message==WM_MOUSEWHEEL&&(msg.hwnd==h||IsChild(h,msg.hwnd))){

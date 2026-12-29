@@ -19,8 +19,16 @@ struct SetupCard: View {
                 Spacer()
                 Label(peerName, systemImage: "laptopcomputer").font(.callout).foregroundStyle(.secondary)
             }
+            // Finished steps fold into one line; only the step in progress is spelled out.
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(presentation.steps) { step in SetupStepRow(step: step) }
+                if let done = SetupProgress.doneSummary(presentation.steps) {
+                    Label(done, systemImage: "checkmark.circle.fill").foregroundStyle(WorkspacePalette.ok)
+                        .font(.callout)
+                }
+                ForEach(presentation.steps.filter { $0.state == .current || $0.state == .busy }) { step in
+                    SetupStepRow(step: step)
+                }
+                if let left = SetupProgress.pendingSummary(presentation.steps) { Hint(left) }
             }
             if !presentation.setupComplete && !(readiness.step == .pair && pairingVisible) {
                 Divider()
@@ -185,6 +193,18 @@ private struct PairingStepRow: View {
     private var icon: String {
         step.rawValue < current.rawValue
             ? "checkmark.circle.fill" : step == current ? "arrow.right.circle.fill" : "circle"
+    }
+}
+
+/// The one-line summaries of the setup wizard.
+enum SetupProgress {
+    static func doneSummary(_ steps: [WorkspacePresentation.Step]) -> String? {
+        let done = steps.filter { $0.state == .done }.map(\.title)
+        return done.isEmpty ? nil : "已完成：" + done.joined(separator: "、")
+    }
+    static func pendingSummary(_ steps: [WorkspacePresentation.Step]) -> String? {
+        let left = steps.filter { $0.state == .pending }.count
+        return left == 0 ? nil : "之後還有 \(left) 步"
     }
 }
 

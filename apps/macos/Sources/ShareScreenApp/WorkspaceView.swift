@@ -2,7 +2,8 @@ import AppKit
 import Combine
 import SwiftUI
 
-enum WorkspaceTab: Hashable { case workspace, displays, devices, settings, advanced }
+/// Three tabs since 0.15: Home also lists the devices, Settings ends with the diagnostics.
+enum WorkspaceTab: Hashable { case workspace, displays, settings }
 
 /// Main window. The first tab answers, in order: is setup complete, which mode
 /// is in use, and how the screens are arranged. Daily settings and rarely used
@@ -24,21 +25,20 @@ struct WorkspaceView: View {
                 Group {
                     switch tab {
                     case .workspace:
-                        ScrollView { workspace(presentation).padding(20) }
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: WorkspaceUI.sectionGap * 2) {
+                                workspace(presentation)
+                                DevicesTab(app: app, host: app.hostReceiver, pair: startPairing)
+                            }.padding(20)
+                        }
                     case .displays:
                         page(WorkspaceUI.displays, action: AnyView(Button("識別 Mac 螢幕") { identifyScreens() })) {
-                            if presentation.setupComplete && !app.receiverVisible && !app.peerClipboardOnly {
-                                SessionCard(
-                                    app: app, performNextStep: performNextStep, openArrangement: openArrangement)
-                            }
                             ArrangementCard(app: app, openArrangement: openArrangement)
                         }
-                    case .devices:
-                        ScrollView { DevicesTab(app: app, host: app.hostReceiver, pair: startPairing).padding(20) }
                     case .settings:
-                        page(WorkspaceUI.settings) { SettingsTab(app: app) }
-                    case .advanced:
-                        page(WorkspaceUI.diagnostics) {
+                        page(WorkspaceUI.settings) {
+                            SettingsTab(app: app)
+                            PageTitle(WorkspaceUI.diagnostics) { EmptyView() }.padding(.top, WorkspaceUI.sectionGap)
                             AdvancedTab(app: app, pairAnother: startPairing) { openWindow(id: "connection-status") }
                         }
                     }
@@ -134,10 +134,13 @@ struct WorkspaceView: View {
                 if (!presentation.setupComplete || showPairing || showDevices) && !Self.previewSession {
                     SetupCard(
                         app: app, presentation: presentation, showPairing: $showPairing, showDevices: $showDevices,
-                        performNextStep: performNextStep, openSettings: { tab = .advanced })
+                        performNextStep: performNextStep, openSettings: { tab = .settings })
                 }
                 if presentation.setupComplete || Self.previewSession {
                     SessionCard(app: app, performNextStep: performNextStep, openArrangement: openArrangement)
+                }
+                if app.connectionState == .connected && app.clipboardSync {
+                    DashboardCard { FileTransferView(app: app) }
                 }
                 if presentation.setupComplete || Self.previewSession {
                     ArrangementCard(app: app, openArrangement: openArrangement)
@@ -150,10 +153,8 @@ struct WorkspaceView: View {
     private static var initialTab: WorkspaceTab {
         #if DEBUG
             switch ProcessInfo.processInfo.environment["SHARESCREEN_UI_TAB"] {
-            case "devices": return .devices
             case "displays": return .displays
-            case "settings": return .settings
-            case "advanced": return .advanced
+            case "settings", "advanced": return .settings
             default: return .workspace
             }
         #else
@@ -196,7 +197,7 @@ struct WorkspaceView: View {
         switch issue.action {
         case .retryConnection: app.connect()
         case .retryExtension: app.startMacMode()
-        case .reviewPairing: tab = .advanced
+        case .reviewPairing: tab = .settings
         case .checkUpdates: ReleasePage.open()
         }
     }

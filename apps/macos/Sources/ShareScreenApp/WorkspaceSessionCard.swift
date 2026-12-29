@@ -55,6 +55,9 @@ struct SessionCard: View {
                 Divider()
                 HStack {
                     Text("顯示模式").font(.headline)
+                        .help(
+                            "延伸桌面一次使用一個螢幕，影像為 \(app.displayStream.profile.label)，保持比例置中，必要時留黑邊。合計最多 8 個螢幕。"
+                        )
                     if app.switchingMode {
                         ProgressView().controlSize(.small)
                         Text("切換中…").foregroundStyle(.secondary)
@@ -94,14 +97,9 @@ struct SessionCard: View {
                     // The selected option already says WorkspaceUI.windowsMode; only progress and errors add information.
                     Hint(WorkspaceIssue.explain(app.videoMessage)?.title ?? app.videoMessage)
                 }
-                DisclosureGroup("模式說明與限制") {
-                    Hint("延伸桌面一次使用一個螢幕，影像為 \(app.displayStream.profile.label)，保持比例置中，必要時留黑邊。其餘螢幕維持原桌面。")
-                    Hint("不限定螢幕品牌或筆電／桌機；合計最多 8 個螢幕。")
-                }.font(.callout)
             } else {
                 Hint("對方支援鍵鼠控制，未提供\(WorkspaceUI.macMode)。")
             }
-            DisclosureGroup("游標與捲動速度") { SpeedControls(app: app) }.font(.callout)
         }
     }
 

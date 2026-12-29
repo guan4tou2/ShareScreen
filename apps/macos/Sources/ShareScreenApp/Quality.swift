@@ -245,6 +245,36 @@ struct RateControl {
     }
 }
 
+/// Three plain choices for the extended desktop (0.15); the details stay in the advanced group.
+enum QualityPreset: String, CaseIterable, Identifiable {
+    case balanced, smooth, sharp
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .balanced: return "平衡 1080p30"
+        case .smooth: return "流暢 1080p60"
+        case .sharp: return "銳利 1440p"
+        }
+    }
+    var size: (height: Int, fps: Int) {
+        switch self {
+        case .balanced: return (1080, 30)
+        case .smooth: return (1080, 60)
+        case .sharp: return (1440, 30)
+        }
+    }
+    func applied(to profile: StreamProfile) -> StreamProfile {
+        var next = profile
+        next.height = size.height
+        next.fps = size.fps
+        next.hiDPI = self == .sharp ? true : nil
+        return next
+    }
+    static func matching(_ profile: StreamProfile) -> Self? {
+        allCases.first { $0.size == (profile.height, profile.fps) }
+    }
+}
+
 struct QualitySettings: View {
     let app: AppState
     /// Only the stream: the rest of the app does not redraw these controls.
@@ -256,39 +286,48 @@ struct QualitySettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("延伸畫質").font(.headline)
-            VStack(alignment: .leading, spacing: 10) {
-                Picker("解析度", selection: $stream.profile.height) {
-                    Text("1080p").tag(1080)
-                    Text("1440p").tag(1440)
-                    Text("4K").tag(2160)
-                }.pickerStyle(.segmented)
-                Picker("更新率", selection: $stream.profile.fps) {
-                    Text("30 fps").tag(30)
-                    Text("60 fps").tag(60)
-                }.pickerStyle(.segmented)
-                Picker(
-                    "編碼方式",
-                    selection: Binding(
-                        get: { stream.profile.inter == true && !stream.profile.hevc ? 1 : 0 },
-                        set: { choice in
-                            stream.profile.hevc = choice == 0
-                            stream.profile.inter = true
-                        })
-                ) {
-                    Text("自動，優先 HEVC").tag(0)
-                    Text("H.264 低延遲").tag(1)
-                }
-                Toggle(
-                    "HiDPI 文字",
-                    isOn: Binding(
-                        get: { stream.profile.hiDPI == true }, set: { stream.profile.hiDPI = $0 ? true : nil })
-                ).disabled(stream.profile.height < 1440)
-                Hint("1440p 與 4K 可用，文字維持一般大小。")
-                Toggle("依延遲與丟幀調整位元率", isOn: $stream.profile.adaptive)
-                Hint("只會使用對方能接收的格式。自動模式會在 HEVC 無法啟動時改用 H.264。")
-                Button("流暢捲動，1080p 60 fps") { stream.profile = .responsive }
-                Hint("有線連線捲動或拖曳不順時，可先試 60 fps。若 Windows 顯示幀率跟不上，請改回 30 fps。")
-            }.padding(8)
+            Picker(
+                "情境",
+                selection: Binding(
+                    get: { QualityPreset.matching(stream.profile) },
+                    set: { preset in if let preset { stream.profile = preset.applied(to: stream.profile) } })
+            ) {
+                ForEach(QualityPreset.allCases) { Text($0.title).tag(Optional($0)) }
+                if QualityPreset.matching(stream.profile) == nil { Text("自訂").tag(QualityPreset?.none) }
+            }.pickerStyle(.segmented)
+            DisclosureGroup("進階影像選項") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("解析度", selection: $stream.profile.height) {
+                        Text("1080p").tag(1080)
+                        Text("1440p").tag(1440)
+                        Text("4K").tag(2160)
+                    }.pickerStyle(.segmented)
+                    Picker("更新率", selection: $stream.profile.fps) {
+                        Text("30 fps").tag(30)
+                        Text("60 fps").tag(60)
+                    }.pickerStyle(.segmented)
+                    Picker(
+                        "編碼方式",
+                        selection: Binding(
+                            get: { stream.profile.inter == true && !stream.profile.hevc ? 1 : 0 },
+                            set: { choice in
+                                stream.profile.hevc = choice == 0
+                                stream.profile.inter = true
+                            })
+                    ) {
+                        Text("自動，優先 HEVC").tag(0)
+                        Text("H.264 低延遲").tag(1)
+                    }
+                    Toggle(
+                        "HiDPI 文字",
+                        isOn: Binding(
+                            get: { stream.profile.hiDPI == true }, set: { stream.profile.hiDPI = $0 ? true : nil })
+                    ).disabled(stream.profile.height < 1440)
+                    Hint("1440p 與 4K 可用，文字維持一般大小。")
+                    Toggle("依延遲與丟幀調整位元率", isOn: $stream.profile.adaptive)
+                    Hint("只會使用對方能接收的格式。自動模式會在 HEVC 無法啟動時改用 H.264。")
+                }.padding(8)
+            }.font(.callout)
         }.disabled(!stream.phase.isIdle).onChange(of: stream.profile) { _ in
             app.saveConnectionSettings()
         }
