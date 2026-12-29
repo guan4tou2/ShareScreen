@@ -447,6 +447,11 @@ impl Outgoing {
                 if n == 0 || n > data.len() as i32 || !matches_source() {
                     break;
                 }
+                if n == -3 {
+                    // The desktop did not change: nothing to send until the next frame time.
+                    std::thread::sleep(Duration::from_micros(33333).saturating_sub(now.elapsed()));
+                    continue;
+                }
                 if !encoder.0.is_null() {
                     if n == -2 && buffered < 4 {
                         buffered += 1;

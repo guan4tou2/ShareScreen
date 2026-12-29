@@ -14,8 +14,9 @@ class DesktopCapture {
     template<class T> using Ptr=Microsoft::WRL::ComPtr<T>;
 public:
     static constexpr UINT W=1920,H=1080,NV12_BYTES=W*H*3/2;
-    // `Frame` filled the buffer (a new picture or the last one again); `Unavailable` means use GDI.
-    enum class Result { Frame, Unavailable };
+    // `Frame` filled the buffer with a new picture; `Unchanged` means the desktop shows the same
+    // picture as last time and the buffer holds it; `Unavailable` means use GDI.
+    enum class Result { Frame, Unchanged, Unavailable };
 
     ~DesktopCapture(){release();}
 
@@ -27,16 +28,19 @@ public:
         Ptr<IDXGIResource> resource;
         // Wait briefly only for the first picture; later an unchanged desktop repeats the last one.
         HRESULT hr=duplication->AcquireNextFrame(have?0:50,&info,&resource);
-        if(hr==DXGI_ERROR_WAIT_TIMEOUT)return have?copy(nv12):Result::Unavailable;
+        if(hr==DXGI_ERROR_WAIT_TIMEOUT)return have&&copy(nv12)==Result::Frame?Result::Unchanged:Result::Unavailable;
         if(FAILED(hr)){
             // Access lost: a mode change, the secure desktop or a full-screen app. Reopen next time.
             release();failed++;return Result::Unavailable;
         }
-        bool ok=info.LastPresentTime.QuadPart!=0||!have?convert(resource.Get()):true;
+        // A frame with no present time carries only a pointer move: the picture is unchanged.
+        const bool fresh=info.LastPresentTime.QuadPart!=0||!have;
+        bool ok=fresh?convert(resource.Get()):true;
         duplication->ReleaseFrame();
         if(!ok){release();failed++;return Result::Unavailable;}
         failed=0;
-        return copy(nv12);
+        const Result copied=copy(nv12);
+        return copied==Result::Frame&&!fresh?Result::Unchanged:copied;
     }
     bool active() const {return duplication!=nullptr;}
 

@@ -155,6 +155,7 @@ fn main() {
     println!("cargo:rerun-if-changed=native/controller.cpp");
     println!("cargo:rerun-if-changed=native/capture.cpp");
     println!("cargo:rerun-if-changed=native/desktop_capture.hpp");
+    println!("cargo:rerun-if-changed=native/share_policy.hpp");
     println!("cargo:rerun-if-changed=native/edge_route.hpp");
     println!("cargo:rerun-if-changed=native/role_switch.hpp");
     println!("cargo:rerun-if-changed=native/receiver.cpp");

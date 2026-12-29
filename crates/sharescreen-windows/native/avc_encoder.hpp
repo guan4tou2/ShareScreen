@@ -76,11 +76,12 @@ private:
         set(CODECAPI_AVEncCommonRateControlMode,eAVEncCommonRateControlMode_CBR);
         set(CODECAPI_AVEncCommonMeanBitRate,bitrate);
         Ptr<IMFMediaType> outType,inType;
-        // Hardware encodes Main profile; the software encoder keeps Baseline as before.
+        // Hardware encodes High profile (8x8 transforms keep small text sharper at the same rate);
+        // the software encoder keeps Baseline as before.
         if(FAILED(MFCreateMediaType(&outType))||FAILED(MFCreateMediaType(&inType))||
            !configure(outType.Get(),MFVideoFormat_H264)||!configure(inType.Get(),MFVideoFormat_NV12)||
            FAILED(outType->SetUINT32(MF_MT_AVG_BITRATE,bitrate))||
-           FAILED(outType->SetUINT32(MF_MT_MPEG2_PROFILE,hardware?eAVEncH264VProfile_Main:eAVEncH264VProfile_Base))||
+           FAILED(outType->SetUINT32(MF_MT_MPEG2_PROFILE,hardware?eAVEncH264VProfile_High:eAVEncH264VProfile_Base))||
            FAILED(encoder->SetOutputType(0,outType.Get(),0))||
            FAILED(encoder->SetInputType(0,inType.Get(),0)))return false;
         return SUCCEEDED(encoder->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,0))&&

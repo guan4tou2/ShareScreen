@@ -5,6 +5,7 @@
 #include <new>
 #include "avc_encoder.hpp"
 #include "desktop_capture.hpp"
+#include "share_policy.hpp"
 
 template<typename T> struct Com {
  T* p=nullptr;
@@ -37,6 +38,8 @@ struct Share {
  BYTE* nv12=nullptr;
  // Frames by source since the share started, for diagnostics.
  unsigned long long dxgi_frames=0,gdi_frames=0;
+ // Captures in a row that found the same desktop picture (0.15: those are not encoded).
+ unsigned unchanged=0;
  ~Share(){delete[] nv12;}
 };
 
@@ -61,15 +64,21 @@ static int capture_gdi(void* encoder,const wchar_t* name,int width,int height,BY
  return result;
 }
 
+// Encoded bytes, -2 while the encoder buffers, -3 when the desktop did not change (nothing to
+// send this time), 0 or -1 on failure.
 extern "C" int ss_capture(void* encoder,const wchar_t* name,int width,int height,BYTE* dst,UINT capacity){
  if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return 0;
  int result=0;
  auto share=static_cast<Share*>(encoder);
  if(share&&!share->nv12)share->nv12=new(std::nothrow) BYTE[DesktopCapture::NV12_BYTES];
- if(share&&share->nv12&&share->dxgi.frame(name,width,height,share->nv12)==DesktopCapture::Result::Frame){
+ const auto captured=share&&share->nv12?share->dxgi.frame(name,width,height,share->nv12):DesktopCapture::Result::Unavailable;
+ if(captured!=DesktopCapture::Result::Unavailable){
+  share->unchanged=captured==DesktopCapture::Result::Unchanged?share->unchanged+1:0;
+  if(share->unchanged&&!sharescreen::encode_unchanged(share->unchanged,DesktopAVC::FPS)){CoUninitialize();return -3;}
   share->dxgi_frames++;
   result=share->avc.frame_nv12(share->nv12,dst,capacity);
  }else{
+  if(share)share->unchanged=0;
   if(share)share->gdi_frames++;
   result=capture_gdi(encoder,name,width,height,dst,capacity);
  }
