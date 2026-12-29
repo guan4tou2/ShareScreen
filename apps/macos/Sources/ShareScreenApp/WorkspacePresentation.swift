@@ -29,15 +29,15 @@ struct WorkspacePresentation: Equatable {
         readiness: SetupReadiness, remoteOwnership: Bool, hasIssue: Bool, textOnly: Bool = false, reverse: Bool = false
     ) {
         if reverse {
-            headline = readiness.connection == "connected" ? "已允許對方控制本機" : "正在交換鍵鼠方向"
-            badge = readiness.connection == "connected" ? "已允許" : WorkspaceUI.phaseConnecting
+            headline = readiness.connection == .connected ? "已允許對方控制本機" : "正在交換鍵鼠方向"
+            badge = readiness.connection == .connected ? "已允許" : WorkspaceUI.phaseConnecting
             tone = .active
             menuSymbol = "keyboard"
             steps = []
             setupComplete = true
             return
         }
-        if textOnly && readiness.connection == "connected" {
+        if textOnly && readiness.connection == .connected {
             headline = "僅剪貼簿連線"
             badge = WorkspaceUI.phaseConnected
             tone = .ready
@@ -47,8 +47,8 @@ struct WorkspacePresentation: Equatable {
             return
         }
         let step = readiness.step
-        let connected = readiness.connection == "connected"
-        let macMode = readiness.videoPhase == "active"
+        let connected = readiness.connection == .connected
+        let macMode = readiness.videoPhase == .active
         switch step {
         case .controlling:
             headline = remoteOwnership ? "正在操作對方電腦" : (macMode ? WorkspaceUI.macModeActive : "鍵鼠控制已啟用")
@@ -76,7 +76,7 @@ struct WorkspacePresentation: Equatable {
             tone = .busy
             menuSymbol = "display"
         case .connect:
-            let failed = hasIssue || readiness.connection == "error"
+            let failed = hasIssue || readiness.connection == .error
             headline = failed ? "與對方的連線中斷" : WorkspaceUI.notConnectedToDevice
             badge = failed ? WorkspaceUI.phaseDisconnected : WorkspaceUI.linkNone
             tone = failed ? .warning : .neutral
@@ -128,5 +128,5 @@ extension AppState {
             textOnly: textSession, reverse: reverseRequested)
     }
     /// A display-mode transaction is in flight; mode and arrangement controls wait for it.
-    var switchingMode: Bool { !["off", "error", "active"].contains(videoPhase) }
+    var switchingMode: Bool { !videoPhase.isSettled }
 }

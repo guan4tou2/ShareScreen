@@ -44,37 +44,27 @@ final class AppState: ObservableObject {
         var demo: Bool { id.hasPrefix("demo-") }
     }
     struct Arrangement: Codable { let blocks: [Block] }
+    let connection = ConnectionStore()
+    let arrangement = ArrangementStore()
+    let stream = StreamStore()
+    let pairingStore = PairingStore()
+    private var storeObservers: [AnyCancellable] = []
     @Published var statusToken = "unpaired"
     @Published var statusMessage = "未配對，排列預覽"
     @Published var alertMessage: String?
-    @Published var blocks: [Block] = []
-    @Published var displayNames: [String: String] = [:]
     var baselineDisplayNames: [String: String] = [:]
-    @Published var inlineError: String?
-    @Published var demoMode = true
-    @Published var savedAtText: String?
     @Published var remoteAddress = ""
     @Published var peerCertificate = ""
     @Published var expectedFingerprint = ""
     @Published var ownFingerprint = ""
     @Published var ownCertificatePath = ""
-    @Published var pairingCode = ""
-    @Published var pairingPhase = "idle"
-    @Published var pairingMessage = "在 Windows 顯示一次性配對碼，再於這裡輸入。只需配對一次。"
     var pairing: PairingBridge?
     var pairingTimer: Timer?
-    @Published var connectionState = "disconnected"
-    @Published var connectionMessage = "尚未連線"
-    @Published var remoteMonitors: [RemoteMonitor] = []
     @Published var deskStatus: String?
     @Published var controlling = false
     @Published var remoteOwnership = false
     @Published var accessibilityGranted = false
     @Published var screenCaptureGranted = false
-    @Published var videoSupported = false
-    @Published var videoPhase = "off"
-    @Published var videoMessage = WorkspaceUI.windowsMode
-    @Published var receiverMonitor = ""
     @Published var localNetwork = NetworkInventory.empty
     // High-frequency telemetry is sampled by the diagnostics UI. It must not
     // invalidate every view that observes the connection and input owner.
@@ -100,8 +90,6 @@ final class AppState: ObservableObject {
     }
     @Published var automaticConnection = false
     @Published var inputMethodShortcut: InputMethodShortcut = .shift
-    @Published var streamProfile = StreamProfile()
-    @Published var deviceProfiles: [String: DeviceProfile] = [:]
     @Published var invertScroll = false
     @Published var acceleration = false
     @Published var windowsModifiers: WindowsModifierMode = .standard
@@ -109,22 +97,14 @@ final class AppState: ObservableObject {
     @Published var scrollGain = InputTuning.recommended.scroll
     /// How far Windows's own mouse moves the shared pointer, per raw mouse count.
     @Published var sharedMouseGain = InputTuning.sharedRecommended
-    @Published var linkMessage = "首次請手動輸入 Windows 位址並配對"
     @Published var checkingLink = false
     @Published var hardwareReport = HardwareReport()
     @Published var checkingHardware = false
-    @Published var peerAppVersion: String?
     /// Updating the Windows app from this Mac, while connected.
     @Published var peerUpdate: PeerUpdate?
-    /// Windows is locked; control resumes on unlock when it was on before.
-    @Published var peerLocked = false
     var resumeAfterUnlock = false
     /// Set at an unlock that should resume control; cleared once it resumes or gives up.
     var unlockResumeDeadline: Date?
-    /// Peer OS reported in Hello; nil before connecting or for older peers.
-    @Published var peerPlatform: String?
-    /// What the peer's video receiver decodes; picks the extended-desktop format.
-    @Published var peerVideoCaps: PeerVideoCapabilities?
     @Published var resumeAvailable = false
     /// The person chose to resume control by itself after an automatic reconnect.
     @Published var resumeControlAutomatically = false
@@ -168,8 +148,6 @@ final class AppState: ObservableObject {
     var recoveryActive = false
     var recoveryAutomatic = false
     var attemptedAddress = ""
-    @Published var discoveredWindows: [DiscoveredWindows] = []
-    @Published var discoveryMessage = "可尋找區網中的 Mac 或 Windows；廣播資料仍需配對驗證"
     let discovery = DeviceDiscovery()
     var discoveryTimer: Timer?
     var probeFromDiscovery = false
@@ -183,7 +161,7 @@ final class AppState: ObservableObject {
     var receiverStableID: String?
     let displayStream = DisplayStreamEngine()
     var streamRequest: UInt64?
-    var activeStreamID: UInt64? { videoPhase == "active" ? streamRequest : nil }
+    var activeStreamID: UInt64? { videoPhase == .active ? streamRequest : nil }
     var streamStarting = false
     var codecFallbacks: [StreamProfile] = []
     var retryLocalEncoder = false
@@ -203,8 +181,7 @@ final class AppState: ObservableObject {
     let reverseInput = ReverseInput()
     @Published var reverseRequested = false
     @Published var clipboardOnly = false
-    @Published var sessionRoles: SessionRoles?
-    var textSession: Bool { connectionState == "connected" && sessionRoles?.textOnly == true }
+    var textSession: Bool { connectionState == .connected && sessionRoles?.textOnly == true }
     @Published var clipboardSupported = false
     @Published var receivedFile: SharedFile?
     @Published var transferNotice = ""
@@ -214,7 +191,6 @@ final class AppState: ObservableObject {
     var cursorOverlay: CursorOverlaySender?
     var sentLayout: String?
     var layoutRevision: UInt32 = 0
-    @Published var layoutProposal: String?
     @Published var allowWindowsModes = false
     /// The person allowed this device to switch modes; granted again whenever control starts.
     @Published var rememberWorkspaceAccess = false
@@ -233,7 +209,7 @@ final class AppState: ObservableObject {
     let demoProvider: () -> String
 
     var arrangementReady: Bool {
-        guard connectionState == "connected", !demoMode, !remoteMonitors.isEmpty,
+        guard connectionState == .connected, !demoMode, !remoteMonitors.isEmpty,
             Set(remoteMonitors.map(\.id)).count == remoteMonitors.count,
             remoteMonitors.allSatisfy({
                 (1...32768).contains($0.width) && (1...32768).contains($0.height) && (50...400).contains($0.scale)
@@ -263,7 +239,7 @@ final class AppState: ObservableObject {
     var setupReadiness: SetupReadiness {
         SetupReadiness(
             paired: !expectedFingerprint.isEmpty,
-            pairing: ["connecting", "waiting_approval"].contains(pairingPhase),
+            pairing: pairingPhase.isBusy,
             connection: connectionState, arrangementReady: arrangementReady,
             accessibility: accessibilityGranted, controlling: controlling, videoPhase: videoPhase)
     }
@@ -306,6 +282,7 @@ final class AppState: ObservableObject {
         self.store = store
         self.demoProvider = demoProvider ?? { withFFI(ss_demo_displayset()) }
         self.nativeDisplayProvider = nativeDisplayProvider ?? (demoProvider == nil ? NativeDisplay.read : { [] })
+        storeObservers = forwardStoreChanges()
         updateDefault()
         switch store.load() {
         case .missing:
@@ -376,8 +353,8 @@ final class AppState: ObservableObject {
     func prepareForSleep() {
         let shouldResume =
             automaticConnection && !expectedFingerprint.isEmpty
-            && (resumeAfterWake || connectionState == "connected" || connectionState == "connecting" || recoveryActive)
-        let wasActive = controlling || videoPhase == "active"
+            && (resumeAfterWake || connectionState == .connected || connectionState == .connecting || recoveryActive)
+        let wasActive = controlling || videoPhase == .active
         disconnect()
         resumeAfterWake = shouldResume
         resumeAfterDrop = shouldResume && wasActive
@@ -407,11 +384,11 @@ final class AppState: ObservableObject {
         }
     }
     var linkOverview: LinkOverview {
-        LinkOverview.current(connected: connectionState == "connected", snapshot: networkSnapshot, local: localNetwork)
+        LinkOverview.current(connected: connectionState == .connected, snapshot: networkSnapshot, local: localNetwork)
     }
     var workspaceIssue: WorkspaceIssue? {
         WorkspaceIssue.explain(
-            videoPhase == "error" ? videoMessage : connectionMessage,
+            videoPhase == .error ? videoMessage : connectionMessage,
             wireless: !attemptedAddress.hasPrefix("169.254.") && localNetwork.onWiFiOnly)
     }
     /// The connected session runs over Wi-Fi on this Mac or on the other computer.
@@ -436,7 +413,7 @@ final class AppState: ObservableObject {
     /// One name for the other computer across the UI. Only claims an OS the peer reported.
     var peerName: String { PeerName.label(platform: peerPlatform) }
     var peerVersionMessage: String {
-        guard connectionState == "connected", let peer = AppRelease(peerAppVersion) else {
+        guard connectionState == .connected, let peer = AppRelease(peerAppVersion) else {
             return "連線時會確認兩台電腦的 ShareScreen 版本相同。"
         }
         return "\(peerName) \(peer.label)：與本機版本相同"

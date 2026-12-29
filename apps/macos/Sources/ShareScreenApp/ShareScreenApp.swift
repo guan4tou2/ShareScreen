@@ -62,7 +62,7 @@ struct ArrangeView: View {
                                 Text(app.displayName(for: block)).font(.headline).lineLimit(2).multilineTextAlignment(
                                     .center)
                                 Text(app.displaySource(for: block)).font(.caption).foregroundStyle(.secondary)
-                                if block.dell && app.videoPhase != "active" {
+                                if block.dell && app.videoPhase != .active {
                                     Text("Mac 延伸接收螢幕").font(.caption2).foregroundStyle(.blue)
                                 }
                             }
@@ -189,12 +189,12 @@ struct ContentView: View {
                 Text("排列螢幕").font(.headline)
                 Spacer()
                 Text(
-                    app.connectionState == "connected"
-                        ? "已連線，" + (app.videoPhase == "active" ? WorkspaceUI.macMode : WorkspaceUI.windowsMode)
+                    app.connectionState == .connected
+                        ? "已連線，" + (app.videoPhase == .active ? WorkspaceUI.macMode : WorkspaceUI.windowsMode)
                         : "未連線，對方螢幕為示範"
                 )
                 .font(.caption)
-                .foregroundColor(app.connectionState == "connected" ? .secondary : .orange)
+                .foregroundColor(app.connectionState == .connected ? .secondary : .orange)
             }
             .padding([.leading, .trailing], 16)
             ArrangeView(app: app)
@@ -256,7 +256,7 @@ struct ShareScreenApp: App {
                         .disabled(app.remoteStopLabel == nil)
                     Button("中斷連線") { app.disconnect() }
                         .keyboardShortcut("d", modifiers: [.command, .shift])
-                        .disabled(app.connectionState == "disconnected")
+                        .disabled(app.connectionState == .disconnected)
                 }
             }
         MenuBarExtra {

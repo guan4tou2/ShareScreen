@@ -18,8 +18,8 @@ extension AppState {
         resumeAvailable = false
         resumeAfterDrop = false
         refreshPermissions()
-        guard connectionState == "connected", !remoteMonitors.isEmpty, layout.working == layout.baseline,
-            ["off", "error", "active"].contains(videoPhase)
+        guard connectionState == .connected, !remoteMonitors.isEmpty, layout.working == layout.baseline,
+            videoPhase.isSettled
         else {
             connectionMessage = "請先完成連線，載入真實螢幕並套用排列"
             return
@@ -58,13 +58,13 @@ extension AppState {
             if physical.isEmpty, let local = blocks.first(where: { !remoteMonitors.map(\.id).contains($0.id) }) {
                 native[local.id] = CGDisplayBounds(CGMainDisplayID())
             }
-            if videoPhase == "active" { native[receiverMonitor] = displayStream.bounds }
-            let windows = videoPhase == "active" ? remoteMonitors.filter { $0.id != receiverMonitor } : remoteMonitors
+            if videoPhase == .active { native[receiverMonitor] = displayStream.bounds }
+            let windows = videoPhase == .active ? remoteMonitors.filter { $0.id != receiverMonitor } : remoteMonitors
             try input.start(
                 layout: layout.baseline, blocks: blocks, monitors: windows, nativeSurfaces: native,
                 primaryID: primary?.id,
                 physicalDisplays: Dictionary(uniqueKeysWithValues: physical.map { ($0.block.id, $0.displayID) }),
-                virtualDisplayID: videoPhase == "active" ? displayStream.displayID : 0)
+                virtualDisplayID: videoPhase == .active ? displayStream.displayID : 0)
             controlling = true
             if rememberWorkspaceAccess && !allowWindowsModes { setWorkspaceAccess(true) }
             // Control pauses whenever another Mac app is frontmost while the pointer is on the
@@ -130,7 +130,7 @@ extension AppState {
         if !preservingMode { setWorkspaceAccess(false) }
         controlGeneration &+= 1
         input.stop()
-        if controlling && connectionState == "connected" {
+        if controlling && connectionState == .connected {
             connectionMessage = "鍵鼠控制已停止；Mac 已恢復本機操作"
         }
         controlling = false
@@ -163,7 +163,7 @@ extension AppState {
             clearWorkspaceAccess()
             return
         }
-        guard controlling, connectionState == "connected", !switchingMode, macModeTargetReady, screenCaptureGranted,
+        guard controlling, connectionState == .connected, !switchingMode, macModeTargetReady, screenCaptureGranted,
             routeFingerprint == expectedFingerprint, !expectedFingerprint.isEmpty, sessionRoles?.send_video == true
         else { return }
         allowWindowsModes = session.deskCommand(3)
@@ -186,11 +186,11 @@ extension AppState {
     func handleWorkspaceRequest(_ action: Int) {
         guard (allowWindowsModes || action == 3), controlling, !switchingMode, routeFingerprint == expectedFingerprint,
             !expectedFingerprint.isEmpty,
-            connectionState == "connected"
+            connectionState == .connected
         else { return }
         switch action {
-        case 1 where videoPhase == "active": chooseWindowsMode()
-        case 2 where videoPhase != "active" && macModeTargetReady && screenCaptureGranted && accessibilityGranted:
+        case 1 where videoPhase == .active: chooseWindowsMode()
+        case 2 where videoPhase != .active && macModeTargetReady && screenCaptureGranted && accessibilityGranted:
             startMacMode()
         case 3 where deskStatus == nil: windowsDeskRequest = true
         default: break
@@ -223,7 +223,7 @@ extension AppState {
 extension AppState {
     /// Label for the header stop button, or nil when nothing remote is active.
     var remoteStopLabel: String? {
-        if reverseRequested && connectionState == "connected" { return "結束對方控制" }
+        if reverseRequested && connectionState == .connected { return "結束對方控制" }
         if controlling { return "停止控制" }
         return nil
     }

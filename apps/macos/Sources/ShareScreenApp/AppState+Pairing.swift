@@ -35,7 +35,7 @@ extension AppState {
         }
         remoteAddress = endpoints.control
         pairing = client
-        pairingPhase = "connecting"
+        pairingPhase = .connecting
         pairingMessage = "正在驗證配對碼…"
         pairingCode = ""
         let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.pollPairing() }
@@ -45,16 +45,16 @@ extension AppState {
     func pollPairing() {
         guard let snapshot = pairing?.status() else {
             cancelQuickPair()
-            pairingPhase = "error"
+            pairingPhase = .failed
             pairingMessage = "無法讀取配對狀態，請重試"
             return
         }
-        pairingPhase = snapshot.phase
+        pairingPhase = snapshot.pairingPhase
         pairingMessage = snapshot.message
-        if snapshot.phase == "complete" {
+        if snapshot.pairingPhase == .complete {
             guard let fingerprint = snapshot.peer_fingerprint, fingerprint.count == 64 else {
                 cancelQuickPair()
-                pairingPhase = "error"
+                pairingPhase = .failed
                 pairingMessage = "配對結果無效"
                 return
             }
@@ -90,7 +90,7 @@ extension AppState {
         pairingTimer = nil
         pairing = nil
         pairingCode = ""
-        pairingPhase = "idle"
+        pairingPhase = .idle
         pairingMessage = "已取消配對；已配對裝置不受影響"
     }
     func trustPeer(certificate: String? = nil, fingerprint: String? = nil) {
@@ -151,7 +151,7 @@ extension AppState {
             expectedFingerprint = ""
             peerDisplayName = ""
             saveConnectionSettings()
-            pairingPhase = "idle"
+            pairingPhase = .idle
             pairingMessage = "已忘記裝置；下次連線需重新配對"
         }
     }

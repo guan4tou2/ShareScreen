@@ -8,8 +8,8 @@ struct SessionCard: View {
     let performNextStep: () -> Void
     let openArrangement: () -> Void
     private var readiness: SetupReadiness { app.setupReadiness }
-    private var macActive: Bool { app.videoPhase == "active" }
-    private var idle: Bool { ["off", "error"].contains(app.videoPhase) }
+    private var macActive: Bool { app.videoPhase == .active }
+    private var idle: Bool { app.videoPhase.isIdle }
     private var canStartMac: Bool {
         app.macModeTargetReady && app.accessibilityGranted && app.screenCaptureGranted && idle
     }
@@ -127,7 +127,7 @@ struct SessionCard: View {
                         selected: macActive, enabled: canStartMac
                     ) { app.startMacMode() }
                 }
-                if app.connectionState == "connected" {
+                if app.connectionState == .connected {
                     Picker(
                         "延伸到哪個螢幕", selection: Binding(get: { app.receiverMonitor }, set: { app.selectReceiver($0) })
                     ) {
@@ -145,7 +145,7 @@ struct SessionCard: View {
                     Label(app.virtualDisplayPlacementMessage, systemImage: "rectangle.on.rectangle")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if app.videoPhase != "off" {
+                if app.videoPhase != .off {
                     // The selected option already says WorkspaceUI.windowsMode; only progress and errors add information.
                     Hint(WorkspaceIssue.explain(app.videoMessage)?.title ?? app.videoMessage)
                 }

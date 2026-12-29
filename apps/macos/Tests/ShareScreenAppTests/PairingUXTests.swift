@@ -59,7 +59,7 @@ final class PairingUXTests: XCTestCase {
         for code in ["", "12345", "1234567", "１２３４５６", "12a456"] {
             app.pairingCode = code
             app.beginQuickPair()
-            XCTAssertEqual(app.pairingPhase, "idle")
+            XCTAssertEqual(app.pairingPhase, .idle)
             XCTAssertEqual(app.expectedFingerprint, String(repeating: "a", count: 64))
             XCTAssertEqual(app.pairingMessage, "請輸入對方顯示的六位配對碼")
         }

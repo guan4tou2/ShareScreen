@@ -54,7 +54,7 @@ struct WorkspaceView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if !app.controlling { app.refreshPermissionsInBackground() }
         }
-        .onChange(of: app.pairingPhase) { phase in if phase == "complete" { showPairing = false } }
+        .onChange(of: app.pairingPhase) { phase in if phase == .complete { showPairing = false } }
     }
 
     /// A scrolling page with the shared title row.
@@ -95,7 +95,7 @@ struct WorkspaceView: View {
         let rtt = (snapshot?.rtt_age_ms ?? .max) <= 15_000 ? snapshot?.rtt_ms : nil
         return .controller(
             peerName: app.peerDisplayName, peerPlatform: app.peerPlatform, paired: !app.expectedFingerprint.isEmpty,
-            pairing: ["connecting", "waiting_approval"].contains(app.pairingPhase), connection: app.connectionState,
+            pairing: app.pairingPhase.isBusy, connection: app.connectionState,
             controlling: app.controlling, address: app.remoteAddress, rtt: rtt, peerLocked: app.peerLocked)
     }
 
@@ -105,7 +105,7 @@ struct WorkspaceView: View {
             return StageProgress.receiver(phase: app.hostReceiver.phase, paired: !app.hostReceiver.peers.isEmpty)
         }
         return StageProgress.controller(
-            paired: paired, connected: app.connectionState == "connected", controlling: app.controlling)
+            paired: paired, connected: app.connectionState == .connected, controlling: app.controlling)
     }
 
     @ViewBuilder private func workspace(_ presentation: WorkspacePresentation) -> some View {
@@ -209,7 +209,7 @@ struct WorkspaceView: View {
     }
 
     private func openArrangement() {
-        if !app.controlling && ["off", "error"].contains(app.videoPhase) { app.loadRemoteLayout() }
+        if !app.controlling && app.videoPhase.isIdle { app.loadRemoteLayout() }
         openWindow(id: "arrange")
     }
 

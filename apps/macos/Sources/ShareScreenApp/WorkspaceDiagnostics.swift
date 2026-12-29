@@ -62,10 +62,10 @@ struct DiagnosticOverview: View {
 
     var body: some View {
         let _ = tick
-        let connected = app.connectionState == "connected"
+        let connected = app.connectionState == .connected
         let snapshot = connected ? app.networkSnapshot : nil
         let fresh = (snapshot?.report_age_ms ?? 0) <= 15000
-        let active = connected && app.videoPhase == "active"
+        let active = connected && app.videoPhase == .active
         let receiver = snapshot?.receiver
         let matching = active && fresh && receiver?.stream_id == app.activeStreamID
         VStack(alignment: .leading, spacing: 14) {

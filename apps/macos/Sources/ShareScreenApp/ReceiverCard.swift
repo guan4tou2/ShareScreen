@@ -98,7 +98,7 @@ final class ReceiverState: ObservableObject {
         request = ""
     }
     func begin(_ app: AppState, pair: Bool) {
-        guard !address.isEmpty, phase == "idle", !app.controlling, app.connectionState != "connected" else { return }
+        guard !address.isEmpty, phase == "idle", !app.controlling, app.connectionState != .connected else { return }
         let requestedVideo = video && !pair
         app.disconnect()
         video = requestedVideo

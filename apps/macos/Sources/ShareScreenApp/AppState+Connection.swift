@@ -24,7 +24,7 @@ extension AppState {
     private func openConnection(address: String) {
         attemptedAddress = address
         session.connect(address: address, clipboardOnly: clipboardOnly)
-        connectionState = "connecting"
+        connectionState = .connecting
         connectionMessage = "正在驗證對方身分…"
         if statusTimer == nil {
             let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.pollConnection() }
@@ -43,7 +43,7 @@ extension AppState {
             return
         }
         if Date().timeIntervalSince(lastNetworkRead) > 5 { refreshNetwork() }
-        if recoveryActive && connectionState != "connecting" && connectionState != "connected" {
+        if recoveryActive && connectionState != .connecting && connectionState != .connected {
             if Date() > recoveryDeadline || recoveryCandidates.isEmpty {
                 ConnectionLog.logger.notice("recovery out of candidates")
                 recoveryActive = false
@@ -62,7 +62,7 @@ extension AppState {
             return
         }
         pollLinkProbe()
-        if recoveryActive && connectionState == "reconnecting" { return }
+        if recoveryActive && connectionState == .reconnecting { return }
         if session.isOpening {
             if let since = session.openingSince,
                 let wait = Self.keychainWaitMessage(openingFor: Date().timeIntervalSince(since)),
@@ -75,7 +75,7 @@ extension AppState {
         guard let snapshot = session.status() else {
             let reason = session.openError
             disconnect()
-            connectionState = "error"
+            connectionState = .error
             connectionMessage = reason ?? "連線狀態讀取失敗"
             ConnectionLog.logger.notice(
                 "open failed \(String((reason ?? "status").prefix(while: { $0 != ":" })), privacy: .public)")
@@ -86,42 +86,44 @@ extension AppState {
             return
         }
         updateConnection(snapshot)
-        if connectionState == snapshot.state { syncClipboard(snapshot) }
+        if connectionState == snapshot.connectionPhase { syncClipboard(snapshot) }
     }
     func updateConnection(_ snapshot: SessionSnapshot) {
         let previousState = connectionState
         if peerUpdate != snapshot.update { peerUpdate = snapshot.update }
-        if snapshot.state == "connected", VersionPolicy.mismatch(peer: snapshot.peer_app_version) != nil,
+        if snapshot.connectionPhase == .connected, VersionPolicy.mismatch(peer: snapshot.peer_app_version) != nil,
             let update = snapshot.update, update.phase != "failed"
         {
             // Windows runs an older release and takes this Mac's installer: the link stays up for
             // that alone. Control, screens and the clipboard wait until both run the same release.
-            if connectionState != "updating" { connectionState = "updating" }
+            if connectionState != .updating { connectionState = .updating }
             if let message = update.message, connectionMessage != message { connectionMessage = message }
             return
         }
-        if snapshot.state == "connected", let expected = routeFingerprint, snapshot.peer_fingerprint != expected {
+        if snapshot.connectionPhase == .connected, let expected = routeFingerprint,
+            snapshot.peer_fingerprint != expected
+        {
             disconnect()
             recoveryBlocked = true
             connectionMessage = "新路徑的電腦身分不同，已停止連線"
             linkMessage = connectionMessage
             return
         }
-        let roles = snapshot.state == "connected" ? snapshot.roles : nil
+        let roles = snapshot.connectionPhase == .connected ? snapshot.roles : nil
         if sessionRoles != roles { sessionRoles = roles }
-        let locked = snapshot.state == "connected" && snapshot.peer_locked == true
+        let locked = snapshot.connectionPhase == .connected && snapshot.peer_locked == true
         if locked != peerLocked {
             peerLocked = locked
             ConnectionLog.logger.notice(
-                "peer locked=\(locked, privacy: .public) controlling=\(self.controlling, privacy: .public) video=\(self.videoPhase, privacy: .public) resume=\(self.resumeAfterUnlock, privacy: .public)"
+                "peer locked=\(locked, privacy: .public) controlling=\(self.controlling, privacy: .public) video=\(self.videoPhase.rawValue, privacy: .public) resume=\(self.resumeAfterUnlock, privacy: .public)"
             )
             if locked {
                 unlockResumeDeadline = nil
-                resumeAfterUnlock = controlling || videoPhase == "active"
-                if videoPhase == "active" { stopMacMode(resumeControl: false) }
+                resumeAfterUnlock = controlling || videoPhase == .active
+                if videoPhase == .active { stopMacMode(resumeControl: false) }
                 if controlling { stopControl() }
                 connectionMessage = "\(peerName)已鎖定：鍵鼠與畫面暫停，剪貼簿照常。" + (resumeAfterUnlock ? "解鎖後自動恢復鍵鼠控制。" : "")
-            } else if snapshot.state == "connected" {
+            } else if snapshot.connectionPhase == .connected {
                 connectionMessage = "\(peerName)已解鎖"
                 if resumeAfterUnlock {
                     resumeAfterUnlock = false
@@ -134,17 +136,17 @@ extension AppState {
                 unlockResumeDeadline = nil
             }
         }
-        if connectionState != snapshot.state { connectionState = snapshot.state }
+        if connectionState != snapshot.connectionPhase { connectionState = snapshot.connectionPhase }
         if videoSupported != (snapshot.video_supported ?? false) { videoSupported = snapshot.video_supported ?? false }
         updateVideo(
             snapshot.video,
-            allowRetry: snapshot.state == "connected" && previousState == "connected"
+            allowRetry: snapshot.connectionPhase == .connected && previousState == .connected
                 && snapshot.peer_fingerprint == routeFingerprint && snapshot.monitors == remoteMonitors
                 && !recoveryActive && !reverseRequested && !checkingLink)
-        if previousState != snapshot.state || Date().timeIntervalSince(lastNetworkPublication) >= 1 {
+        if previousState != snapshot.connectionPhase || Date().timeIntervalSince(lastNetworkPublication) >= 1 {
             networkSnapshot = snapshot.network
             let performance = displayStream.performance
-            if videoPhase == "active" {
+            if videoPhase == .active {
                 displayStream.adapt(
                     rtt: (snapshot.network?.rtt_age_ms ?? UInt64.max) <= 15000 ? snapshot.network?.rtt_ms : nil,
                     writtenFPS: snapshot.network?.video_written_fps, writeMS: snapshot.network?.video_write_ms,
@@ -155,9 +157,9 @@ extension AppState {
             lastNetworkPublication = Date()
             telemetry.send()
         }
-        if snapshot.state == "connected" {
+        if snapshot.connectionPhase == .connected {
             connectionRetries = 0
-            if previousState != "connected" && !recoveryActive { linkMessage = "已建立安全連線；下方會標示目前使用的網路介面" }
+            if previousState != .connected && !recoveryActive { linkMessage = "已建立安全連線；下方會標示目前使用的網路介面" }
             if let mismatch = VersionPolicy.mismatch(peer: snapshot.peer_app_version) {
                 disconnect()
                 connectionMessage = mismatch
@@ -186,7 +188,7 @@ extension AppState {
                 saveConnectionSettings()
                 linkMessage = textSession ? "已恢復僅剪貼簿連線" : "已重新建立加密連線。鍵鼠與\(WorkspaceUI.macMode)已停止，請確認後重新啟用"
             }
-            if previousState != "connected" || remoteMonitors != snapshot.monitors {
+            if previousState != .connected || remoteMonitors != snapshot.monitors {
                 connectionMessage = "已建立加密連線；對方回報 \(snapshot.monitors.count) 台螢幕"
             }
             if remoteMonitors != snapshot.monitors {
@@ -205,7 +207,7 @@ extension AppState {
                         layout.commit()
                         statusMessage = "已恢復原本的螢幕排列"
                         resumeAvailable = true
-                    } else if previousState != "connected",
+                    } else if previousState != .connected,
                         Self.appliesDefaultLayout(
                             saved: deviceProfiles[expectedFingerprint]?.layout, working: layout.working, demo: demoMode)
                     {
@@ -222,17 +224,17 @@ extension AppState {
             resumeAfterUnlockIfReady()
         } else {
             // Decided at the moment the connection drops, from what was running then.
-            if previousState == "connected" {
-                resumeAfterDrop = controlling || videoPhase == "active"
+            if previousState == .connected {
+                resumeAfterDrop = controlling || videoPhase == .active
                 ConnectionLog.logger.notice(
-                    "drop error=\(String((snapshot.error ?? "").prefix(while: { $0 != ":" }).prefix(40)), privacy: .public) state=\(snapshot.state, privacy: .public) controlling=\(self.controlling, privacy: .public) video=\(self.videoPhase, privacy: .public) retryable=\(RecoveryPolicy.retryable(snapshot.error), privacy: .public)"
+                    "drop error=\(String((snapshot.error ?? "").prefix(while: { $0 != ":" }).prefix(40)), privacy: .public) state=\(snapshot.state, privacy: .public) controlling=\(self.controlling, privacy: .public) video=\(self.videoPhase.rawValue, privacy: .public) retryable=\(RecoveryPolicy.retryable(snapshot.error), privacy: .public)"
                 )
             }
             clearWorkspaceAccess()
             stopControl()
             remoteMonitors = []
-            connectionMessage = snapshot.error ?? (snapshot.state == "connecting" ? "正在連線…" : "連線已中斷")
-            if snapshot.state == "error" || snapshot.state == "disconnected" {
+            connectionMessage = snapshot.error ?? (snapshot.connectionPhase == .connecting ? "正在連線…" : "連線已中斷")
+            if snapshot.connectionPhase == .error || snapshot.connectionPhase == .disconnected {
                 if recoveryActive {
                     ConnectionLog.logger.notice(
                         "attempt failed error=\(String((snapshot.error ?? "").prefix(while: { $0 != ":" }).prefix(40)), privacy: .public)"
@@ -245,7 +247,7 @@ extension AppState {
                 streamRequest = nil
                 streamStarting = false
                 resumeWindowsControl = false
-                videoPhase = "off"
+                videoPhase = .off
                 videoMessage = WorkspaceUI.windowsMode
                 deniedUntil[attemptedAddress] = Date().addingTimeInterval(30)
                 if !RecoveryPolicy.retryable(snapshot.error) {
@@ -278,7 +280,7 @@ extension AppState {
                         } : []
                     scheduleReconnect(
                         Array(alternatives.prefix(4)) + Array(repeating: candidate, count: count), automatic: false)
-                } else if automaticConnection && previousState == "connected", let knownNetwork,
+                } else if automaticConnection && previousState == .connected, let knownNetwork,
                     routeFingerprint != nil, RecoveryPolicy.retryable(snapshot.error)
                 {
                     let candidates = LinkCandidate.retryOrder(
@@ -293,7 +295,7 @@ extension AppState {
         }
         // Moving to a cable reconnects, which stops control and the extended desktop: wait until
         // neither runs.
-        if snapshot.state == "connected", automaticConnection, !checkingLink, !controlling, videoPhase == "off",
+        if snapshot.connectionPhase == .connected, automaticConnection, !checkingLink, !controlling, videoPhase == .off,
             Date().timeIntervalSince(lastProbe) > 30,
             let report = snapshot.network?.remote, snapshot.network?.report_age_ms ?? UInt64.max < 15_000
         {
@@ -354,14 +356,14 @@ extension AppState {
         statusTimer?.invalidate()
         statusTimer = nil
         session.disconnect()
-        connectionState = "disconnected"
+        connectionState = .disconnected
         remoteMonitors = []
         connectionMessage = "尚未連線"
         videoSupported = false
         streamRequest = nil
         streamStarting = false
         resumeWindowsControl = false
-        videoPhase = "off"
+        videoPhase = .off
         videoMessage = WorkspaceUI.windowsMode
     }
 
@@ -376,12 +378,12 @@ extension AppState {
             unlockResumeDeadline = nil
             return
         }
-        let ready = arrangementReady && ["off", "error", "active"].contains(videoPhase) && !switchingMode
+        let ready = arrangementReady && videoPhase.isSettled && !switchingMode
         guard ready else {
             if Date() > deadline {
                 unlockResumeDeadline = nil
                 ConnectionLog.logger.notice(
-                    "unlock resume gave up ready=\(self.arrangementReady, privacy: .public) video=\(self.videoPhase, privacy: .public) monitors=\(self.remoteMonitors.count, privacy: .public)"
+                    "unlock resume gave up ready=\(self.arrangementReady, privacy: .public) video=\(self.videoPhase.rawValue, privacy: .public) monitors=\(self.remoteMonitors.count, privacy: .public)"
                 )
                 connectionMessage = "\(peerName)已解鎖，但鍵鼠控制沒有自動恢復：請重新開始控制"
             }
@@ -396,7 +398,7 @@ extension AppState {
     func resumeIfChosen() {
         if resumeAfterDrop {
             let report =
-                "resume check chosen=\(resumeControlAutomatically) offered=\(resumeAvailable) ready=\(arrangementReady) controlling=\(controlling) video=\(videoPhase) switching=\(switchingMode)"
+                "resume check chosen=\(resumeControlAutomatically) offered=\(resumeAvailable) ready=\(arrangementReady) controlling=\(controlling) video=\(videoPhase.rawValue) switching=\(switchingMode)"
             if report != lastResumeReport {
                 lastResumeReport = report
                 ConnectionLog.logger.notice("\(report, privacy: .public)")
@@ -405,7 +407,7 @@ extension AppState {
         guard
             ResumePolicy.resumes(
                 chosen: resumeControlAutomatically, wasActive: resumeAfterDrop, offered: resumeAvailable,
-                arrangementReady: arrangementReady, idle: !controlling && videoPhase == "off" && !switchingMode,
+                arrangementReady: arrangementReady, idle: !controlling && videoPhase == .off && !switchingMode,
                 locked: ResumePolicy.screenLocked())
         else { return }
         resumeAfterDrop = false
@@ -424,7 +426,7 @@ extension AppState {
             if self.checkingLink && self.probeFromDiscovery {
                 self.pollLinkProbe()
             } else if self.automaticConnection && !self.recoveryBlocked && !self.recoveryActive && !self.checkingLink
-                && self.hostReceiver.phase == "idle" && ["disconnected", "error"].contains(self.connectionState)
+                && self.hostReceiver.phase == "idle" && self.connectionState.isIdle
                 && Date().timeIntervalSince(self.lastProbe) > 5
             {
                 self.tryDiscoveredRecovery()
@@ -504,7 +506,7 @@ extension AppState {
         if recoveryActive && recoveryAutomatic { disconnect() }
     }
     func checkLink(_ candidate: LinkCandidate, automatic: Bool = false) {
-        guard connectionState == "connected", !checkingLink, linkCandidates.contains(candidate) else { return }
+        guard connectionState == .connected, !checkingLink, linkCandidates.contains(candidate) else { return }
         probeFromDiscovery = false
         probe = session.probe(address: candidate.address)
         guard probe != nil else {
@@ -546,7 +548,7 @@ extension AppState {
     func scheduleReconnect(_ candidates: [LinkCandidate], automatic: Bool) {
         // A drop has already stopped control by the time it gets here and recorded what was
         // running, so keep that record; a link change while connected records it now.
-        resumeAfterDrop = resumeAfterDrop || controlling || videoPhase == "active"
+        resumeAfterDrop = resumeAfterDrop || controlling || videoPhase == .active
         ConnectionLog.logger.notice(
             "schedule reconnect candidates=\(candidates.count, privacy: .public) automatic=\(automatic, privacy: .public)"
         )
@@ -565,7 +567,7 @@ extension AppState {
         streamRequest = nil
         streamStarting = false
         resumeWindowsControl = false
-        videoPhase = "off"
+        videoPhase = .off
         videoMessage = WorkspaceUI.windowsMode
         recoveryCandidates = Array(candidates.prefix(8))
         recoveryDeadline = Date().addingTimeInterval(30)
@@ -577,7 +579,7 @@ extension AppState {
             RunLoop.main.add(timer, forMode: .common)
             statusTimer = timer
         }
-        connectionState = "reconnecting"
+        connectionState = .reconnecting
         connectionMessage = "鍵鼠與串流已停止，正在重新選擇連線…"
         linkMessage = "只連向同一台已配對電腦；不重送之前的按鍵或自動恢復延伸桌面"
     }

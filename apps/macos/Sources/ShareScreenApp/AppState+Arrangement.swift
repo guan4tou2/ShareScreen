@@ -59,7 +59,7 @@ extension AppState {
 
     /// Refresh discovery without erasing saved or in-progress arrangements.
     func refreshDisplays() {
-        if connectionState == "connected" {
+        if connectionState == .connected {
             stopMacMode(resumeControl: false)
             stopControl()
             loadRemoteLayout()
@@ -198,7 +198,7 @@ extension AppState {
                 internalDisplay: monitor.is_internal, external: monitor.is_internal == false, hostName: "")
     }
     func displaySource(for block: Block) -> String {
-        if block.id == receiverMonitor && videoPhase == "active" { return WorkspaceUI.macMode }
+        if block.id == receiverMonitor && videoPhase == .active { return WorkspaceUI.macMode }
         if remoteMonitors.contains(where: { $0.id == block.id }) || displayBindings.values.contains(block.id)
             || block.name.contains("\\") || block.dell || block.demo
         {
@@ -225,7 +225,7 @@ extension AppState {
         // An invalid draft changes nothing, not even the control in use.
         validateLive()
         guard inlineError == nil else { return }
-        let wasExtended = videoPhase == "active"
+        let wasExtended = videoPhase == .active
         let wasControlling = controlling && !wasExtended
         stopMacMode(resumeControl: false)
         stopControl()
@@ -268,7 +268,7 @@ extension AppState {
 
     /// Replace demo inventory with authenticated Windows monitors. Saved positions survive if IDs match.
     func loadRemoteLayout() {
-        guard connectionState == "connected", !remoteMonitors.isEmpty else {
+        guard connectionState == .connected, !remoteMonitors.isEmpty else {
             connectionMessage = "請先連線並取得對方螢幕資訊"
             return
         }

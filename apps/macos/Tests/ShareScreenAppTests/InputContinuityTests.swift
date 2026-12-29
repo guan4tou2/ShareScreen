@@ -61,36 +61,36 @@ final class InputContinuityTests: XCTestCase {
     }
     func testInputPauseKeepsTheAuthenticatedConnectionAndExtension() {
         let app = RemoteLayoutTests().makeState()
-        app.connectionState = "connected"
-        app.videoPhase = "active"
+        app.connectionState = .connected
+        app.videoPhase = .active
         app.controlling = true
         app.remoteOwnership = true
         app.handleInputStop(reason: "系統暫停擷取", disposition: .pause)
         XCTAssertFalse(app.controlling)
         XCTAssertFalse(app.remoteOwnership)
-        XCTAssertEqual(app.connectionState, "connected")
-        XCTAssertEqual(app.videoPhase, "active")
+        XCTAssertEqual(app.connectionState, .connected)
+        XCTAssertEqual(app.videoPhase, .active)
         XCTAssertEqual(app.connectionMessage, "系統暫停擷取")
     }
     func testDelayedEmergencyStopCannotDisconnectANewerControlLifetime() {
         let app = RemoteLayoutTests().makeState()
         app.handleInputStop(reason: "已緊急停止", disposition: .disconnect)
         app.stopControl()  // Invalidate the old callback before reconnecting.
-        app.connectionState = "connected"
+        app.connectionState = .connected
         let done = expectation(description: "queued stop handled")
         DispatchQueue.main.async {
-            XCTAssertEqual(app.connectionState, "connected")
+            XCTAssertEqual(app.connectionState, .connected)
             done.fulfill()
         }
         wait(for: [done], timeout: 1)
     }
     func testEmergencyStopStillDisconnectsTheCurrentLifetime() {
         let app = RemoteLayoutTests().makeState()
-        app.connectionState = "connected"
+        app.connectionState = .connected
         app.handleInputStop(reason: "已緊急停止", disposition: .disconnect)
         let done = expectation(description: "emergency teardown")
         DispatchQueue.main.async {
-            XCTAssertEqual(app.connectionState, "disconnected")
+            XCTAssertEqual(app.connectionState, .disconnected)
             done.fulfill()
         }
         wait(for: [done], timeout: 1)

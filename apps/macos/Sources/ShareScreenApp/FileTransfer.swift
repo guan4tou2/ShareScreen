@@ -32,14 +32,14 @@ struct SharedFile: Equatable {
 struct FileTransferView: View {
     @ObservedObject var app: AppState
     private var ready: Bool {
-        app.clipboardSync && app.clipboardSupported && app.connectionState == "connected"
+        app.clipboardSync && app.clipboardSupported && app.connectionState == .connected
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("檔案與圖片").font(.headline)
             VStack(alignment: .leading, spacing: 10) {
                 Hint("開啟共用剪貼簿後，拖入或選取一個檔案（最多 16 MiB）。接收端只保留最新一份，另存後再傳下一份。")
-                if app.clipboardSync && app.connectionState == "connected" {
+                if app.clipboardSync && app.connectionState == .connected {
                     Hint(app.imageAgreement ? "PNG 圖片會隨剪貼簿同步（最多 4 MiB）。" : "正在與對方確認圖片同步…")
                 }
                 HStack {

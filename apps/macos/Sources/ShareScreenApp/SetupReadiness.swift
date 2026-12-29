@@ -6,18 +6,18 @@ struct SetupReadiness {
     enum Step: Equatable { case pair, pairing, connect, connecting, arrange, permission, ready, controlling, switching }
     var paired: Bool
     var pairing: Bool = false
-    var connection: String
+    var connection: ConnectionPhase
     var arrangementReady: Bool
     var accessibility: Bool
     var controlling: Bool
-    var videoPhase: String
+    var videoPhase: VideoPhase
     var step: Step {
         if controlling { return .controlling }
         if pairing { return .pairing }
         if !paired { return .pair }
-        if !["off", "error", "active"].contains(videoPhase) { return .switching }
-        if ["connecting", "reconnecting"].contains(connection) { return .connecting }
-        if connection != "connected" { return .connect }
+        if !videoPhase.isSettled { return .switching }
+        if connection == .connecting || connection == .reconnecting { return .connecting }
+        if connection != .connected { return .connect }
         if !arrangementReady { return .arrange }
         if !accessibility { return .permission }
         return .ready
@@ -26,7 +26,7 @@ struct SetupReadiness {
         switch step {
         case .pair: return "開始配對"
         case .pairing: return "正在配對…"
-        case .connect: return connection == "error" ? "重新連線" : "連線到裝置"
+        case .connect: return connection == .error ? "重新連線" : "連線到裝置"
         case .connecting: return "正在連線…"
         case .arrange: return "確認螢幕排列"
         case .permission: return "設定鍵鼠控制權限"

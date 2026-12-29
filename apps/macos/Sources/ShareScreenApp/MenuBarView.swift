@@ -39,7 +39,7 @@ struct MenuBarView: View {
                     Button(readiness.button) { show("connection") }.disabled(readiness.busy)
                 }
             }
-            if app.connectionState != "disconnected" {
+            if app.connectionState != .disconnected {
                 Button("中斷連線") { app.disconnect() }
             }
             Divider()
@@ -48,7 +48,7 @@ struct MenuBarView: View {
                 Picker(
                     "顯示模式",
                     selection: Binding(
-                        get: { app.videoPhase == "active" ? DisplayChoice.extend : .separate },
+                        get: { app.videoPhase == .active ? DisplayChoice.extend : .separate },
                         set: { choice in
                             if choice == .extend { startMacMode() } else { app.chooseWindowsMode() }
                         })
@@ -58,7 +58,7 @@ struct MenuBarView: View {
                         DisplayChoice.extend)
                 }
                 .pickerStyle(.inline)
-                .disabled(app.switchingMode || app.connectionState != "connected")
+                .disabled(app.switchingMode || app.connectionState != .connected)
                 Menu("游標與捲動速度") {
                     ForEach(SpeedPreset.allCases) { preset in
                         Button(preset.rawValue) { app.applySpeedPreset(preset) }
@@ -87,7 +87,7 @@ struct MenuBarView: View {
     }
 
     private func startMacMode() {
-        if macModeReady && ["off", "error"].contains(app.videoPhase) { app.startMacMode() } else { show("connection") }
+        if macModeReady && app.videoPhase.isIdle { app.startMacMode() } else { show("connection") }
     }
 
     private func show(_ window: String) {

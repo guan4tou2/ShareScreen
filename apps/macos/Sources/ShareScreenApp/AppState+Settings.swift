@@ -40,18 +40,18 @@ extension AppState {
             transferNotice = ""
         }
         saveConnectionSettings()
-        guard connectionState == "connected", clipboardSupported else { return }
+        guard connectionState == .connected, clipboardSupported else { return }
         _ = session.clipboardEnable(clipboardSync)
         clipboard.reset()
     }
     /// Runs with every status poll (five times a second while a session exists).
     func syncClipboard(_ snapshot: SessionSnapshot) {
-        let agreed = clipboardSync && snapshot.images_enabled == true && snapshot.state == "connected"
+        let agreed = clipboardSync && snapshot.images_enabled == true && snapshot.connectionPhase == .connected
         if imageAgreement != agreed {
             imageAgreement = agreed
             clipboard.reset()
         }
-        let supported = snapshot.state == "connected" && snapshot.clipboard_supported == true
+        let supported = snapshot.connectionPhase == .connected && snapshot.clipboard_supported == true
         if clipboardSupported != supported { clipboardSupported = supported }
         guard supported else {
             imagesRequested = false

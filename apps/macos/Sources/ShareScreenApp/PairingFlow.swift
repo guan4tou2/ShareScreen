@@ -2,8 +2,8 @@
 enum PairingFlow {
     /// Connect right after pairing when the paired address is known and no
     /// other connection is in progress. Connecting starts no control.
-    static func connectsAfterPairing(address: String, state: String) -> Bool {
-        !address.trimmingCharacters(in: .whitespaces).isEmpty && ["disconnected", "error"].contains(state)
+    static func connectsAfterPairing(address: String, state: ConnectionPhase) -> Bool {
+        !address.trimmingCharacters(in: .whitespaces).isEmpty && state.isIdle
     }
     /// The first paired device turns on automatic connection, so the next launch or wake
     /// reconnects without a click. Pairing another device keeps the user's own choice.
@@ -31,15 +31,13 @@ enum PairingGuide {
             }
         }
     }
-    static func busy(_ phase: String) -> Bool { ["connecting", "waiting_approval"].contains(phase) }
-
-    static func current(hasAddress: Bool, phase: String) -> Step {
-        if busy(phase) { return .approve }
+    static func current(hasAddress: Bool, phase: PairingPhase) -> Step {
+        if phase.isBusy { return .approve }
         return hasAddress ? .enterCode : .chooseDevice
     }
     /// Pairing starts by itself once a device is chosen and all six digits are in.
-    static func submits(code: String, hasAddress: Bool, phase: String) -> Bool {
-        code.count == 6 && code.utf8.allSatisfy { (48...57).contains($0) } && hasAddress && !busy(phase)
+    static func submits(code: String, hasAddress: Bool, phase: PairingPhase) -> Bool {
+        code.count == 6 && code.utf8.allSatisfy { (48...57).contains($0) } && hasAddress && !phase.isBusy
     }
     /// With exactly one device on the network there is nothing to choose.
     static func onlyChoice<Device>(_ devices: [Device], hasAddress: Bool) -> Device? {

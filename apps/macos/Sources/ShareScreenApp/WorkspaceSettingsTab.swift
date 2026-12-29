@@ -13,7 +13,7 @@ struct SettingsTab: View {
             inputCard
             DashboardCard {
                 SectionHeading(WorkspaceUI.displayTitle, icon: "display.2")
-                if !["off", "error"].contains(app.videoPhase) {
+                if !app.videoPhase.isIdle {
                     Hint("切回「\(WorkspaceUI.windowsMode)」後即可調整解析度、更新率和編碼方式。")
                 }
                 QualitySettings(app: app)
@@ -33,7 +33,7 @@ struct SettingsTab: View {
                 Toggle("與對方共用剪貼簿", isOn: $app.clipboardSync)
                     .onChange(of: app.clipboardSync) { _ in app.updateClipboardSync() }
                 Hint(
-                    app.connectionState == "connected" && !app.clipboardSupported
+                    app.connectionState == .connected && !app.clipboardSupported
                         ? "目前的接收端版本不支援共用剪貼簿，請更新對方的 ShareScreen。"
                         : "連線期間，在一台電腦複製的文字或 PNG 圖片，可以在另一台貼上。文字上限 256 KiB，圖片 4 MiB；密碼管理工具標記為機密的內容不會傳送。"
                 )
@@ -218,7 +218,7 @@ struct AdvancedTab: View {
     @State private var peerFingerprintDraft = ""
     @State private var confirmForget = false
     private var busy: Bool { app.setupReadiness.busy }
-    private var sessionActive: Bool { app.controlling || app.switchingMode || app.videoPhase == "active" }
+    private var sessionActive: Bool { app.controlling || app.switchingMode || app.videoPhase == .active }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -258,19 +258,19 @@ struct AdvancedTab: View {
             Text("連線與配對").font(.headline)
             LabeledContent("對方連線位址") {
                 TextField("例如 192.168.1.20:53001", text: $app.remoteAddress)
-                    .disabled(app.connectionState == "connected" || busy || app.controlling)
+                    .disabled(app.connectionState == .connected || busy || app.controlling)
                     .onSubmit { app.saveConnectionSettings() }
             }
             Hint("平常由「尋找裝置」自動填入。連線中無法修改。")
             Toggle("下次只連線共用剪貼簿", isOn: $app.clipboardOnly)
                 .disabled(
-                    !["disconnected", "error"].contains(app.connectionState) || app.recoveryActive || app.checkingLink
+                    !app.connectionState.isIdle || app.recoveryActive || app.checkingLink
                 )
                 .onChange(of: app.clipboardOnly) { _ in app.saveConnectionSettings() }
             Hint("開啟後，連線不提供鍵鼠控制與延伸桌面，只同步剪貼簿。請先中斷連線再切換。")
             HStack {
                 Button(WorkspaceUI.pairAnother, action: pairAnother)
-                    .disabled(sessionActive || ["connecting", "waiting_approval"].contains(app.pairingPhase))
+                    .disabled(sessionActive || app.pairingPhase.isBusy)
                 Button("忘記此裝置", role: .destructive) { confirmForget = true }
                     .disabled(app.expectedFingerprint.isEmpty || sessionActive)
                 Spacer()

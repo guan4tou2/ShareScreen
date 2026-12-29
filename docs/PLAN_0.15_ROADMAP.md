@@ -29,7 +29,7 @@
 
 - [ ] **Phase 1：架構底座與協定解耦**
   - [x] Task 1.1：延伸桌面改為能力協商（移除嚴格版號鎖定）（已建置驗證，待實機）
-  - [ ] Task 1.2：Mac `AppState` 狀態 Enum 化與子 Store 拆分
+  - [x] Task 1.2：Mac `AppState` 狀態 Enum 化與子 Store 拆分（已建置驗證，待實機）
   - [ ] Task 1.3：`RemoteInputController.swift` 責任拆檔
   - [ ] Task 1.4：輸入熱路徑改用定型 C Struct FFI（移除每事件 JSON 編解碼）
   - [ ] Task 1.5：重連改採 Happy Eyeballs 平行探測（有線優先搶跑）與對端裝置名稱同步

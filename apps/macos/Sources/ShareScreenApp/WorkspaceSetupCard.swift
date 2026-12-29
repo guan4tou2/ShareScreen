@@ -10,7 +10,7 @@ struct SetupCard: View {
     let performNextStep: () -> Void
     let openSettings: () -> Void
     private var readiness: SetupReadiness { app.setupReadiness }
-    private var pairingBusy: Bool { ["connecting", "waiting_approval"].contains(app.pairingPhase) }
+    private var pairingBusy: Bool { app.pairingPhase.isBusy }
 
     var body: some View {
         DashboardCard {
@@ -29,10 +29,10 @@ struct SetupCard: View {
                     Button(readiness.button, action: performNextStep)
                         .buttonStyle(.borderedProminent).tint(WorkspacePalette.accent).keyboardShortcut(.defaultAction)
                         .disabled(readiness.busy)
-                    if app.connectionState != "disconnected" {
+                    if app.connectionState != .disconnected {
                         Button("中斷連線") { app.disconnect() }
                     }
-                    if !app.expectedFingerprint.isEmpty && app.connectionState != "connected" && !readiness.busy {
+                    if !app.expectedFingerprint.isEmpty && app.connectionState != .connected && !readiness.busy {
                         Button("重新尋找裝置") {
                             showDevices = true
                             app.findWindows()
@@ -122,7 +122,7 @@ struct SetupCard: View {
                 if !app.expectedFingerprint.isEmpty { Button("返回已配對電腦") { showPairing = false } }
             }
         }
-        if app.pairingPhase != "idle" { Text(app.pairingMessage).font(.callout).textSelection(.enabled) }
+        if app.pairingPhase != .idle { Text(app.pairingMessage).font(.callout).textSelection(.enabled) }
     }
 
     private func submitIfReady() {

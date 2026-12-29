@@ -12,8 +12,8 @@ final class SessionRolesTests: XCTestCase {
         let roles = try XCTUnwrap(snapshot.roles)
         XCTAssertTrue(roles.textOnly)
         let readiness = SetupReadiness(
-            paired: true, connection: "connected", arrangementReady: false, accessibility: false,
-            controlling: false, videoPhase: "off")
+            paired: true, connection: .connected, arrangementReady: false, accessibility: false,
+            controlling: false, videoPhase: .off)
         let view = WorkspacePresentation(
             readiness: readiness, remoteOwnership: false, hasIssue: false, textOnly: roles.textOnly)
         XCTAssertTrue(view.steps.isEmpty)
@@ -37,8 +37,8 @@ extension SessionRolesTests {
         XCTAssertEqual(ReverseInput.key(17), 59)
         XCTAssertNil(ReverseInput.key(255))
         let readiness = SetupReadiness(
-            paired: true, connection: "connected", arrangementReady: false, accessibility: true,
-            controlling: false, videoPhase: "off")
+            paired: true, connection: .connected, arrangementReady: false, accessibility: true,
+            controlling: false, videoPhase: .off)
         let view = WorkspacePresentation(
             readiness: readiness, remoteOwnership: false, hasIssue: false, reverse: true)
         XCTAssertEqual(view.headline, "已允許對方控制本機")

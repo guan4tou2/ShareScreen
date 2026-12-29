@@ -51,10 +51,20 @@ struct SpeedControls: View {
 }
 
 struct ScreenMapPreview: View {
-    @ObservedObject var app: AppState
+    let app: AppState
+    // Names and sources read the arrangement, the stream and the peer's monitors.
+    @ObservedObject var arrangement: ArrangementStore
+    @ObservedObject var stream: StreamStore
+    @ObservedObject var connection: ConnectionStore
+    init(app: AppState) {
+        self.app = app
+        arrangement = app.arrangement
+        stream = app.stream
+        connection = app.connection
+    }
     var body: some View {
         GeometryReader { geo in
-            let blocks = app.blocks
+            let blocks = arrangement.blocks
             let minX = blocks.map(\.x).min() ?? 0
             let minY = blocks.map(\.y).min() ?? 0
             let maxX = blocks.map { $0.x + $0.width }.max() ?? 1
@@ -64,8 +74,8 @@ struct ScreenMapPreview: View {
                 ForEach(blocks) { block in
                     VStack(spacing: 3) {
                         Text(app.displayName(for: block)).font(.caption).lineLimit(2)
-                        if block.id == app.receiverMonitor || block.dell {
-                            Text(app.videoPhase == "active" ? WorkspaceUI.macMode : "接收螢幕").font(.caption2)
+                        if block.id == stream.receiverMonitor || block.dell {
+                            Text(stream.phase == .active ? WorkspaceUI.macMode : "接收螢幕").font(.caption2)
                         } else {
                             Text(app.displaySource(for: block)).font(.caption2).foregroundStyle(.secondary)
                         }
@@ -87,7 +97,8 @@ struct ScreenMapPreview: View {
                 }
             }
         }.frame(height: 150).accessibilityElement(children: .ignore)
-            .accessibilityLabel("螢幕排列預覽，共 \(app.blocks.count) 個螢幕，\(DisplayPassage.shared(app.blocks).count) 條可跨越邊界")
+            .accessibilityLabel(
+                "螢幕排列預覽，共 \(arrangement.blocks.count) 個螢幕，\(DisplayPassage.shared(arrangement.blocks).count) 條可跨越邊界")
     }
 }
 

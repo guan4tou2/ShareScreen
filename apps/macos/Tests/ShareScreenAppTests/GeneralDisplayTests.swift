@@ -24,7 +24,7 @@ final class GeneralDisplayTests: XCTestCase {
         let directory = NSTemporaryDirectory() + UUID().uuidString
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let app = state(directory)
-        app.connectionState = "connected"
+        app.connectionState = .connected
         app.remoteMonitors = (0..<7).map(monitor)
         app.receiverMonitor = "windows-3"
         app.loadRemoteLayout()
@@ -35,7 +35,7 @@ final class GeneralDisplayTests: XCTestCase {
         app.apply()
         XCTAssertTrue(app.arrangementReady)
         let loaded = state(directory)
-        loaded.connectionState = "connected"
+        loaded.connectionState = .connected
         loaded.remoteMonitors = app.remoteMonitors
         loaded.loadRemoteLayout()
         loaded.apply()
@@ -46,7 +46,7 @@ final class GeneralDisplayTests: XCTestCase {
         let directory = NSTemporaryDirectory() + UUID().uuidString
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let app = state(directory)
-        app.connectionState = "connected"
+        app.connectionState = .connected
         var panel = monitor(0)
         panel.is_internal = true
         app.remoteMonitors = [panel]
@@ -87,7 +87,7 @@ final class GeneralDisplayTests: XCTestCase {
         }
         var locals = [native(900, 0), native(901, 100)]
         let app = state(directory, native: { locals })
-        app.connectionState = "connected"
+        app.connectionState = .connected
         app.remoteMonitors = [monitor(0), monitor(1), monitor(2)]
         app.loadRemoteLayout()
         app.apply()
@@ -110,7 +110,7 @@ final class GeneralDisplayTests: XCTestCase {
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let app = state(directory)
         let before = app.layout.working
-        app.connectionState = "connected"
+        app.connectionState = .connected
         app.remoteMonitors = (0..<8).map(monitor)
         app.loadRemoteLayout()
         XCTAssertEqual(app.layout.working, before)

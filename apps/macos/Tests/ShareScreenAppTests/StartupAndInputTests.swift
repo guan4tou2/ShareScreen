@@ -60,44 +60,46 @@ final class StartupAndInputTests: XCTestCase {
     func testRetryRestrictedToSamePeerTargetProfileAndInitialTimeout() {
         let retry = StreamStartupRetry(peer: peer, monitor: target, profile: StreamProfile())
         let timeout = VideoSnapshot(phase: "error", stream_id: 9, monitor: target.id, error: "first-frame-timeout")
-        func permitted(_ phase: String, _ peer: String?, _ monitor: RemoteMonitor?, _ profile: StreamProfile = .init())
+        func permitted(
+            _ phase: VideoPhase, _ peer: String?, _ monitor: RemoteMonitor?, _ profile: StreamProfile = .init()
+        )
             -> Bool
         {
             retry.permits(timeout, phase: phase, peer: peer, monitor: monitor, profile: profile)
         }
-        XCTAssertTrue(permitted("ready", peer, target))
-        XCTAssertTrue(permitted("preparing", peer, target))
-        for phase in ["active", "off", "stopping", "error", "presented"] {
+        XCTAssertTrue(permitted(.ready, peer, target))
+        XCTAssertTrue(permitted(.preparing, peer, target))
+        for phase in [VideoPhase.active, .off, .stopping, .error, .presented] {
             XCTAssertFalse(permitted(phase, peer, target))
         }
-        XCTAssertFalse(permitted("ready", "different", target))
-        XCTAssertFalse(permitted("ready", peer, nil))
-        XCTAssertFalse(permitted("ready", peer, target, StreamProfile(height: 1440)))
+        XCTAssertFalse(permitted(.ready, "different", target))
+        XCTAssertFalse(permitted(.ready, peer, nil))
+        XCTAssertFalse(permitted(.ready, peer, target, StreamProfile(height: 1440)))
         let error = VideoSnapshot(phase: "error", stream_id: 9, monitor: target.id, error: "decoder error")
-        XCTAssertFalse(retry.permits(error, phase: "ready", peer: peer, monitor: target, profile: .init()))
+        XCTAssertFalse(retry.permits(error, phase: .ready, peer: peer, monitor: target, profile: .init()))
     }
 
     func testVideoRecoveryRequiresActiveSameTargetAndTransportFailure() {
         let policy = StreamStartupRetry(peer: peer, monitor: target, profile: .init())
         let broken = VideoSnapshot(phase: "error", stream_id: 9, monitor: target.id, error: "Broken pipe (os error 32)")
-        XCTAssertTrue(policy.permits(broken, phase: "active", peer: peer, monitor: target, profile: .init()))
-        for state in ["off", "stopping", "preparing", "error"] {
+        XCTAssertTrue(policy.permits(broken, phase: .active, peer: peer, monitor: target, profile: .init()))
+        for state in [VideoPhase.off, .stopping, .preparing, .error] {
             XCTAssertFalse(policy.permits(broken, phase: state, peer: peer, monitor: target, profile: .init()))
         }
-        XCTAssertFalse(policy.permits(broken, phase: "active", peer: "other", monitor: target, profile: .init()))
-        XCTAssertFalse(policy.permits(broken, phase: "active", peer: peer, monitor: nil, profile: .init()))
+        XCTAssertFalse(policy.permits(broken, phase: .active, peer: "other", monitor: target, profile: .init()))
+        XCTAssertFalse(policy.permits(broken, phase: .active, peer: peer, monitor: nil, profile: .init()))
     }
 
     func testStopPreventsLateReadyAndActiveSnapshotsFromTakingControl() {
         let app = RemoteLayoutTests().makeState()
         app.streamRequest = 9
-        app.videoPhase = "ready"
+        app.videoPhase = .ready
         app.startupRetry = StreamStartupRetry(peer: peer, monitor: target, profile: .init())
         app.stopMacMode(resumeControl: false)
         XCTAssertNil(app.startupRetry)
         for phase in ["ready", "active"] {
             app.updateVideo(VideoSnapshot(phase: phase, stream_id: 9, monitor: target.id, error: nil))
-            XCTAssertEqual(app.videoPhase, "stopping")
+            XCTAssertEqual(app.videoPhase, .stopping)
             XCTAssertFalse(app.controlling)
             XCTAssertFalse(app.streamStarting)
         }

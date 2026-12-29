@@ -219,8 +219,8 @@ struct DevicesTab: View {
         (profile.address.isEmpty ? "位址由自動尋找決定" : profile.address) + "，" + profile.stream.label
     }
     private var available: Bool {
-        !app.receiverVisible && app.connectionState == "disconnected" && app.layout.working == app.layout.baseline
-            && app.pairingPhase != "waiting"
+        !app.receiverVisible && app.connectionState == .disconnected && app.layout.working == app.layout.baseline
+            && !app.pairingPhase.isBusy
     }
     private var ids: [String] {
         Set(Array(app.deviceProfiles.keys) + [app.expectedFingerprint]).filter { $0.count == 64 }.sorted()

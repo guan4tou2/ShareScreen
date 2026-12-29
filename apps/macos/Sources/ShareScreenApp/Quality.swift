@@ -142,17 +142,23 @@ struct RateControl {
 }
 
 struct QualitySettings: View {
-    @ObservedObject var app: AppState
+    let app: AppState
+    /// Only the stream: the rest of the app does not redraw these controls.
+    @ObservedObject var stream: StreamStore
+    init(app: AppState) {
+        self.app = app
+        stream = app.stream
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("延伸畫質").font(.headline)
             VStack(alignment: .leading, spacing: 10) {
-                Picker("解析度", selection: $app.streamProfile.height) {
+                Picker("解析度", selection: $stream.profile.height) {
                     Text("1080p").tag(1080)
                     Text("1440p").tag(1440)
                     Text("4K").tag(2160)
                 }.pickerStyle(.segmented)
-                Picker("更新率", selection: $app.streamProfile.fps) {
+                Picker("更新率", selection: $stream.profile.fps) {
                     Text("30 fps").tag(30)
                     Text("60 fps").tag(60)
                 }.pickerStyle(.segmented)
@@ -160,27 +166,27 @@ struct QualitySettings: View {
                     "編碼方式",
                     selection: Binding(
                         get: {
-                            app.streamProfile.inter == false
-                                ? 2 : app.streamProfile.inter == true && !app.streamProfile.hevc ? 1 : 0
+                            stream.profile.inter == false
+                                ? 2 : stream.profile.inter == true && !stream.profile.hevc ? 1 : 0
                         },
                         set: { choice in
-                            app.streamProfile.hevc = choice == 0
-                            app.streamProfile.inter = choice != 2
+                            stream.profile.hevc = choice == 0
+                            stream.profile.inter = choice != 2
                         })
                 ) {
                     Text("自動，優先 HEVC").tag(0)
                     Text("H.264 低延遲").tag(1)
                     Text("H.264 獨立幀").tag(2)
                 }
-                Toggle("依延遲與丟幀調整位元率", isOn: $app.streamProfile.adaptive)
-                Hint("兩端須使用相同版本。自動模式會在 HEVC 無法啟動時改用 H.264。")
+                Toggle("依延遲與丟幀調整位元率", isOn: $stream.profile.adaptive)
+                Hint("只會使用對方能接收的格式。自動模式會在 HEVC 無法啟動時改用 H.264。")
                 HStack {
-                    Button("流暢捲動，1080p 60 fps") { app.streamProfile = .responsive }
-                    Button("使用獨立幀") { app.streamProfile = StreamProfile(inter: false) }
+                    Button("流暢捲動，1080p 60 fps") { stream.profile = .responsive }
+                    Button("使用獨立幀") { stream.profile = StreamProfile(inter: false) }
                 }
                 Hint("有線連線捲動或拖曳不順時，可先試 60 fps。若 Windows 顯示幀率跟不上，請改回 30 fps。")
             }.padding(8)
-        }.disabled(!["off", "error"].contains(app.videoPhase)).onChange(of: app.streamProfile) { _ in
+        }.disabled(!stream.phase.isIdle).onChange(of: stream.profile) { _ in
             app.saveConnectionSettings()
         }
     }

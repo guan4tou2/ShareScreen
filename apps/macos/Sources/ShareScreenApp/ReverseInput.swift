@@ -153,9 +153,9 @@ final class ReverseInput {
 
 extension AppState {
     func allowWindowsControl() {
-        guard connectionState == "connected", sessionRoles?.send_input == true,
+        guard connectionState == .connected, sessionRoles?.send_input == true,
             let peer = routeFingerprint, peer == expectedFingerprint, peer.count == 64,
-            !controlling, !switchingMode, videoPhase != "active", !checkingLink,
+            !controlling, !switchingMode, videoPhase != .active, !checkingLink,
             AXIsProcessTrusted()
         else { return }
         let address = attemptedAddress
@@ -164,7 +164,7 @@ extension AppState {
         reverseRequested = true
         routeFingerprint = peer
         attemptedAddress = address
-        connectionState = "connecting"
+        connectionState = .connecting
         connectionMessage = "正在等待 Windows 開啟控制視窗…"
         // Allow the old transport to release its session slot first.
         let timer = Timer(timeInterval: 0.75, repeats: false) { [weak self] _ in
@@ -187,8 +187,8 @@ extension AppState {
     }
 
     func updateReverseConnection(_ snapshot: SessionSnapshot) {
-        if snapshot.state == "connecting" { return }
-        guard snapshot.state == "connected", snapshot.roles?.receive_input == true,
+        if snapshot.connectionPhase == .connecting { return }
+        guard snapshot.connectionPhase == .connected, snapshot.roles?.receive_input == true,
             snapshot.peer_fingerprint == routeFingerprint, AXIsProcessTrusted()
         else {
             disconnect()
@@ -200,8 +200,8 @@ extension AppState {
             connectionMessage = mismatch
             return
         }
-        if connectionState != "connected" {
-            connectionState = "connected"
+        if connectionState != .connected {
+            connectionState = .connected
             sessionRoles = snapshot.roles
             peerAppVersion = snapshot.peer_app_version
             peerPlatform = snapshot.peer_platform

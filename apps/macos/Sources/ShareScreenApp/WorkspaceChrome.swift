@@ -19,7 +19,7 @@ struct ConnectionModel: Equatable {
 
     /// This Mac controls another computer.
     static func controller(
-        peerName: String, peerPlatform: String?, paired: Bool, pairing: Bool, connection: String,
+        peerName: String, peerPlatform: String?, paired: Bool, pairing: Bool, connection: ConnectionPhase,
         controlling: Bool, address: String, rtt: Double?, peerLocked: Bool = false
     ) -> ConnectionModel {
         let system = peerPlatform.map(PeerName.platformName) ?? ""
@@ -30,12 +30,12 @@ struct ConnectionModel: Equatable {
             return .init(
                 peer: name, peerSystem: system, link: .active, label: route + delay, hint: WorkspaceUI.linkActiveHint)
         }
-        if connection == "connected" && peerLocked {
+        if connection == .connected && peerLocked {
             return .init(
                 peer: name, peerSystem: system, link: .connected, label: "對方已鎖定",
                 hint: "解鎖後即可控制；剪貼簿照常同步。")
         }
-        if connection == "connected" {
+        if connection == .connected {
             return .init(
                 peer: name, peerSystem: system, link: .connected, label: route + delay,
                 hint: WorkspaceUI.linkConnectedHint)
@@ -45,12 +45,12 @@ struct ConnectionModel: Equatable {
                 peer: name, peerSystem: system, link: .waiting, label: WorkspaceUI.linkPairing,
                 hint: WorkspaceUI.linkPairingHint)
         }
-        if connection == "connecting" {
+        if connection == .connecting {
             return .init(
                 peer: name, peerSystem: system, link: .waiting, label: WorkspaceUI.linkConnecting,
                 hint: WorkspaceUI.linkConnectingHint)
         }
-        if connection == "updating" {
+        if connection == .updating {
             return .init(
                 peer: name, peerSystem: system, link: .waiting, label: "正在更新 Windows",
                 hint: "這次連線只用來傳送更新；兩台版本相同後才能控制。")

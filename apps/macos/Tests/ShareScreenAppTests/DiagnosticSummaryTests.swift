@@ -12,9 +12,9 @@ final class DiagnosticSummaryTests: XCTestCase {
         app.peerCertificate = "/Users/PRIVATE_PERSON/secret.pem"
         app.pairingMessage = "SECRET_PAIRING"
         app.statusMessage = "TYPED_INPUT"
-        app.connectionState = "error"
+        app.connectionState = .error
         app.connectionMessage = "-----BEGIN PRIVATE KEY----- SECRET_KEY"
-        app.videoPhase = "error"
+        app.videoPhase = .error
         app.videoMessage = "SECRET_FRAME_CONTENT"
         app.localNetwork = NetworkInventory(
             adapters: [
@@ -34,7 +34,7 @@ final class DiagnosticSummaryTests: XCTestCase {
     }
     func testDisconnectedSummaryDoesNotPresentOldWindowsInventoryAsCurrent() {
         let app = RemoteLayoutTests().makeState()
-        app.connectionState = "connected"
+        app.connectionState = .connected
         app.remoteMonitors = [
             .init(id: "win", name: "PRIVATE_PANEL", x: 0, y: 0, width: 3111, height: 1999, scale: 100)
         ]
@@ -58,7 +58,7 @@ final class DiagnosticSummaryTests: XCTestCase {
     }
     func testConnectedSummaryUsesNumericEndpointsAndOnlyFreshFiniteMetrics() {
         let app = RemoteLayoutTests().makeState()
-        app.connectionState = "connected"
+        app.connectionState = .connected
         let remote = NetworkInventory(
             adapters: [
                 .init(
@@ -84,7 +84,7 @@ final class DiagnosticSummaryTests: XCTestCase {
     }
     func testKnownIssueCategoryAndUnknownVersionCannotInjectRawText() {
         let app = RemoteLayoutTests().makeState()
-        app.connectionState = "error"
+        app.connectionState = .error
         app.connectionMessage = "timeout /Users/SECRET_PATH"
         let summary = DiagnosticSummary.render(app, version: "PRIVATE_VERSION\nSECRET", os: os)
         XCTAssertTrue(summary.contains("版本：開發版"))
