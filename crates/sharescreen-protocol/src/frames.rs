@@ -52,7 +52,7 @@ pub const FEATURE_AGENT_LOCKED: &str = "agent-locked";
 pub const FEATURE_LARGE_FILES: &str = "large-files";
 /// The sender copies and pastes files through the clipboard (0.15): a copy only announces
 /// names and sizes (`ClipboardFiles`), and the files move when someone pastes. Both ends list
-/// it in their Hello; otherwise files move only with the older send and save buttons.
+/// it in their Hello; otherwise files arrive only from an older peer's send button.
 pub const FEATURE_FILE_PASTE: &str = "file-paste";
 
 /// One copied file, as announced in `ControlMsg::ClipboardFiles`.

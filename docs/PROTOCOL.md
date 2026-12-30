@@ -172,3 +172,16 @@ StreamPrepare 與 StreamReady 可帶 profile 四元組 [寬, 高, fps, hevc]。�
 ## 0.14.1 分離附件
 
 僅在雙端 0.14 以後且共用剪貼簿已啟用時傳送 AttachmentChunk。每塊最多 8192 bytes，非末塊必須剛好 8192 bytes，依 transfer、index、count 順序重組。資料為 ShareScreen-File/1 的 UTF-8 檔名與資料 Base64 封裝，或 ShareScreen-PNG/1: 加 Base64。檔案最多 16 MiB；雙方 Hello.features 都列出 `large-files`（0.15 起）時最多 256 MiB，送出端從磁碟逐塊讀取，接收端逐塊解碼寫入僅本人可讀（0600）的暫存檔，完成後排入最多 8 筆的待收佇列，佇列滿時讀完並丟棄新檔案而不中斷連線。新端對 0.14 對端維持 16 MiB 上限，0.14 對端仍以舊格式收送。PNG 自動同步最多 4 MiB，仍在記憶體中組合。文字沿用 ClipboardChunk 及 256 KiB 上限。AttachmentMode 請求和回覆雙向協商 PNG。停用或斷線時清除待送、接收、未完成的組合與未另存的暫存檔；程序異常結束留下的暫存資料夾超過一天後清除。未提供送達回執。
+
+## 0.15 複製貼上檔案
+
+雙方 Hello.features 都列出 `file-paste`，且共用剪貼簿開啟時才使用。任一端沒有列出時，雙方都不送以下訊息；收到時視為錯誤（`unexpected-file-paste`）。舊版對端看不到這些訊息，仍可送出 0.14 的檔案。
+
+| 訊息 | 方向 | 欄位 | 意義 |
+|---|---|---|---|
+| `clipboard-files` | 雙向 | `transfer`、`files`（`{name, size}`，最多 32 個，檔名合計 8 KiB 內，單檔不超過檔案上限）、`push`（預設 false，false 時省略） | 送出端剪貼簿現在有這些檔案；`files` 為空表示不再有。`push` 只能由主控端送，表示檔案隨後依序送達，供對方貼上 |
+| `file-paste-request` | 主控端到 agent | `transfer` | 主控端要貼上對方宣告的檔案 |
+| `file-paste-ready` | agent 到主控端 | `transfer` | agent 已把推送的檔案全部放上剪貼簿，主控端可送出貼上鍵 |
+| `file-paste-failed` | 雙向 | `transfer`、`reason`（顯示前截到 200 字元） | 放棄這次貼上；不貼上任何檔案 |
+
+檔案內容沿用 `AttachmentChunk` 與 `ShareScreen-File/1`，順序與宣告相同；名稱或大小不符時整次貼上失敗。收到 `file-paste-failed` 或取消時，傳送端在檔案中途停止，接收端丟棄傳到一半的檔案。貼上沒有逾時；斷線即結束。

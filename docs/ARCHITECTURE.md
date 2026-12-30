@@ -267,7 +267,7 @@ StreamProfile 固定單次串流的大小、編碼和幀率。RateControl 每 0.
 
 Windows 主控按 F8 時，前景控制視窗收合為 4 像素邊條。進入後由同一視窗接收前景事件，以游標相對中心的位移更新 EdgeRoute。於本機接縫不啟用，按住按鈕時不跨邊界。失焦、停止或退出釋放按鍵。未安裝全域鍵盤鉤子。
 
-附件與文字分開排程，寫入每塊前先處理心跳和控制事件。Windows 管理視窗經子程序標準輸入提交本機選檔要求，子程序以當次共享識別碼和暫存檔識別碼確認要求。檔案僅暫存記憶體，需手動另存。PNG 另行取得兩端同意。
+附件與文字分開排程，寫入每塊前先處理心跳和控制事件。檔案以複製貼上移動（見下方「複製貼上檔案」）。PNG 另行取得兩端同意。
 
 本機建置前以 archive_release.py 驗證上版兩個安裝檔並保存於 dist/rollback/版本。這是開發環境的重裝備份，不提供網路更新。更新失敗時可手動用同一版的兩個安裝檔復原。
 
@@ -304,6 +304,17 @@ Windows 主控在 Mac 同意後以 GDI 擷取所選螢幕，前後重新核對�
 ## 檔案傳輸（0.15）
 
 `sharescreen-session::files` 負責檔案。送出端只在傳送時從磁碟每次讀 6 KiB，編成與 0.14 相同的 `ShareScreen-File/1` 線路格式；接收端逐塊解碼，寫入程序專屬暫存資料夾（0700）內的 0600 檔案。完成的檔案排入 `Attachments` 佇列（最多 8 筆），Windows 由 `WindowsClipboard::receive_file` 接手並以 receipt 確認另存或略過，Mac 透過 `ss_files_json`、`ss_file_take` 操作。關閉共用剪貼簿、斷線或工作階段結束時刪除未另存的檔案。256 MiB 上限只在雙方 Hello 都列出 `large-files` 時使用，否則 16 MiB。
+
+### 複製貼上檔案
+
+`sharescreen-session::paste` 在雙方 Hello 都列出 `file-paste` 且共用剪貼簿開啟時運作，檔案走上面的串流格式，不進待收佇列。
+
+- 複製：Windows agent 在剪貼簿輪詢時讀 CF_HDROP，Mac 讀 NSPasteboard 的 file URL，只送 `ClipboardFiles`（檔名與大小）。對方之後複製了文字、PNG 或檔案，雙方都忘掉較舊的宣告。
+- Windows 複製、Mac 貼上：Mac 的事件攔截器在控制期間攔下本機 ⌘V，條件是最後一次複製在 Windows，且 Mac 剪貼簿的 changeCount 從那之後沒變。Mac 送 `FilePasteRequest`，Windows 依序送出檔案，Mac 放進 `paste-<transfer>` 暫存資料夾、寫上剪貼簿，再自己送一次 ⌘V。
+- Mac 複製、Windows 貼上：游標在 Windows 時，Mac 攔下送往 Windows 的 Ctrl+V，先推送檔案（`ClipboardFiles` 帶 `push`）。Windows 寫入 CF_HDROP 與 Preferred DropEffect（複製）後回 `FilePasteReady`，Mac 這時才把 Ctrl+V 送出。
+- 取消、對方回 `FilePasteFailed`、停止控制或斷線時不送貼上鍵。傳送端在檔案中途停下，接收端丟掉傳到一半的檔案。
+- 每次貼上完成，刪除上一次貼上的暫存資料夾；最後一次的保留到下次貼上，因為剪貼簿還指向它；程式結束後留下的暫存資料夾，在之後第一次收檔時，超過一天的就清除。
+- Windows 本機鍵盤貼上（Windows 主控時）尚未提供。
 
 ## 狀態提示與落點漣漪（0.15）
 
