@@ -7,6 +7,10 @@ protocol PasteboardAccess {
     var typeIdentifiers: [String] { get }
     func png() -> Data?
     func writePNG(_ data: Data) -> Int
+    /// Copied files; empty when the clipboard holds none.
+    func fileURLs() -> [URL]
+    /// Replaces the content with files and returns the new change count.
+    func writeFiles(_ urls: [URL]) -> Int
     func plainText() -> String?
     /// Replaces the content with plain text and returns the new change count.
     func write(_ text: String) -> Int
@@ -15,6 +19,8 @@ protocol PasteboardAccess {
 extension PasteboardAccess {
     func png() -> Data? { nil }
     func writePNG(_ data: Data) -> Int { changeCount }
+    func fileURLs() -> [URL] { [] }
+    func writeFiles(_ urls: [URL]) -> Int { changeCount }
 }
 struct SystemPasteboard: PasteboardAccess {
     /// PNG as is; other image types (TIFF from Preview, JPEG, HEIC, GIF, BMP) re-encoded as PNG.
@@ -34,6 +40,16 @@ struct SystemPasteboard: PasteboardAccess {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setData(data, forType: .png)
         return changeCount
+    }
+    /// Files copied in Finder or another app, as file URLs.
+    func fileURLs() -> [URL] {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        return NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
+    }
+    func writeFiles(_ urls: [URL]) -> Int {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects(urls as [NSURL])
+        return NSPasteboard.general.changeCount
     }
     var changeCount: Int { NSPasteboard.general.changeCount }
     var typeIdentifiers: [String] { NSPasteboard.general.types?.map(\.rawValue) ?? [] }
@@ -66,8 +82,38 @@ struct ClipboardSync {
         handled = pasteboard.changeCount
     }
 
+    /// The clipboard holds files that were announced to the peer.
+    private(set) var holdsFiles = false
+    /// The pasteboard state now, to tell later whether someone copied since.
+    var changeCount: Int { pasteboard.changeCount }
+
     /// Start from now: whatever is on the clipboard already is not shared.
-    mutating func reset() { handled = pasteboard.changeCount }
+    mutating func reset() {
+        handled = pasteboard.changeCount
+        holdsFiles = false
+    }
+    /// Files copied since the last call. An empty list: the copy replaced announced files with
+    /// something else. Nil: nothing to announce. Call before `localPNG` and `localChange`, which
+    /// then skip a copy of files.
+    mutating func localFiles() -> [URL]? {
+        let count = pasteboard.changeCount
+        guard count != handled else { return nil }
+        let urls = Self.privateTypes.isDisjoint(with: pasteboard.typeIdentifiers) ? pasteboard.fileURLs() : []
+        if !urls.isEmpty {
+            handled = count
+            holdsFiles = true
+            return urls
+        }
+        guard holdsFiles else { return nil }
+        holdsFiles = false
+        return []
+    }
+    /// Puts files received for a paste on the clipboard without announcing them back.
+    mutating func applyFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        handled = pasteboard.writeFiles(urls)
+        holdsFiles = false
+    }
 
     static func validPNG(_ data: Data) -> Bool {
         guard (33...4194304).contains(data.count),

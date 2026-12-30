@@ -31,6 +31,7 @@ extension RemoteInputController {
         crossing.reset()
         pointerLocked = false
         lockKeyHeld = false
+        swallowingPasteKey = false
         fullScreenCache = nil
         layoutJSON = layout
         let bounds = CGDisplayBounds(CGMainDisplayID())

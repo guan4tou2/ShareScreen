@@ -195,6 +195,29 @@ mod native {
         write_formats(&formats, expected)
     }
 
+    const CF_HDROP: u32 = 15;
+    /// Files copied in Explorer (CF_HDROP), as paths. Empty when none or marked private.
+    pub fn read_files() -> Result<(u32, Vec<std::path::PathBuf>), ()> {
+        let _open = Open::new(std::ptr::null_mut()).ok_or(())?;
+        if private() || unsafe { IsClipboardFormatAvailable(CF_HDROP) } == 0 {
+            return Ok((sequence(), Vec::new()));
+        }
+        let data = unsafe { bytes(CF_HDROP, 22..=4 << 20) }?.unwrap_or_default();
+        Ok((sequence(), super::parse_dropfiles(&data)))
+    }
+    /// Puts files on the clipboard as Explorer copies them: CF_HDROP, and "Preferred
+    /// DropEffect" copy so a paste copies instead of moving them.
+    pub fn write_files(paths: &[std::path::PathBuf], expected: u32) -> Result<u32, u32> {
+        let drop = super::build_dropfiles(paths);
+        let effect = 1u32.to_le_bytes();
+        let id = format("Preferred DropEffect");
+        let mut formats = vec![(CF_HDROP, drop.as_slice())];
+        if id != 0 {
+            formats.push((id, &effect[..]));
+        }
+        write_formats(&formats, expected)
+    }
+
     pub fn sequence() -> u32 {
         unsafe { GetClipboardSequenceNumber() }
     }
@@ -382,6 +405,70 @@ mod native {
     }
 }
 
+/// The paths of a DROPFILES block (CF_HDROP). Only the wide-character form; anything malformed
+/// gives no paths.
+pub fn parse_dropfiles(data: &[u8]) -> Vec<std::path::PathBuf> {
+    let word = |at: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?))
+    };
+    let (Some(start), Some(wide)) = (word(0), word(16)) else {
+        return Vec::new();
+    };
+    let start = start as usize;
+    if wide == 0 || start < 20 || start > data.len() {
+        return Vec::new();
+    }
+    let units: Vec<u16> = data[start..]
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    // The list ends at two NULs in a row; without them the block is incomplete.
+    let Some(end) = units.windows(2).position(|w| w == [0, 0]) else {
+        return Vec::new();
+    };
+    units[..end]
+        .split(|&u| u == 0)
+        .filter(|part| !part.is_empty())
+        .map(|part| std::path::PathBuf::from(String::from_utf16_lossy(part)))
+        .collect()
+}
+/// A DROPFILES block for `paths`, wide characters, ending with two NULs.
+pub fn build_dropfiles(paths: &[std::path::PathBuf]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&20u32.to_le_bytes()); // pFiles
+    out.extend_from_slice(&[0; 8]); // pt
+    out.extend_from_slice(&0u32.to_le_bytes()); // fNC
+    out.extend_from_slice(&1u32.to_le_bytes()); // fWide
+    for path in paths {
+        for unit in path
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+        {
+            out.extend_from_slice(&unit.to_le_bytes());
+        }
+    }
+    out.extend_from_slice(&[0, 0]);
+    out
+}
+#[test]
+fn dropfiles_round_trip_and_refuse_malformed_blocks() {
+    let paths = vec![
+        std::path::PathBuf::from(r"C:\Users\a\報告.pdf"),
+        std::path::PathBuf::from(r"D:\b.txt"),
+    ];
+    let block = build_dropfiles(&paths);
+    assert_eq!(parse_dropfiles(&block), paths);
+    assert!(
+        parse_dropfiles(&block[..block.len() - 2]).is_empty(),
+        "no terminator"
+    );
+    assert!(parse_dropfiles(&block[..10]).is_empty());
+    let mut narrow = block.clone();
+    narrow[16] = 0;
+    assert!(parse_dropfiles(&narrow).is_empty(), "ANSI form is not read");
+}
+
 #[derive(Default)]
 struct Mailbox {
     session: u64,
@@ -391,6 +478,11 @@ struct Mailbox {
     images: bool,
     seen: u32,
     notice: Option<String>,
+    /// Clipboard sequence last checked for copied files, and whether those were announced.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    files_seen: u32,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    holds_files: bool,
 }
 impl Mailbox {
     fn receipt(&self) -> u64 {
@@ -422,6 +514,33 @@ pub fn progress_label(progress: &sharescreen_session::files::Progress) -> String
     .unwrap_or_default()
 }
 /// "已收到「a.pdf」（1.2 MB），還有 2 個待收" for the first received file.
+/// What a paste of files from the Mac is doing, for the manager and the status prompt.
+pub fn paste_label(
+    status: &sharescreen_session::paste::Status,
+    progress: &sharescreen_session::files::Progress,
+) -> String {
+    let count = status.names.len();
+    match status.phase {
+        "receiving" => {
+            let part = progress_label(progress).replace("接收中 ", "");
+            let which = if count > 1 {
+                format!("第 {} 個，共 {count} 個", (status.done + 1).min(count))
+            } else {
+                status.names.first().cloned().unwrap_or_default()
+            };
+            format!("正在接收貼上的檔案：{which} {part}")
+                .trim_end()
+                .into()
+        }
+        "ready" => format!("已貼上 {count} 個檔案"),
+        "sending" => "正在傳送複製的檔案到 Mac".into(),
+        "failed" => format!(
+            "貼上檔案失敗：{}",
+            status.error.as_deref().unwrap_or("未知原因")
+        ),
+        _ => String::new(),
+    }
+}
 pub fn received_label(status: &FileStatus) -> String {
     if status.receipt == 0 {
         return String::new();
@@ -581,6 +700,60 @@ impl ClipboardBackend for WindowsClipboard {
         }
         Ok(())
     }
+    fn take_local_files(&self) -> Option<Vec<Outgoing>> {
+        #[cfg(windows)]
+        {
+            let mut m = self.files.lock().unwrap();
+            if m.session == 0 || m.files_seen == native::sequence() {
+                return None;
+            }
+            let (seen, paths) = native::read_files().ok()?;
+            m.files_seen = seen;
+            if paths.is_empty() {
+                return std::mem::take(&mut m.holds_files).then(Vec::new);
+            }
+            m.holds_files = true;
+            Some(
+                paths
+                    .into_iter()
+                    .map(|path| Outgoing {
+                        name: path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                        path,
+                    })
+                    .collect(),
+            )
+        }
+        #[cfg(not(windows))]
+        None
+    }
+    fn paste_files(&self, paths: &[std::path::PathBuf]) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            let mut state = self.state.lock().unwrap();
+            let mut m = self.files.lock().unwrap();
+            if m.session == 0 || !state.enabled {
+                return Err("共用剪貼簿已關閉".into());
+            }
+            // One retry: another app may hold the clipboard for a moment.
+            let written = native::write_files(paths, native::sequence())
+                .or_else(|_| native::write_files(paths, native::sequence()))
+                .map_err(|_| "Windows 剪貼簿忙碌中，請再貼上一次".to_string())?;
+            // Not a local copy: neither announced back nor sent as text.
+            state.handled = written;
+            m.seen = written;
+            m.files_seen = written;
+            m.holds_files = false;
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = paths;
+            Err("這台電腦無法貼上檔案".into())
+        }
+    }
     fn take_attachment(&self) -> Option<String> {
         #[cfg(windows)]
         {
@@ -623,6 +796,8 @@ impl ClipboardBackend for WindowsClipboard {
         self.files.lock().unwrap().discard_all();
         *self.files.lock().unwrap() = Mailbox {
             session: if enabled { next_id() } else { 0 },
+            // Files copied before sharing switched on are not announced.
+            files_seen: native::sequence(),
             ..Default::default()
         };
         *state = SyncState {

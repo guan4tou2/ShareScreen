@@ -20,8 +20,17 @@ struct AgentClipboard {
     out: Mutex<Option<String>>,
     copied: Mutex<Option<String>>,
     received: Mutex<Vec<String>>,
+    copied_files: Mutex<Option<Vec<Outgoing>>>,
+    pasted: Mutex<Vec<std::path::PathBuf>>,
 }
 impl ClipboardBackend for AgentClipboard {
+    fn take_local_files(&self) -> Option<Vec<Outgoing>> {
+        self.copied_files.lock().unwrap().take()
+    }
+    fn paste_files(&self, paths: &[std::path::PathBuf]) -> Result<(), String> {
+        *self.pasted.lock().unwrap() = paths.to_vec();
+        Ok(())
+    }
     fn take_file(&self) -> Option<Outgoing> {
         self.disk_out.lock().unwrap().take()
     }
@@ -303,4 +312,143 @@ async fn large_files_stream_both_ways_beside_text() {
     stop.send(true).unwrap();
     let _ = task.await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn copied(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Outgoing {
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    Outgoing {
+        path,
+        name: name.into(),
+    }
+}
+
+/// Windows copies two files; nothing moves until the Mac pastes, then both arrive under their
+/// names, ready for the Mac's clipboard.
+#[tokio::test]
+async fn files_copied_on_windows_move_only_when_the_mac_pastes() {
+    use sharescreen_session::paste;
+    let agent = Arc::new(AgentClipboard::default());
+    let (session, stop, task) = connect("paste-mac", false, false, Some(agent.clone())).await;
+    assert!(set_enabled(&session, true));
+    let dir = std::env::temp_dir().join(format!("ss-paste-win-{}", std::process::id()));
+    let big: Vec<u8> = (0..40_000u32).map(|i| (i % 251) as u8).collect();
+    *agent.copied_files.lock().unwrap() = Some(vec![
+        copied(&dir, "報告.pdf", &big),
+        copied(&dir, "a.txt", b"hello"),
+    ]);
+    eventually(|| session.clipboard.attachments.paste.remote_files().is_some()).await;
+    let remote = session.clipboard.attachments.paste.remote_files().unwrap();
+    assert_eq!(remote.len(), 2);
+    assert_eq!(
+        (remote[0].name.as_str(), remote[0].size),
+        ("報告.pdf", 40_000)
+    );
+    assert_eq!(
+        session.clipboard.attachments.progress.json()["receive_total"],
+        0,
+        "copying alone sends nothing"
+    );
+    paste::request(&session).unwrap();
+    eventually(|| session.clipboard.attachments.paste.status().phase == "ready").await;
+    let status = session.clipboard.attachments.paste.status();
+    assert_eq!(status.done, 2);
+    let paths: Vec<_> = status.paths.iter().map(std::path::PathBuf::from).collect();
+    assert!(paths[0].ends_with("報告.pdf") && paths[1].ends_with("a.txt"));
+    assert_eq!(std::fs::read(&paths[0]).unwrap(), big);
+    assert_eq!(std::fs::read(&paths[1]).unwrap(), b"hello");
+    assert!(
+        session.clipboard.attachments.files().is_empty(),
+        "not the save queue"
+    );
+
+    // Copying text on Windows replaces the files: a paste now asks for nothing.
+    *agent.copied.lock().unwrap() = Some("text now".into());
+    eventually(|| session.clipboard.attachments.paste.remote_files().is_none()).await;
+    assert!(paste::request(&session).is_err());
+    let _ = std::fs::remove_dir_all(dir);
+    stop.send(true).unwrap();
+    let _ = task.await;
+}
+
+/// The Mac pushes its copied file for a paste on Windows; Windows puts it on its clipboard and
+/// answers before the Mac would send the paste key.
+#[tokio::test]
+async fn files_copied_on_the_mac_reach_the_windows_clipboard_before_the_paste() {
+    use sharescreen_session::paste;
+    let agent = Arc::new(AgentClipboard::default());
+    let (session, stop, task) = connect("paste-win", false, false, Some(agent.clone())).await;
+    assert!(set_enabled(&session, true));
+    // The agent clears its copy when sharing switches on; let that pass first.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let dir = std::env::temp_dir().join(format!("ss-paste-mac-{}", std::process::id()));
+    paste::announce(
+        &session,
+        false,
+        vec![copied(&dir, "圖.png", b"\x89PNG data")],
+    )
+    .unwrap();
+    // Windows copies text afterwards: a paste on Windows is Windows's own text, no push.
+    *agent.copied.lock().unwrap() = Some("copied on windows".into());
+    eventually(|| !session.clipboard.attachments.paste.has_local()).await;
+    assert!(paste::push(&session).is_err());
+    paste::announce(
+        &session,
+        false,
+        vec![copied(&dir, "圖.png", b"\x89PNG data")],
+    )
+    .unwrap();
+    assert!(paste::push(&session).is_ok());
+    eventually(|| session.clipboard.attachments.paste.status().phase == "delivered").await;
+    let pasted = agent.pasted.lock().unwrap().clone();
+    assert_eq!(pasted.len(), 1);
+    assert!(pasted[0].ends_with("圖.png"));
+    assert_eq!(std::fs::read(&pasted[0]).unwrap(), b"\x89PNG data");
+    assert!(
+        agent.disk_in.lock().unwrap().is_empty(),
+        "not the save queue"
+    );
+
+    // A folder is refused when copied, and the peer forgets the earlier files.
+    assert!(paste::announce(
+        &session,
+        false,
+        vec![Outgoing {
+            path: dir.clone(),
+            name: "folder".into()
+        }]
+    )
+    .unwrap_err()
+    .contains("資料夾"));
+    assert!(paste::push(&session).is_err());
+    let _ = std::fs::remove_dir_all(dir);
+    stop.send(true).unwrap();
+    let _ = task.await;
+}
+
+/// A paste of files the other end no longer holds fails cleanly; nothing is left ready.
+#[tokio::test]
+async fn a_paste_of_files_that_are_gone_fails() {
+    use sharescreen_session::paste;
+    let agent = Arc::new(AgentClipboard::default());
+    let (session, stop, task) = connect("paste-gone", false, false, Some(agent.clone())).await;
+    assert!(set_enabled(&session, true));
+    let dir = std::env::temp_dir().join(format!("ss-paste-gone-{}", std::process::id()));
+    let file = copied(&dir, "gone.bin", b"bytes");
+    *agent.copied_files.lock().unwrap() = Some(vec![file.clone()]);
+    eventually(|| session.clipboard.attachments.paste.remote_files().is_some()).await;
+    std::fs::remove_file(&file.path).unwrap();
+    paste::request(&session).unwrap();
+    eventually(|| session.clipboard.attachments.paste.status().phase == "failed").await;
+    assert!(session
+        .clipboard
+        .attachments
+        .paste
+        .status()
+        .paths
+        .is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+    stop.send(true).unwrap();
+    let _ = task.await;
 }

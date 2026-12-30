@@ -115,6 +115,11 @@ final class RemoteInputController {
     var onMacPointer: ((CGPoint) -> Void)?
     /// Informational only: control continues. Each distinct notice is reported once per start.
     var onNotice: ((String) -> Void)?
+    /// A paste key: true when the application moves files first and pastes later itself.
+    /// The argument is true for a paste on Windows. Main thread, called from the event tap.
+    var onFilePaste: ((Bool) -> Bool)?
+    /// The V of a paste the application took: its repeats and release are swallowed too.
+    var swallowingPasteKey = false
     var reportedNotices = Set<String>()
     var recoveryBudget = EventTapRecoveryBudget()
     var spaceObserver: NSObjectProtocol?

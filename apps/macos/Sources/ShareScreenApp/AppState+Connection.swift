@@ -392,6 +392,7 @@ extension AppState {
         imageAgreement = false
         fileQueue = FileQueue()
         transferNotice = ""
+        endPaste()
         hostReceiver.stop()
         receiverVisible = false
         // Back to standby once this call has finished (a connect() that follows keeps it off).

@@ -13,9 +13,6 @@ struct MenuBarView: View {
     }
     @Environment(\.openWindow) private var openWindow
 
-    @State private var dropTargeted = false
-    @State private var fileNotice = ""
-
     /// A 300 pt popover (0.15): status and the one action that matters, mode, clipboard and
     /// speed, a drop zone for files, then the windows.
     var body: some View {
@@ -62,7 +59,6 @@ struct MenuBarView: View {
                         ForEach(SpeedPreset.allCases) { Text($0.rawValue).tag(Optional($0)) }
                     }.pickerStyle(.segmented)
                 }
-                if app.connectionState == .connected && app.clipboardSync { dropZone }
             }
             Divider()
             HStack {
@@ -107,34 +103,6 @@ struct MenuBarView: View {
                 Button("中斷連線") { app.disconnect() }
             }
         }
-    }
-
-    /// Drop one file to send it to the connected computer.
-    private var dropZone: some View {
-        VStack(spacing: 4) {
-            Label("拖入檔案傳送", systemImage: "arrow.down.doc").font(.callout)
-            if let progress = app.fileQueue.progressLabel {
-                Text(progress).font(.caption).monospacedDigit()
-            } else if !fileNotice.isEmpty {
-                Text(fileNotice).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-            }
-        }
-        .frame(maxWidth: .infinity).padding(.vertical, 12)
-        .background(
-            RoundedRectangle(cornerRadius: WorkspaceUI.radiusControl)
-                .strokeBorder(
-                    dropTargeted ? Color.accentColor : Color.secondary.opacity(0.4),
-                    style: StrokeStyle(lineWidth: dropTargeted ? 2 : 1, dash: [5]))
-        )
-        .dropDestination(for: URL.self) { items, _ in
-            guard items.count == 1, let url = items.first, url.isFileURL else { return false }
-            fileNotice = app.session.sendFile(url) ?? "已排入傳送"
-            return true
-        } isTargeted: {
-            dropTargeted = $0
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("把一個檔案拖到這裡，傳給目前連線的電腦")
     }
 
     /// Starts Mac mode when everything it needs is ready; otherwise opens the

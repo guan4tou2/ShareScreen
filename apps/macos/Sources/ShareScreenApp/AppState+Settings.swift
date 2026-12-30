@@ -68,6 +68,7 @@ extension AppState {
         guard supported else {
             imagesRequested = false
             clipboardAnnounced = false
+            if pendingPaste != nil || paste != PasteState() { endPaste() }
             return
         }
         if !clipboardAnnounced {
@@ -85,6 +86,7 @@ extension AppState {
             imagesRequested = true
             session.requestImages(true)
         }
+        syncFilePaste()
         if imageAgreement, let wire = clipboard.localPNG() { _ = session.sendAttachment(wire) }
         if let wire = session.takeAttachment(), imageAgreement { clipboard.applyPNG(wire) }
         refreshFiles()

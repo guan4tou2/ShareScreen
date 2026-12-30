@@ -194,6 +194,12 @@ final class AppState: ObservableObject {
     @Published var fileQueue = FileQueue()
     @Published var transferNotice = ""
     var clipboard = ClipboardSync()
+    /// Copy and paste of files (0.15).
+    @Published var paste = PasteState()
+    var pendingPaste: PendingPaste?
+    /// The Windows copy last seen, and this Mac's clipboard state at that moment.
+    var pasteNoted: (transfer: UInt64, change: Int)?
+    let pastePanel = PasteProgressPanel()
     var clipboardAnnounced = false
     /// Sends the Mac cursor to a receiver that draws it itself; nil while it is captured into the video.
     var cursorOverlay: CursorOverlaySender?

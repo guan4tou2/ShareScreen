@@ -81,6 +81,19 @@ extension RemoteInputController {
             if !remote, tap != nil { onMacPointer?(event.location) }
             return result
         }
+        if (type == .keyDown || type == .keyUp) && code == FilePasteGate.vKey && swallowingPasteKey {
+            if type == .keyUp { swallowingPasteKey = false }
+            return nil
+        }
+        if type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) == 0
+            && (remote
+                ? FilePasteGate.isWindowsPaste(code: code, heldOnWindows: Set(remoteModifiers.map(options.mapped)))
+                : FilePasteGate.isMacPaste(code: code, flags: event.flags)),
+            onFilePaste?(remote) == true
+        {
+            swallowingPasteKey = true
+            return nil
+        }
         if !remote {
             trackLocalInput(type, code: code, flags: event.flags)
             return pass
@@ -375,6 +388,30 @@ extension RemoteInputController {
         if completing { scrollDelivery.reset() }
         if delta.y != 0 && !transmit(["kind": "scroll", "horizontal": false, "delta": delta.y]) { return }
         if delta.x != 0 { _ = transmit(["kind": "scroll", "horizontal": true, "delta": delta.x]) }
+    }
+    /// Pastes on this Mac once files from Windows are on its clipboard: ⌘V, marked as ours.
+    /// False when the pointer has gone to Windows or control stopped; nothing is pasted then.
+    func pasteOnMac() -> Bool {
+        guard tap != nil, !remote else { return false }
+        for down in [true, false] {
+            guard let key = CGEvent(keyboardEventSource: nil, virtualKey: FilePasteGate.vKey, keyDown: down)
+            else { return false }
+            key.flags = .maskCommand
+            key.setIntegerValueField(.eventSourceUserData, value: injectionTag)
+            key.post(tap: .cghidEventTap)
+        }
+        return true
+    }
+    /// Pastes on Windows once its clipboard holds this Mac's files: V while Ctrl is still held
+    /// there, otherwise a whole Ctrl+V. False when the pointer left Windows or control stopped.
+    func pasteOnWindows() -> Bool {
+        guard tap != nil, remote, let v = KeyMapping.virtualKey(FilePasteGate.vKey),
+            let ctrl = KeyMapping.virtualKey(59)
+        else { return false }
+        if Set(remoteModifiers.map(options.mapped)).isDisjoint(with: [59, 62]) {
+            return sendKeyChord([ctrl, v])
+        }
+        return transmit(["kind": "key", "vk": v, "down": true]) && transmit(["kind": "key", "vk": v, "down": false])
     }
     func sendKeyChord(_ keys: [UInt32]) -> Bool {
         // Gesture refuses mapping while physical keys are held; do not release

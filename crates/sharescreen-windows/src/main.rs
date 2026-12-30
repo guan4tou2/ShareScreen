@@ -366,9 +366,17 @@ mod runtime {
                         .unwrap()
                         .upgrade()
                         .map(|s| {
-                            sharescreen_windows::clipboard::progress_label(
+                            let paste = sharescreen_windows::clipboard::paste_label(
+                                &s.clipboard.attachments.paste.status(),
                                 &s.clipboard.attachments.progress,
-                            )
+                            );
+                            if paste.is_empty() {
+                                sharescreen_windows::clipboard::progress_label(
+                                    &s.clipboard.attachments.progress,
+                                )
+                            } else {
+                                paste
+                            }
                         })
                         .unwrap_or_default();
                     let file_label = sharescreen_windows::clipboard::received_label(&files);

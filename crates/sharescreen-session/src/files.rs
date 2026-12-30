@@ -189,6 +189,17 @@ impl ReceivedFile {
         self.discard();
         Ok(())
     }
+    /// Moves the file to `target`, which must not exist yet: renamed when it can be, copied
+    /// otherwise.
+    pub(crate) fn move_to(&self, target: &Path) -> Result<(), String> {
+        if target.exists() {
+            return Err("檔案已存在".into());
+        }
+        if std::fs::rename(&self.path, target).is_ok() {
+            return Ok(());
+        }
+        self.save_to(target)
+    }
     /// Where the unsaved copy is, for tests and diagnostics.
     pub fn temp_path(&self) -> &Path {
         &self.path
@@ -243,6 +254,24 @@ fn spool() -> Result<PathBuf, String> {
     });
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+        .create(&dir)
+        .map_err(|_| "無法建立暫存資料夾".to_string())?;
+    Ok(dir)
+}
+/// A new folder for the files of one paste (0.15), in this process's private folder. An older
+/// paste's folder stays until the process ends: the application it was pasted into may still
+/// be copying from it.
+pub(crate) fn paste_dir(transfer: u64) -> Result<PathBuf, String> {
+    static SERIAL: AtomicU64 = AtomicU64::new(0);
+    let dir = spool()?.join(format!(
+        "paste-{transfer}-{}",
+        SERIAL.fetch_add(1, Ordering::Relaxed)
+    ));
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder

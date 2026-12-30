@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Files waiting on this Mac and transfer progress, from `ss_files_json` (0.15).
 struct FileQueue: Decodable, Equatable {
@@ -33,71 +32,42 @@ struct FileQueue: Decodable, Equatable {
         ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 }
-/// A file waiting for the person to confirm sending it.
-struct PendingSend: Equatable {
-    let url: URL
-    let peer: String?
-}
-
+/// Copy and paste of files: what moves, and the files an older peer sent with its send button.
 struct FileTransferView: View {
     @ObservedObject var app: AppState
-    @State private var pending: PendingSend?
-    @State private var targeted = false
-    private var ready: Bool {
-        app.clipboardSync && app.clipboardSupported && app.connectionState == .connected
+    private var remoteSummary: String? {
+        guard let files = app.paste.remote, let first = files.first else { return nil }
+        let size = FileQueue.size(files.reduce(0) { $0 + $1.size })
+        return files.count == 1
+            ? "Windows 已複製「\(first.name)」，\(size)" : "Windows 已複製 \(files.count) 個檔案，共 \(size)"
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("檔案與圖片").font(.headline)
-            VStack(alignment: .leading, spacing: 10) {
-                Hint("拖入或選取一個檔案傳給對方。")
-                    .help(
-                        "單檔最多 \(app.fileQueue.limit >> 20) MiB；收到的檔案依序列出，另存或略過。"
-                            + (app.imageAgreement ? "PNG 圖片隨剪貼簿同步，最多 4 MiB。" : ""))
-                if let pending {
-                    HStack {
-                        Text("傳送「\(pending.url.lastPathComponent)」？").lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        Button("取消") { self.pending = nil }.keyboardShortcut(.cancelAction)
-                        Button("傳送") { send(pending) }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            Text("檔案").font(.headline)
+            if app.paste.available {
+                Hint("在一台電腦複製檔案，到另一台貼上：游標在 Mac 時按 ⌘V，在 Windows 時按 Ctrl+V。貼上時才傳送。")
+                    .help("鍵鼠控制期間有效。單檔最多 \(app.fileQueue.limit >> 20) MiB，一次最多 32 個檔案，不含資料夾。")
+                if let remoteSummary {
+                    Text(remoteSummary).font(.callout).lineLimit(1).truncationMode(.middle)
+                }
+            } else {
+                Hint("對方的 ShareScreen 版本較舊，無法複製貼上檔案。請先更新對方。")
+            }
+            ForEach(app.fileQueue.files) { item in
+                HStack {
+                    Text(item.name + "，" + FileQueue.size(item.size)).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button("另存…") { save(item) }
+                    Button("略過") {
+                        app.transferNotice = app.session.takeFile(item.id, to: nil) ?? ""
+                        app.refreshFiles()
                     }
                 }
-                Button("選取檔案…") {
-                    let panel = NSOpenPanel()
-                    panel.canChooseDirectories = false
-                    panel.allowsMultipleSelection = false
-                    if panel.runModal() == .OK, let url = panel.url { confirm(url) }
-                }.disabled(!ready)
-                if let progress = app.fileQueue.progressLabel {
-                    Text(progress).font(.callout).monospacedDigit()
-                }
-                ForEach(app.fileQueue.files) { item in
-                    HStack {
-                        Text(item.name + "，" + FileQueue.size(item.size)).lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        Button("另存…") { save(item) }
-                        Button("略過") {
-                            app.transferNotice = app.session.takeFile(item.id, to: nil) ?? ""
-                            app.refreshFiles()
-                        }
-                    }
-                }
-                if !app.transferNotice.isEmpty { Text(app.transferNotice).font(.caption) }
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                .background(
-                    RoundedRectangle(cornerRadius: WorkspaceUI.radiusControl)
-                        .strokeBorder(
-                            targeted ? Color.accentColor : .clear, style: StrokeStyle(lineWidth: 2, dash: [5]))
-                )
-                .dropDestination(for: URL.self) { items, _ in
-                    guard ready, items.count == 1, let url = items.first, url.isFileURL else { return false }
-                    confirm(url)
-                    return true
-                } isTargeted: {
-                    targeted = $0
-                }
+            }
+            if !app.transferNotice.isEmpty { Text(app.transferNotice).font(.caption) }
         }
     }
+    /// A file an older peer sent; this version sends files only by copy and paste.
     private func save(_ item: FileQueue.Item) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = item.name
@@ -108,21 +78,5 @@ struct FileTransferView: View {
         }
         app.transferNotice = app.session.takeFile(item.id, to: url) ?? "已儲存"
         app.refreshFiles()
-    }
-    /// Asks inline, without a modal alert: "傳送" is on the right and Return does not cancel.
-    private func confirm(_ url: URL) {
-        pending = PendingSend(url: url, peer: app.routeFingerprint)
-    }
-    private func send(_ item: PendingSend) {
-        pending = nil
-        guard let peer = item.peer, peer == app.routeFingerprint else {
-            app.transferNotice = "連線裝置已變更，請重新確認"
-            return
-        }
-        guard ready else {
-            app.transferNotice = "請先連線並啟用共用剪貼簿"
-            return
-        }
-        app.transferNotice = app.session.sendFile(item.url) ?? "已排入傳送"
     }
 }

@@ -50,6 +50,17 @@ pub const FEATURE_AGENT_LOCKED: &str = "agent-locked";
 /// The sender accepts files up to 256 MiB, streamed to disk (0.15). Without it a peer takes
 /// files up to 16 MiB. Both ends list it in their Hello.
 pub const FEATURE_LARGE_FILES: &str = "large-files";
+/// The sender copies and pastes files through the clipboard (0.15): a copy only announces
+/// names and sizes (`ClipboardFiles`), and the files move when someone pastes. Both ends list
+/// it in their Hello; otherwise files move only with the older send and save buttons.
+pub const FEATURE_FILE_PASTE: &str = "file-paste";
+
+/// One copied file, as announced in `ControlMsg::ClipboardFiles`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasteFile {
+    pub name: String,
+    pub size: u64,
+}
 
 /// 控制訊息本體。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -246,6 +257,28 @@ pub enum ControlMsg {
     },
     AttachmentMode {
         images: bool,
+    },
+    /// Either direction, only between ends whose Hello lists `FEATURE_FILE_PASTE` and while
+    /// sharing is on: the sender's clipboard now holds these files (none: it no longer does).
+    /// With `push` the files follow at once, in this order, for a paste on the receiver.
+    ClipboardFiles {
+        transfer: u64,
+        files: Vec<PasteFile>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        push: bool,
+    },
+    /// Someone pastes the announced `transfer`: send its files, in the announced order.
+    FilePasteRequest {
+        transfer: u64,
+    },
+    /// The receiver put every file of `transfer` on its clipboard.
+    FilePasteReady {
+        transfer: u64,
+    },
+    /// Either end gives up on `transfer`; nothing is pasted.
+    FilePasteFailed {
+        transfer: u64,
+        reason: String,
     },
     AttachmentChunk {
         transfer: u64,

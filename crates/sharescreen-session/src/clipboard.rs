@@ -39,6 +39,17 @@ pub trait ClipboardBackend: Send + Sync + 'static {
     ) -> Result<(), crate::files::ReceivedFile> {
         Err(file)
     }
+    /// Files the local user copied since the previous call (0.15): `Some(files)` when the
+    /// clipboard changed to files, `Some(vec![])` when it changed from files to something
+    /// else. Must not report files that `paste_files` put there.
+    fn take_local_files(&self) -> Option<Vec<crate::files::Outgoing>> {
+        None
+    }
+    /// Puts received files on the local clipboard for a paste. The files stay where they are
+    /// until the next paste.
+    fn paste_files(&self, _paths: &[std::path::PathBuf]) -> Result<(), String> {
+        Err("這台電腦無法貼上檔案".into())
+    }
     fn allow_images(&self, _enabled: bool) {}
     fn images_enabled(&self) -> bool {
         false
@@ -480,6 +491,10 @@ pub struct Attachments {
     received_ids: AtomicU64,
     pub progress: std::sync::Arc<crate::files::Progress>,
     notice: Mutex<Option<String>>,
+    /// Copy and paste of files (0.15).
+    pub paste: crate::paste::Paste,
+    /// The attachment being sent is a file of a paste.
+    sending_paste: std::sync::atomic::AtomicBool,
 }
 impl Attachments {
     /// Drops what waits to be sent or saved and removes received temporary files.
@@ -492,6 +507,8 @@ impl Attachments {
         *self.incoming.lock().unwrap() = Incoming::default();
         self.file_in.lock().unwrap().take();
         self.progress.reset();
+        self.paste.clear();
+        self.sending_paste.store(false, Ordering::SeqCst);
     }
     pub fn offer(&self, wire: String) -> bool {
         if !valid_wire(&wire) {
@@ -550,7 +567,7 @@ impl Attachments {
     pub fn take_notice(&self) -> Option<String> {
         self.notice.lock().unwrap().take()
     }
-    fn note(&self, text: impl Into<String>) {
+    pub(crate) fn note(&self, text: impl Into<String>) {
         *self.notice.lock().unwrap() = Some(text.into());
     }
     pub fn start(
@@ -558,6 +575,21 @@ impl Attachments {
         backend: Option<&dyn ClipboardBackend>,
         limit: u64,
     ) -> Option<Box<dyn Iterator<Item = ControlMsg> + Send>> {
+        if self.sending_paste.swap(false, Ordering::SeqCst) {
+            self.paste.sent_one();
+        }
+        if let Some(file) = self.paste.take_outgoing() {
+            self.sending_paste.store(true, Ordering::SeqCst);
+            let transfer = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
+            return match crate::files::chunks(&file, limit, transfer, self.progress.clone()) {
+                Ok(chunks) => Some(chunks),
+                Err(e) => {
+                    self.sending_paste.store(false, Ordering::SeqCst);
+                    self.paste.send_failed(e);
+                    None
+                }
+            };
+        }
         let next = self
             .sending
             .lock()
@@ -627,7 +659,9 @@ impl Attachments {
             file_in.take();
             if data.starts_with(crate::files::PREFIX.as_bytes()) {
                 state.file = true;
-                if self.files.lock().unwrap().len() >= crate::files::QUEUE_LIMIT {
+                if !self.paste.receiving()
+                    && self.files.lock().unwrap().len() >= crate::files::QUEUE_LIMIT
+                {
                     state.skip = true;
                     self.note("待收檔案已滿，請先另存或略過");
                 } else {
@@ -689,6 +723,10 @@ impl Attachments {
                     self.note(e);
                     return Ok(None);
                 }
+            };
+            let file = match self.paste.receive(file) {
+                Ok(()) => return Ok(None),
+                Err(file) => file,
             };
             let file = match backend {
                 Some(backend) => match backend.receive_file(file) {

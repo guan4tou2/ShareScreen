@@ -148,6 +148,14 @@ char *ss_attachment_take(ss_session_handle_t *handle);
 char *ss_file_offer(ss_session_handle_t *handle,const char *path,const char *name);
 char *ss_files_json(ss_session_handle_t *handle);
 char *ss_file_take(ss_session_handle_t *handle,uint64_t id,const char *path);
+/* Copy and paste of files (0.15). ss_paste_announce takes a JSON array of {"path","name"}
+ * (empty: the clipboard no longer holds files). ss_paste_start asks for the peer's copied files
+ * (request 1) or sends this Mac's (request 0). Both return NULL or an error message to free with
+ * ss_session_string_free. ss_paste_json reports the state. */
+char *ss_paste_announce(ss_session_handle_t *handle,const char *files);
+char *ss_paste_start(ss_session_handle_t *handle,int32_t request);
+void ss_paste_cancel(ss_session_handle_t *handle);
+char *ss_paste_json(ss_session_handle_t *handle);
 int32_t ss_image_sync(ss_session_handle_t *handle,int32_t enabled);
 int32_t ss_clipboard_enable(ss_session_handle_t *handle,int32_t enabled);
 int32_t ss_clipboard_offer(ss_session_handle_t *handle,const char *text);

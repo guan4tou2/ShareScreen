@@ -159,6 +159,8 @@ pub struct SessionInner {
     pub peer_lock_aware: AtomicBool,
     /// The peer's Hello lists `FEATURE_LARGE_FILES`.
     pub peer_large_files: AtomicBool,
+    /// The peer's Hello lists `FEATURE_FILE_PASTE`.
+    pub peer_file_paste: AtomicBool,
     /// Agent: this computer is locked. Controller: the agent said it is locked.
     pub agent_locked: AtomicBool,
     /// Peer OS from Hello ("macos" / "windows"); None for older peers.
@@ -230,6 +232,7 @@ impl SessionInner {
             shared: Default::default(),
             peer_lock_aware: AtomicBool::new(false),
             peer_large_files: AtomicBool::new(false),
+            peer_file_paste: AtomicBool::new(false),
             agent_locked: AtomicBool::new(false),
             peer_platform: RwLock::new(None),
             peer_display_name: RwLock::new(None),
@@ -783,13 +786,17 @@ fn apply_payload(
             if !inner.clipboard.active(!role_client) || !crate::clipboard::modern(inner) {
                 return Ok(());
             }
-            if let Some(wire) = inner.clipboard.attachments.accept(
+            let wire = inner.clipboard.attachments.accept(
                 transfer,
                 index,
                 count,
                 data,
                 inner.limits.clipboard.as_deref(),
-            )? {
+            )?;
+            crate::paste::after_accept(inner, !role_client);
+            if let Some(wire) = wire {
+                // A copied picture replaced the peer's copied files.
+                inner.clipboard.attachments.paste.remote_replaced();
                 if let Some(backend) = &inner.limits.clipboard {
                     backend.set_attachment(wire)
                 } else {
@@ -798,6 +805,10 @@ fn apply_payload(
             }
             Ok(())
         }
+        msg @ (ControlMsg::ClipboardFiles { .. }
+        | ControlMsg::FilePasteRequest { .. }
+        | ControlMsg::FilePasteReady { .. }
+        | ControlMsg::FilePasteFailed { .. }) => crate::paste::handle(inner, !role_client, msg),
         ControlMsg::ClipboardChunk {
             transfer,
             index,
@@ -806,6 +817,10 @@ fn apply_payload(
         } => {
             // The agent is the end with an input backend.
             let agent = !role_client;
+            if index == 0 {
+                // Copied text replaced the peer's copied files.
+                inner.clipboard.attachments.paste.remote_replaced();
+            }
             if let Some(text) = inner
                 .clipboard
                 .accept(agent, transfer, index, count, &data)?

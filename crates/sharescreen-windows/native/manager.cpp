@@ -103,16 +103,8 @@ static void set(HWND h,const std::string& s){
 }
 // The reply to "開始共享" stays in the notice only until the receiver reports its own state.
 static bool startNotice=false;
-// Asks "傳送「報告.pdf」（12.5 MiB）給目前連線的裝置？"; No is the default answer.
-static bool confirmSend(const std::wstring& path){
-    WIN32_FILE_ATTRIBUTE_DATA info{};
-    if(!GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&info))return false;
-    const auto size=(unsigned long long)info.nFileSizeHigh<<32|info.nFileSizeLow;
-    const auto slash=path.find_last_of(L"\\/");
-    const auto name=slash==std::wstring::npos?path:path.substr(slash+1);
-    const auto prompt=L"傳送「"+name+L"」（"+sharescreen::theme::sizeLabel(size)+L"）給目前連線的裝置？\n\n單檔最多 256 MiB；對方為 0.14 時 16 MiB。";
-    return MessageBoxW(window,prompt.c_str(),L"傳送檔案",MB_YESNO|MB_DEFBUTTON2)==IDYES;
-}
+// A received file from an older Mac waits; only then do 另存檔案 and 略過 show.
+static bool legacyFile=false;
 static void result(const std::string& json){auto error=field(json,"error");auto message=field(json,"message");set(notice,error.empty()?message:error);}
 static HWND control(const wchar_t* cls,const wchar_t* title,int id,int x,int y,int w,int h,int bottom,DWORD style=0){
     if(!setup&&!wcscmp(cls,L"BUTTON")&&(style&BS_TYPEMASK)==BS_PUSHBUTTON)style|=BS_OWNERDRAW;
@@ -650,7 +642,7 @@ static void apply_view(){
     show(startup,settings);show(status_hud,settings);show(clipboard_note,settings);show(settings_help,settings);show(check_update,settings);
     const bool files=settings||(page==0&&canTransfer);
     show(transfer_state,files);
-    show(GetDlgItem(window,30),files);show(GetDlgItem(window,31),files);show(GetDlgItem(window,32),files);
+    show(GetDlgItem(window,31),files&&legacyFile);show(GetDlgItem(window,32),files&&legacyFile);
     relayout();InvalidateRect(window,nullptr,TRUE);
     updateAccessibility();
     updateAnimation();
@@ -751,14 +743,14 @@ static void refresh(bool explicitReport=false){retime();auto status=call("{\"op\
     EnableWindow(btn_stop,sharing||stopping||busy||waiting);
     if(waiting||pairing_open)EnableWindow(btn_start,FALSE);
     transfer_token=",\"expected_session\":"+quote(field(status,"transfer_session"))+",\"expected_receipt\":"+quote(field(status,"transfer_receipt"));
-    EnableWindow(GetDlgItem(window,30),flag(status,"transfer"));
     bool received=[&]{auto r=view(status).number("receipt");return !r.empty()&&r!="0";}();
     EnableWindow(GetDlgItem(window,31),received);EnableWindow(GetDlgItem(window,32),received);
+    if(legacyFile!=received){legacyFile=received;apply_view();}
     {
         // Progress first, then the first received file, then the latest notice.
         auto file=field(status,"file_notice"),progress=field(status,"file_progress"),label=field(status,"file_label");
         if(!file.empty())last_file_notice=file;
-        if(!received&&progress.empty()&&file.empty()&&last_file_notice.empty())set(transfer_state,"可拖入單一檔案傳送（最多 256 MiB），請在兩端啟用共用剪貼簿。");
+        if(!received&&progress.empty()&&file.empty()&&last_file_notice.empty())set(transfer_state,"在一台電腦複製檔案，到另一台貼上，貼上時才傳送。Mac 控制本機時有效，需在兩端啟用共用剪貼簿。");
         else set(transfer_state,!progress.empty()?progress:received?(last_file_notice.empty()?label:label+"："+last_file_notice):last_file_notice);
         if(!received&&progress.empty())last_file_notice.clear();
     }
@@ -1231,10 +1223,10 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         startup=control(L"BUTTON",L"登入 Windows 後自動啟動（需先完成配對）",4,20,0,304,26,16,BS_AUTOCHECKBOX|WS_TABSTOP);
         status_hud=control(L"BUTTON",L"延伸桌面開關或控制開始、停止時顯示狀態提示",98,36,0,460,26,0,BS_AUTOCHECKBOX|WS_TABSTOP);
         SendMessageW(status_hud,BM_SETCHECK,sharescreen::hud::enabled()?BST_CHECKED:BST_UNCHECKED,0);
-        control(L"BUTTON",L"傳送檔案",30,330,0,110,32,12,WS_TABSTOP);
-        control(L"BUTTON",L"另存檔案",31,448,0,110,32,12,WS_TABSTOP);
+        // Files move by copy and paste (0.15). Save and skip appear only for a file that an
+        // older Mac sent with its send button.
+        control(L"BUTTON",L"另存檔案",31,330,0,110,32,12,WS_TABSTOP);
         control(L"BUTTON",L"略過",32,448,0,110,32,12,WS_TABSTOP);
-        DragAcceptFiles(h,TRUE);
         control(L"BUTTON",WorkspaceUI::quitApp,11,570,0,170,32,12,WS_TABSTOP);
         applyPalette(h);
         CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);accSetup();
@@ -1272,17 +1264,6 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         auto* p=(Pending*)lp;std::string reply=p?p->result:std::string();delete p;
         op_active=false;restore_setup_buttons();result(reply);refresh();
         if(flag(reply,"close"))DestroyWindow(h);
-        return 0;
-    }
-    if(msg==WM_DROPFILES&&!setup){
-        auto token=transfer_token;
-        HDROP drop=(HDROP)wp;
-        wchar_t path[32768]={};
-        bool one=DragQueryFileW(drop,0xffffffff,nullptr,0)==1&&DragQueryFileW(drop,0,nullptr,0)<32768&&DragQueryFileW(drop,0,path,32768)>0;
-        DragFinish(drop);
-        if(!one)set(notice,"請一次拖入一個檔案");
-        else if(confirmSend(path))
-            result(call("{\"op\":\"file_send\",\"path\":"+quote(utf8(path))+token+"}"));
         return 0;
     }
     if(msg==WM_COMMAND){int id=LOWORD(wp);if(HIWORD(wp)!=BN_CLICKED&&id!=11&&id!=2)return 0;
@@ -1360,12 +1341,10 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             startNotice=true;
         }else if(id==2){cancel_role();startNotice=false;result(call("{\"op\":\"stop\"}"));}else if(id==3)refresh();
         else if(id==32)result(call("{\"op\":\"file_skip\""+transfer_token+"}"));
-        else if(id==30||id==31){
+        else if(id==31){
             auto token=transfer_token;
-            // Task 5.3: pick the file first, then confirm with its real name and size.
-            auto dst=choose(id==31,true);
-            if(id==30&&!dst.empty()&&!confirmSend(dst))return 0;
-            if(!dst.empty())result(call(std::string(id==30?"{\"op\":\"file_send\",":"{\"op\":\"file_save\",")+"\"path\":"+quote(utf8(dst))+token+"}"));
+            auto dst=choose(true,true);
+            if(!dst.empty())result(call("{\"op\":\"file_save\",\"path\":"+quote(utf8(dst))+token+"}"));
         }
 
         else if(id==98){const bool on=SendMessageW(status_hud,BM_GETCHECK,0,0)==BST_CHECKED;

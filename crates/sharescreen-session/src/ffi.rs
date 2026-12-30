@@ -1110,6 +1110,106 @@ pub unsafe extern "C" fn ss_file_take(
         },
     )
 }
+/// Announces the files the person just copied, as a JSON array of `{"path","name"}`; an empty
+/// array says the clipboard no longer holds files. Returns null, or an error to free with
+/// `ss_string_free`.
+#[no_mangle]
+pub unsafe extern "C" fn ss_paste_announce(
+    handle: *mut SessionInner,
+    files: *const c_char,
+) -> *mut c_char {
+    guard(
+        || to_c("內部錯誤".into()),
+        || {
+            if handle.is_null() {
+                return to_c("未連線".into());
+            }
+            let inner = inner_of(handle);
+            let list: Vec<serde_json::Value> = opt_str(files)
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_default();
+            if list.is_empty() {
+                crate::paste::withdraw(&inner, false);
+                return std::ptr::null_mut();
+            }
+            let files = list
+                .iter()
+                .filter_map(|f| {
+                    Some(crate::files::Outgoing {
+                        path: f["path"].as_str()?.into(),
+                        name: f["name"].as_str()?.to_owned(),
+                    })
+                })
+                .collect::<Vec<_>>();
+            if files.len() != list.len() {
+                return to_c("檔案清單無效".into());
+            }
+            match crate::paste::announce(&inner, false, files) {
+                Ok(_) => std::ptr::null_mut(),
+                Err(e) => to_c(e),
+            }
+        },
+    )
+}
+/// Asks for the peer's copied files to paste them here (`request` 1), or sends this Mac's
+/// copied files for a paste on the peer (`request` 0). Returns null, or an error to free with
+/// `ss_string_free`. Progress and the result are in `ss_paste_json`.
+#[no_mangle]
+pub unsafe extern "C" fn ss_paste_start(handle: *mut SessionInner, request: i32) -> *mut c_char {
+    guard(
+        || to_c("內部錯誤".into()),
+        || {
+            if handle.is_null() {
+                return to_c("未連線".into());
+            }
+            let inner = inner_of(handle);
+            let result = if request != 0 {
+                crate::paste::request(&inner)
+            } else {
+                crate::paste::push(&inner)
+            };
+            match result {
+                Ok(_) => std::ptr::null_mut(),
+                Err(e) => to_c(e),
+            }
+        },
+    )
+}
+/// Gives up on the paste in progress; nothing is pasted.
+#[no_mangle]
+pub unsafe extern "C" fn ss_paste_cancel(handle: *mut SessionInner) {
+    guard(
+        || (),
+        || {
+            if !handle.is_null() {
+                crate::paste::cancel(&inner_of(handle), "已取消貼上");
+            }
+        },
+    )
+}
+/// The paste state as JSON: `{"available","local","remote":[{"name","size"}]|null,"remote_transfer",
+/// "status":{"phase","transfer","names","done","paths","error"},"progress":{...}}`.
+#[no_mangle]
+pub unsafe extern "C" fn ss_paste_json(handle: *mut SessionInner) -> *mut c_char {
+    guard(std::ptr::null_mut, || {
+        if handle.is_null() {
+            return std::ptr::null_mut();
+        }
+        let inner = inner_of(handle);
+        let paste = &inner.clipboard.attachments.paste;
+        to_c(
+            serde_json::json!({
+                "available": crate::paste::available(&inner, false),
+                "local": paste.has_local(),
+                "remote": paste.remote_files(),
+                "remote_transfer": paste.remote_transfer(),
+                "status": paste.status(),
+                "progress": inner.clipboard.attachments.progress.json(),
+            })
+            .to_string(),
+        )
+    })
+}
 #[no_mangle]
 pub unsafe extern "C" fn ss_image_sync(handle: *mut SessionInner, enabled: i32) -> i32 {
     guard(

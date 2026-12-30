@@ -260,12 +260,27 @@ final class SessionBridge {
         guard let handle else { return false }
         return wire.withCString { ss_attachment_offer(handle, $0) == 1 }
     }
-    /// Queues a file on disk. Nil on success, otherwise why not.
-    func sendFile(_ url: URL) -> String? {
+    /// Announces files copied on this Mac; an empty list withdraws them. Nil on success.
+    func announcePaste(_ urls: [URL]) -> String? {
         guard let handle else { return "未連線" }
-        let error = url.path.withCString { path in
-            url.lastPathComponent.withCString { name in ss_file_offer(handle, path, name) }
-        }
+        let list = urls.map { ["path": $0.path, "name": $0.lastPathComponent] }
+        guard let data = try? JSONSerialization.data(withJSONObject: list),
+            let json = String(data: data, encoding: .utf8)
+        else { return "檔案清單無效" }
+        return json.withCString { message(ss_paste_announce(handle, $0)) }
+    }
+    /// Fetches Windows's copied files (`fetch`) or sends this Mac's. Nil on success.
+    func startPaste(fetch: Bool) -> String? {
+        guard let handle else { return "未連線" }
+        return message(ss_paste_start(handle, fetch ? 1 : 0))
+    }
+    func cancelPaste() { if let handle { ss_paste_cancel(handle) } }
+    func pasteState() -> PasteState? {
+        guard let handle, let pointer = ss_paste_json(handle) else { return nil }
+        defer { ss_session_string_free(pointer) }
+        return try? JSONDecoder().decode(PasteState.self, from: Data(String(cString: pointer).utf8))
+    }
+    private func message(_ error: UnsafeMutablePointer<CChar>?) -> String? {
         guard let error else { return nil }
         defer { ss_session_string_free(error) }
         return String(cString: error)

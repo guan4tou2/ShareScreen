@@ -38,6 +38,7 @@ extension AppState {
         }
         input.onRecovery = { [weak self] reason in self?.connectionMessage = reason }
         input.onNotice = { [weak self] message in self?.connectionMessage = message }
+        input.onFilePaste = { [weak self] onWindows in self?.beginFilePaste(onWindows: onWindows) ?? false }
         input.onPointerLock = { [weak self] locked, remote in
             guard let self else { return }
             self.connectionMessage = Self.pointerLockMessage(locked: locked, remote: remote, peer: self.peerName)
@@ -142,6 +143,7 @@ extension AppState {
         if !preservingMode { setWorkspaceAccess(false) }
         controlGeneration &+= 1
         input.stop()
+        if pendingPaste != nil { cancelPaste() }
         if controlling && connectionState == .connected {
             connectionMessage = "鍵鼠控制已停止；Mac 已恢復本機操作"
         }
