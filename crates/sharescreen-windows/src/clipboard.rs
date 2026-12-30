@@ -419,8 +419,10 @@ pub fn parse_dropfiles(data: &[u8]) -> Vec<std::path::PathBuf> {
         return Vec::new();
     }
     let units: Vec<u16> = data[start..]
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
         .collect();
     // The list ends at two NULs in a row; without them the block is incomplete.
     let Some(end) = units.windows(2).position(|w| w == [0, 0]) else {
