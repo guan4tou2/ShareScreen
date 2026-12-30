@@ -144,6 +144,9 @@ impl ClientCertVerifier for PinnedVerifier {
 }
 
 /// 統一 crypto provider（ring；明確選擇，不依賴 process default）。
+/// rustls 0.23.49 deprecates the ring provider because it has no post-quantum key
+/// exchange. Switching to aws-lc-rs changes the Windows cross build, so ring stays for now.
+#[allow(deprecated)]
 pub fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }

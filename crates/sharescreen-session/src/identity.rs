@@ -146,7 +146,7 @@ impl Identity {
         rustls::sign::CertifiedKey::from_der(
             vec![CertificateDer::from(cert_der.clone())],
             rustls_pki_types::PrivateKeyDer::Pkcs8(key_der.clone().into()),
-            &rustls::crypto::ring::default_provider(),
+            &crate::tls_config::provider(),
         )
         .map_err(|e| Error::Identity(format!("certificate-key mismatch: {e}")))?;
 

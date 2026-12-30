@@ -52,6 +52,18 @@ jobs:
           test "$(gh release view "$TAG-dev" --json isDraft,isPrerelease --jq '.isPrerelease and (.isDraft|not)')" = true
         # No signing keys are used by pull requests or build-only runs.
 
+  security:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories sources bans
+
   macos:
     needs: prepare
     runs-on: macos-latest
@@ -78,6 +90,16 @@ jobs:
           swift format lint --strict --recursive --configuration .swift-format Sources/ShareScreenApp Tests/ShareScreenAppTests Package.swift
           swift test
       - run: bash scripts/check_receiver_geometry.sh
+      - name: C++ native unit tests (ASan + UBSan)
+        run: |
+          cpp_test_dir="$(mktemp -d)"
+          for t in aspect_fit covered_window cursor_overlay edge_route; do
+            clang++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra \
+              -I crates/sharescreen-windows/native "crates/sharescreen-windows/native/tests/$t.cpp" \
+              -o "$cpp_test_dir/$t"
+            "$cpp_test_dir/$t"
+          done
+          rm -rf "$cpp_test_dir"
       - run: python3 scripts/test_build_all.py
 
   windows:
@@ -131,7 +153,7 @@ jobs:
           retention-days: 7
 
   package:
-    needs: [macos, windows]
+    needs: [macos, windows, security]
     runs-on: macos-latest
     timeout-minutes: 45
     steps:

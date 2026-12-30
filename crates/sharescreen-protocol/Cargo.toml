@@ -1,4 +1,5 @@
 [package]
+publish = false
 name = "sharescreen-protocol"
 version.workspace = true
 edition.workspace = true
