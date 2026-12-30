@@ -73,6 +73,10 @@ FFI client 額外要求本機控制迴圈存活租約：主 run loop 定期 ss_s
 
 Capabilities.fullscreen_receiver + codecs.h264 表示支援 M3；monitors 可帶 is_internal（true/false/null）。0.5 起接收目標可以是內建、外接或角色未知的螢幕，由使用者明確選擇，兩端共用目標幾何驗證。
 
+0.15 起，影像接收端在 Capabilities 加上 `video`，宣告自己能解碼的格式：`codecs`（`jpeg`、`h264_intra`、`h264_inter`、`hevc_inter`、`hevc_444`）、`max_width`、`max_height`、`max_fps` 與 `color_ranges`（`studio`、`full`）。送出端只選接收端宣告的格式與上限，不再要求兩端版本相同；接收端收到 StreamPrepare 時也依自己宣告的能力再檢查一次，不支援就以錯誤拒絕。舊版接收端沒有這個欄位，送出端依版本推導：同版本沿用 0.14 的全部格式（Windows：獨立幀與低延遲 H.264、HEVC，最高 4K60；Mac：JPEG 與 1080p30 低延遲 H.264）；不同版本只用 0.14 本來就不檢查版本的格式（Windows：獨立幀 H.264；Mac：JPEG）。舊版接收端收到低延遲串流仍以 `stream version mismatch` 明確拒絕。
+
+`video.any_aspect`（0.15，預設 false，false 時不送出）表示接收端接受三種 16:9 尺寸以外的畫面：寬為 16 的倍數、高為 8 的倍數、兩邊介於 480 至 4096、像素數不超過 3840×2160。送出端只在接收端宣告時才依對方螢幕比例改變尺寸，否則維持 16:9。StreamPrepare 可帶 `color_range`（0.15）：`full` 表示 0–255；省略或 `studio` 表示 16–235。送出端只在接收端的 `color_ranges` 含 `full` 時才送 `full`；接收端未宣告卻收到 `full`，或收到未知值，都以錯誤拒絕。StreamPrepare 也可帶 `chroma`（0.15）：`444` 表示低延遲 HEVC 4:4:4；省略表示 4:2:0。送出端只在接收端的 `codecs` 含 `hevc_444`、而且串流是低延遲 HEVC 時才送 `444`；接收端未宣告、不是低延遲 HEVC，或收到未知值，都以錯誤拒絕。舊版接收端不宣告 `hevc_444`，因此不會收到這個欄位。
+
 控制訊息：stream-prepare(stream_id,monitor)、stream-ready(stream_id,grant[,cursor_overlay])、stream-presented(stream_id,frame_id)、stream-commit、stream-committed、stream-stop、stream-stopped、stream-failed(stream_id,reason)。所有 Envelope session_id／generation 仍為控制 nonce；stream_id 為每次交易獨立非零 random ID。Late/cancelled ACK 忽略，不能復活交易；有效交易在首幀繪製前不得 commit。
 
 ### 游標疊加（0.8.0）
@@ -103,6 +107,8 @@ N bytes  H.264 Annex B (SPS + PPS + IDR) or HEVC Annex B (VPS + SPS + PPS + IDR)
 ## 連線診斷協商
 
 Hello.body.platform 為可選字串，值為 macos 或 windows，0.14.11 起送出。接收端只接受這兩個值，其他值與缺省都視為未知，不據此推論功能。探索廣播的 TXT 另帶 os 提示，只供裝置清單顯示，信任與功能仍以 TLS 身分與 Hello 為準。
+
+Hello.body.display_name 為可選字串（0.15 起），是送出端的電腦名稱。接收端先過濾控制字元、零寬與雙向覆寫字元，合併空白，最多保留 48 字；過濾後為空就視為未提供。名稱只供裝置清單顯示，信任一律以指紋為準。沒有名稱時欄位不送出，0.14 對端看到的 Hello 與以前相同；0.14 對端送來的 Hello 沒有名稱，清單照舊顯示指紋前 8 碼。
 
 Hello.body.network_diagnostics 與 Capabilities.body.network_diagnostics 缺省 false；Capabilities.network 可缺省 null。MonitorInfo.connector 缺省 null，為 OS 訊號類型。新 client 與舊 Agent 只使用既有心跳，不送未協商的新訊息。
 
@@ -151,7 +157,7 @@ Agent（Windows）能共用剪貼簿時，在 Capabilities 加上 `clipboard_tex
 
 協商結果以本端為準保存在本次 session 的 OnceLock，重新連線才會變更。0.10.0 的正式後端僅提供 Mac 傳送及 Windows 接收鍵鼠與影像，不能直接透過修改握手變更權限。只允許文字時不回傳螢幕清單，不啟動畫面，拒絕輸入。舊端沒有 roles 時，一般模式採既有控制端與接收端方向；若本機要求僅剪貼簿，舊端不得降級為完整共享。
 
-Windows 的「僅剪貼簿」限制由本機啟動參數設定，背景啟動沿用最近一次手動啟動的選項。Mac 的設定保存在 clipboard_only，與是否啟用同步的 clipboard_sync 分開。
+0.15 起兩端 App 都不再發起僅剪貼簿連線（移除 Mac 的 clipboard_only 設定與 Windows 的 `--clipboard-only`），session 仍接受 0.14 對端發起的僅剪貼簿協商並照上述規則限制。Windows 若保存的是舊的 `sharing-mode=text`，背景不自動開始共享，等使用者手動開始。0.11.0 的斷線交換方向（Mac `ss_receive_input`）同時移除；連線期間的雙向鍵鼠改用共用游標。
 
 ## 0.11.0 反向輸入
 
@@ -159,10 +165,23 @@ Windows 的「僅剪貼簿」限制由本機啟動參數設定，背景啟動沿
 
 ## 0.13.0 相容欄位與小檔
 
-StreamPrepare 與 StreamReady 可帶 profile 四元組 [寬, 高, fps, hevc]。預設省略，等同 [1920,1080,30,false]。只接受 1920×1080、2560×1440、3840×2160 和 30/60 fps，回覆必須一致。HEVC Annex B 每包須含 VPS、SPS、PPS、IDR。獨立游標位置沿用 1920×1080 正規化座標。
+StreamPrepare 與 StreamReady 可帶 profile 四元組 [寬, 高, fps, hevc]。預設省略，等同 [1920,1080,30,false]。只接受 1920×1080、2560×1440、3840×2160（接收端宣告 `any_aspect` 時另含上述自由尺寸）和 30/60 fps，回覆必須一致。HEVC Annex B 每包須含 VPS、SPS、PPS、IDR。獨立游標位置沿用 1920×1080 正規化座標。
 
 手動小檔使用文字通道，格式為 ShareScreen-File/1:標準Base64檔名:標準Base64內容，檔名 UTF-8 最多 1024 bytes，資料最多 184320 bytes。名稱只供顯示，接收方決定新路徑。符合此格式的文字亦視為待另存資料。沿用剪貼簿最新值語意，無送達回執或續傳。
 
 ## 0.14.1 分離附件
 
-僅在雙端 0.14.x 且共用剪貼簿已啟用時傳送 AttachmentChunk。每塊最多 8192 bytes，非末塊必須剛好 8192 bytes，依 transfer、index、count 順序重組。資料為 ShareScreen-File/1 的 UTF-8 檔名與資料 Base64 封裝，或 ShareScreen-PNG/1: 加 Base64。檔案最多 16 MiB，PNG 自動同步最多 4 MiB。文字沿用 ClipboardChunk 及 256 KiB 上限。AttachmentMode 請求和回覆雙向協商 PNG。停用時清除待送、接收與未完成的組合。未提供送達回執。
+僅在雙端 0.14 以後且共用剪貼簿已啟用時傳送 AttachmentChunk。每塊最多 8192 bytes，非末塊必須剛好 8192 bytes，依 transfer、index、count 順序重組。資料為 ShareScreen-File/1 的 UTF-8 檔名與資料 Base64 封裝，或 ShareScreen-PNG/1: 加 Base64。檔案最多 16 MiB；雙方 Hello.features 都列出 `large-files`（0.15 起）時最多 256 MiB，送出端從磁碟逐塊讀取，接收端逐塊解碼寫入僅本人可讀（0600）的暫存檔，完成後排入最多 8 筆的待收佇列，佇列滿時讀完並丟棄新檔案而不中斷連線。新端對 0.14 對端維持 16 MiB 上限，0.14 對端仍以舊格式收送。PNG 自動同步最多 4 MiB，仍在記憶體中組合。文字沿用 ClipboardChunk 及 256 KiB 上限。AttachmentMode 請求和回覆雙向協商 PNG。停用或斷線時清除待送、接收、未完成的組合與未另存的暫存檔；程序異常結束留下的暫存資料夾超過一天後清除。未提供送達回執。
+
+## 0.15 複製貼上檔案
+
+雙方 Hello.features 都列出 `file-paste`，且共用剪貼簿開啟時才使用。任一端沒有列出時，雙方都不送以下訊息；收到時視為錯誤（`unexpected-file-paste`）。舊版對端看不到這些訊息，仍可送出 0.14 的檔案。
+
+| 訊息 | 方向 | 欄位 | 意義 |
+|---|---|---|---|
+| `clipboard-files` | 雙向 | `transfer`、`files`（`{name, size}`，最多 32 個，檔名合計 8 KiB 內，單檔不超過檔案上限）、`push`（預設 false，false 時省略） | 送出端剪貼簿現在有這些檔案；`files` 為空表示不再有。`push` 只能由主控端送，表示檔案隨後依序送達，供對方貼上 |
+| `file-paste-request` | 主控端到 agent | `transfer` | 主控端要貼上對方宣告的檔案 |
+| `file-paste-ready` | agent 到主控端 | `transfer` | agent 已把推送的檔案全部放上剪貼簿，主控端可送出貼上鍵 |
+| `file-paste-failed` | 雙向 | `transfer`、`reason`（顯示前截到 200 字元） | 放棄這次貼上；不貼上任何檔案 |
+
+檔案內容沿用 `AttachmentChunk` 與 `ShareScreen-File/1`，順序與宣告相同；名稱或大小不符時整次貼上失敗。收到 `file-paste-failed` 或取消時，傳送端在檔案中途停止，接收端丟棄傳到一半的檔案。貼上沒有逾時；斷線即結束。

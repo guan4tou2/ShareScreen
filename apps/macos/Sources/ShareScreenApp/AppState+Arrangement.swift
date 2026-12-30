@@ -59,7 +59,7 @@ extension AppState {
 
     /// Refresh discovery without erasing saved or in-progress arrangements.
     func refreshDisplays() {
-        if connectionState == "connected" {
+        if connectionState == .connected {
             stopMacMode(resumeControl: false)
             stopControl()
             loadRemoteLayout()
@@ -197,8 +197,12 @@ extension AppState {
                 raw: monitor.name, windows: true,
                 internalDisplay: monitor.is_internal, external: monitor.is_internal == false, hostName: "")
     }
+    /// The screen belongs to this Mac.
+    func isLocal(_ block: Block) -> Bool { displaySource(for: block) == "本機桌面" }
+    /// The screen shows the extended desktop now.
+    func isExtending(_ block: Block) -> Bool { block.id == receiverMonitor && videoPhase == .active }
     func displaySource(for block: Block) -> String {
-        if block.id == receiverMonitor && videoPhase == "active" { return WorkspaceUI.macMode }
+        if block.id == receiverMonitor && videoPhase == .active { return WorkspaceUI.macMode }
         if remoteMonitors.contains(where: { $0.id == block.id }) || displayBindings.values.contains(block.id)
             || block.name.contains("\\") || block.dell || block.demo
         {
@@ -225,7 +229,7 @@ extension AppState {
         // An invalid draft changes nothing, not even the control in use.
         validateLive()
         guard inlineError == nil else { return }
-        let wasExtended = videoPhase == "active"
+        let wasExtended = videoPhase == .active
         let wasControlling = controlling && !wasExtended
         stopMacMode(resumeControl: false)
         stopControl()
@@ -268,7 +272,8 @@ extension AppState {
 
     /// Replace demo inventory with authenticated Windows monitors. Saved positions survive if IDs match.
     func loadRemoteLayout() {
-        guard connectionState == "connected", !remoteMonitors.isEmpty else {
+        remoteLayoutRestored = false
+        guard connectionState == .connected, !remoteMonitors.isEmpty else {
             connectionMessage = "請先連線並取得對方螢幕資訊"
             return
         }
@@ -310,6 +315,7 @@ extension AppState {
         }.map(\.element)
         let stableCounts = Dictionary(grouping: remoteMonitors.compactMap(\.stable_id), by: { $0 }).mapValues(\.count)
         var nextBindings: [String: String] = [:]
+        var restored = 0
         for monitor in ordered {
             guard (1...32768).contains(monitor.width), (1...32768).contains(monitor.height),
                 (-1_073_741_824...1_073_741_824).contains(monitor.x),
@@ -326,6 +332,7 @@ extension AppState {
             let reusedByOther = stable != nil && savedID == nil && displayBindings.values.contains(monitor.id)
             let prior = reusedByOther ? nil : current[savedID ?? monitor.id]
             if let stable { nextBindings[stable] = monitor.id }
+            if savedID != nil && prior != nil { restored += 1 }
             let base = Block(
                 id: monitor.id, name: monitor.name, x: nextX, y: right.y, width: width, height: height,
                 ppi: monitor.scale, dell: monitor.id == receiverMonitor)
@@ -342,6 +349,7 @@ extension AppState {
             layout.replaceWorking(json)
             demoMode = false
             displayBindings = nextBindings
+            remoteLayoutRestored = restored == remoteMonitors.count
             if let data = try? JSONEncoder().encode(Arrangement(blocks: defaults)),
                 let value = String(data: data, encoding: .utf8), Self.validationError(value) == nil
             {
@@ -351,35 +359,5 @@ extension AppState {
             statusMessage = "已載入 \(local.count) 個 Mac 螢幕與 \(remoteMonitors.count) 個對方螢幕；拖曳後按套用"
             connectionMessage = statusMessage
         }
-    }
-}
-
-extension AppState {
-    func receiveProposal(_ edit: LayoutProposal) {
-        guard allowWindowsModes, controlling, !switchingMode, edit.revision == layoutRevision,
-            sentLayout == layout.baseline, layout.working == layout.baseline,
-            var draft = (try? JSONDecoder().decode(Arrangement.self, from: Data(layout.baseline.utf8)))?.blocks,
-            edit.positions.count == draft.count
-        else { return }
-        for i in draft.indices {
-            let pair = edit.positions[i]
-            guard pair.count == 2, pair.allSatisfy({ $0.magnitude <= 1_000_000 }) else { return }
-            draft[i].x = pair[0]
-            draft[i].y = pair[1]
-        }
-        guard let data = try? JSONEncoder().encode(Arrangement(blocks: draft)) else { return }
-        let json = String(decoding: data, as: UTF8.self)
-        if Self.validationError(json) == nil { layoutProposal = json }
-    }
-    func acceptProposal() {
-        guard let draft = layoutProposal, allowWindowsModes, controlling, !switchingMode,
-            sentLayout == layout.baseline, layout.working == layout.baseline, Self.validationError(draft) == nil
-        else {
-            layoutProposal = nil
-            return
-        }
-        layout.working = draft
-        reloadWorking()
-        apply()
     }
 }

@@ -5,7 +5,7 @@ import Foundation
 extension AppState {
     /// Starts or ends sharing as control starts and stops; called with every connection poll.
     func updateSharedPointer() {
-        let wanted = sharedPeerInput && controlling && connectionState == "connected" && !reverseRequested
+        let wanted = sharedPeerInput && controlling && connectionState == .connected
         if wanted, sharedTimer == nil {
             let onPeer = input.pointerOnPeer
             // Windows that does not take part says so here, and nothing starts.
@@ -53,7 +53,7 @@ extension AppState {
     }
 
     private func sharedTick() {
-        guard controlling, connectionState == "connected" else {
+        guard controlling, connectionState == .connected else {
             endSharedPointer()
             return
         }

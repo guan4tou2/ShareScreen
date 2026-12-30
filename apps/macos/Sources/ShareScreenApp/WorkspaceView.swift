@@ -2,7 +2,8 @@ import AppKit
 import Combine
 import SwiftUI
 
-enum WorkspaceTab: Hashable { case workspace, displays, devices, settings, advanced }
+/// Three tabs since 0.15: Home also lists the devices, Settings ends with the diagnostics.
+enum WorkspaceTab: Hashable { case workspace, displays, settings }
 
 /// Main window. The first tab answers, in order: is setup complete, which mode
 /// is in use, and how the screens are arranged. Daily settings and rarely used
@@ -13,6 +14,8 @@ struct WorkspaceView: View {
     @State private var tab = WorkspaceView.initialTab
     @State private var showPairing = false
     @State private var showDevices = false
+    /// Counts clicks on the status in the toolbar; each one scrolls Settings to Diagnostics.
+    @State private var revealDiagnostics = 0
     private let permissionTimer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -24,24 +27,35 @@ struct WorkspaceView: View {
                 Group {
                     switch tab {
                     case .workspace:
-                        ScrollView { workspace(presentation).padding(20) }
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: WorkspaceUI.sectionGap * 2) {
+                                workspace(presentation)
+                                DevicesTab(app: app, host: app.hostReceiver, pair: startPairing)
+                            }.padding(20)
+                        }
                     case .displays:
                         page(WorkspaceUI.displays, action: AnyView(Button("識別 Mac 螢幕") { identifyScreens() })) {
-                            if presentation.setupComplete && !app.receiverVisible && !app.reverseRequested
-                                && !app.textSession
-                            {
-                                SessionCard(
-                                    app: app, performNextStep: performNextStep, openArrangement: openArrangement)
-                            }
-                            ArrangementCard(app: app, openArrangement: openArrangement)
+                            ArrangementEditor(app: app)
                         }
-                    case .devices:
-                        ScrollView { DevicesTab(app: app, host: app.hostReceiver, pair: startPairing).padding(20) }
                     case .settings:
-                        page(WorkspaceUI.settings) { SettingsTab(app: app) }
-                    case .advanced:
-                        page(WorkspaceUI.diagnostics) {
-                            AdvancedTab(app: app, pairAnother: startPairing) { openWindow(id: "connection-status") }
+                        ScrollViewReader { proxy in
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: WorkspaceUI.sectionGap) {
+                                    PageTitle(WorkspaceUI.settings) { EmptyView() }
+                                    SettingsTab(app: app)
+                                    PageTitle(WorkspaceUI.diagnostics) { EmptyView() }
+                                        .padding(.top, WorkspaceUI.sectionGap).id("diagnostics")
+                                    AdvancedTab(app: app, pairAnother: startPairing) {
+                                        openWindow(id: "connection-status")
+                                    }
+                                }.padding(20)
+                            }
+                            .onChange(of: revealDiagnostics) { _ in
+                                withAnimation { proxy.scrollTo("diagnostics", anchor: .top) }
+                            }
+                            .onAppear {
+                                if revealDiagnostics > 0 { proxy.scrollTo("diagnostics", anchor: .top) }
+                            }
                         }
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -54,7 +68,24 @@ struct WorkspaceView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if !app.controlling { app.refreshPermissionsInBackground() }
         }
-        .onChange(of: app.pairingPhase) { phase in if phase == "complete" { showPairing = false } }
+        .onChange(of: app.pairingPhase) { phase in if phase == .complete { showPairing = false } }
+        .onChange(of: tab) { next in
+            // The canvas loads the other computer's screens when it opens.
+            if next == .displays && !app.controlling && app.videoPhase.isIdle { app.loadRemoteLayout() }
+        }
+        .onReceive(app.$requestedTab) { next in
+            guard let next else { return }
+            tab = next
+            app.requestedTab = nil
+        }
+        .alert(
+            item: Binding(
+                get: { app.alertMessage.map { AlertItem(msg: $0) } },
+                set: { app.alertMessage = $0?.msg }
+            )
+        ) { a in
+            Alert(title: Text("ShareScreen"), message: Text(a.msg))
+        }
     }
 
     /// A scrolling page with the shared title row.
@@ -76,12 +107,12 @@ struct WorkspaceView: View {
                 status: ReceiverHeader.label(host.phase),
                 tone: host.phase == "connected" ? .active : host.phase == "idle" ? .neutral : .busy,
                 stopLabel: host.phase == "idle" ? nil : WorkspaceUI.stopSharing, stop: { host.stop() }
-            ) { openWindow(id: "connection-status") }
+            ) { showDiagnostics() }
         } else {
             WorkspaceToolbar(
                 status: presentation.badge, tone: presentation.tone, stopLabel: app.remoteStopLabel,
                 stop: app.stopRemoteActivity
-            ) { openWindow(id: "connection-status") }
+            ) { showDiagnostics() }
         }
     }
 
@@ -95,7 +126,7 @@ struct WorkspaceView: View {
         let rtt = (snapshot?.rtt_age_ms ?? .max) <= 15_000 ? snapshot?.rtt_ms : nil
         return .controller(
             peerName: app.peerDisplayName, peerPlatform: app.peerPlatform, paired: !app.expectedFingerprint.isEmpty,
-            pairing: ["connecting", "waiting_approval"].contains(app.pairingPhase), connection: app.connectionState,
+            pairing: app.pairingPhase.isBusy, connection: app.connectionState,
             controlling: app.controlling, address: app.remoteAddress, rtt: rtt, peerLocked: app.peerLocked)
     }
 
@@ -105,49 +136,22 @@ struct WorkspaceView: View {
             return StageProgress.receiver(phase: app.hostReceiver.phase, paired: !app.hostReceiver.peers.isEmpty)
         }
         return StageProgress.controller(
-            paired: paired, connected: app.connectionState == "connected", controlling: app.controlling)
+            paired: paired, connected: app.connectionState == .connected, controlling: app.controlling)
     }
 
     @ViewBuilder private func workspace(_ presentation: WorkspacePresentation) -> some View {
         VStack(alignment: .leading, spacing: WorkspaceUI.sectionGap) {
             HStack(spacing: 16) {
                 Text(WorkspaceUI.home).font(.system(size: WorkspaceUI.fontTitle, weight: .semibold))
-                WorkspaceRoleSwitch(app: app, host: app.hostReceiver)
                 Spacer()
                 StageRow(stages: stages)
             }
-            ConnectionDiagram(model: connectionModel)
-            if !app.receiverVisible, let update = app.peerUpdate, let message = update.message {
-                DashboardCard {
-                    Label("Windows 可以更新", systemImage: "arrow.down.circle").font(.headline)
-                    Text(message).fixedSize(horizontal: false, vertical: true)
-                    if update.phase == "sending" {
-                        ProgressView(value: Double(update.done), total: Double(max(update.size, 1)))
-                            .accessibilityLabel("傳送更新到 Windows")
-                    }
-                }
-            }
+            ConnectionDiagram(
+                model: connectionModel, quality: app.receiverVisible ? nil : app.liveQuality,
+                openDetails: { openWindow(id: "connection-status") })
+            StandbyBanner(app: app, host: app.hostReceiver)
             if app.receiverVisible {
                 ReceiverCard(app: app, host: app.hostReceiver)
-            } else if app.reverseRequested {
-                DashboardCard {
-                    Label(app.connectionMessage, systemImage: "keyboard").font(.headline)
-                    Hint("Windows 端可在控制視窗按 F8 使用右側邊界，或按一下開始控制。按 Esc 或切換視窗會暫停；Mac 按 Ctrl＋Option＋Escape 可立即結束。")
-                    Hint("本次只控制主螢幕，不傳送畫面與剪貼簿。")
-                    HStack {
-                        Button("結束控制") { app.disconnect() }
-                        Button("切回本機主控") { app.connect() }
-                    }
-                }
-            } else if app.textSession {
-                DashboardCard {
-                    Label("本機 ↔ 對方，僅剪貼簿", systemImage: "doc.on.clipboard").font(.headline)
-                    Toggle("與對方共用剪貼簿", isOn: $app.clipboardSync)
-                        .onChange(of: app.clipboardSync) { _ in app.updateClipboardSync() }
-                    Hint(app.clipboardSync ? "文字上限 256 KiB，PNG 圖片 4 MiB。可在設定傳送檔案。" : "已暫停同步，連線仍保留。")
-                    Hint("本次連線無法控制鍵鼠或傳送畫面。若要恢復，請中斷後到「\(WorkspaceUI.diagnostics)」頁關閉「下次只連線共用剪貼簿」。")
-                    Button("中斷連線") { app.disconnect() }
-                }
             } else {
                 if let issue = app.workspaceIssue {
                     IssueBanner(issue: issue) { perform(issue) }
@@ -155,10 +159,13 @@ struct WorkspaceView: View {
                 if (!presentation.setupComplete || showPairing || showDevices) && !Self.previewSession {
                     SetupCard(
                         app: app, presentation: presentation, showPairing: $showPairing, showDevices: $showDevices,
-                        performNextStep: performNextStep, openSettings: { tab = .advanced })
+                        performNextStep: performNextStep, openSettings: { tab = .settings })
                 }
                 if presentation.setupComplete || Self.previewSession {
                     SessionCard(app: app, performNextStep: performNextStep, openArrangement: openArrangement)
+                }
+                if app.connectionState == .connected && app.clipboardSync {
+                    DashboardCard { FileTransferView(app: app) }
                 }
                 if presentation.setupComplete || Self.previewSession {
                     ArrangementCard(app: app, openArrangement: openArrangement)
@@ -171,10 +178,8 @@ struct WorkspaceView: View {
     private static var initialTab: WorkspaceTab {
         #if DEBUG
             switch ProcessInfo.processInfo.environment["SHARESCREEN_UI_TAB"] {
-            case "devices": return .devices
-            case "displays": return .displays
-            case "settings": return .settings
-            case "advanced": return .advanced
+            case "displays", "arrange": return .displays
+            case "settings", "advanced": return .settings
             default: return .workspace
             }
         #else
@@ -199,7 +204,7 @@ struct WorkspaceView: View {
     private func performNextStep() {
         switch app.setupReadiness.step {
         case .pair: startPairing()
-        case .connect: app.connect()
+        case .connect: app.connectAndControl()
         case .arrange: openArrangement()
         case .permission: app.openPermissionSettings()
         case .ready: app.startControl()
@@ -208,17 +213,20 @@ struct WorkspaceView: View {
         }
     }
 
-    private func openArrangement() {
-        if !app.controlling && ["off", "error"].contains(app.videoPhase) { app.loadRemoteLayout() }
-        openWindow(id: "arrange")
+    private func openArrangement() { tab = .displays }
+
+    /// The status in the toolbar opens the diagnostics in Settings, not a second window.
+    private func showDiagnostics() {
+        tab = .settings
+        revealDiagnostics += 1
     }
 
     private func perform(_ issue: WorkspaceIssue) {
         switch issue.action {
         case .retryConnection: app.connect()
         case .retryExtension: app.startMacMode()
-        case .reviewPairing: tab = .advanced
-        case .checkUpdates: ReleaseCheck.start()
+        case .reviewPairing: tab = .settings
+        case .checkUpdates: ReleasePage.open()
         }
     }
 }

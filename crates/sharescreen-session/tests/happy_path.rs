@@ -107,70 +107,35 @@ async fn happy_path_handshake_and_input() {
     cleanup(&[&mac, &win]);
 }
 
+/// A 0.14 controller may still invite this receiver to its two-way desk. 0.15 answers that the
+/// desk closed and keeps the connection; input keeps flowing.
 #[tokio::test]
-async fn desk_round_trip_preserves_forward_channel() {
+async fn an_old_desk_invitation_is_closed_and_the_connection_stays() {
     use sharescreen_protocol::ControlMsg;
-    use sharescreen_session::ffi::{ss_desk_command, ss_desk_read};
-    use std::ffi::CString;
     let mac = setup_identity("mac-desk");
     let win = setup_identity("win-desk");
     trust_peer(&win, &mac);
     trust_peer(&mac, &win);
     let monitors = default_monitors();
     let backend = Arc::new(RecorderBackend::new(monitors.clone()));
-    let mut limits = default_limits();
-    let sequence = [
-        [6, 0, 0],
-        [5, 0, 25],
-        [1, -15, 4],
-        [3, 65, 1],
-        [3, 65, 0],
-        [0, 0, 0],
-    ];
-    let (ready, mut rx) = tokio::sync::mpsc::channel(1);
-    limits.open_desk = Some(Arc::new(move |weak, epoch, strips| {
-        assert_eq!(strips[0][4..], [0, 0, 100]);
-        let s = weak.upgrade().unwrap();
-        for data in sequence {
-            s.try_enqueue(ControlMsg::DeskEvent { epoch, data })
-                .unwrap()
-        }
-        ready.try_send((s, epoch)).unwrap();
-    }));
     let (addr, shutdown, server) =
-        start_server(reload(&win), monitors, backend.clone(), limits).await;
+        start_server(reload(&win), monitors, backend.clone(), default_limits()).await;
     let session = connect_client(&mac, &win.fp_hex, &addr, default_limits()).unwrap();
     wait_state(&session, "connected", Duration::from_secs(5))
         .await
         .unwrap();
-    let handle = Arc::as_ptr(&session).cast_mut();
-    let call = |action, value: serde_json::Value| {
-        let text = CString::new(value.to_string()).unwrap();
-        assert_eq!(unsafe { ss_desk_command(handle, action, text.as_ptr()) }, 1);
-    };
-    call(1, json!([[ID1, 0, 0, 100]]));
-    let (peer, epoch) = tokio::time::timeout(Duration::from_secs(3), rx.recv())
-        .await
-        .unwrap()
+    session
+        .try_enqueue(ControlMsg::DeskGrant {
+            epoch: 1,
+            edges: vec![(ID1.into(), 0, 0, 100)],
+        })
         .unwrap();
-    let mut received = Vec::<[i32; 3]>::new();
-    let mut batch = [[0; 3]; 256];
-    assert_eq!(
-        unsafe { ss_desk_read(handle, batch.as_mut_ptr().cast(), 767) },
-        -1
-    );
-    for _ in 0..150 {
-        let count = unsafe { ss_desk_read(handle, batch.as_mut_ptr().cast(), 768) };
-        assert!((0..=256).contains(&count));
-        received.extend_from_slice(&batch[..count as usize]);
-        if received.len() >= sequence.len() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert_eq!(received, sequence);
-    call(2, json!([ID1, 50, 75]));
-    call(0, json!(null));
+    session
+        .try_enqueue(ControlMsg::DeskPause {
+            epoch: 1,
+            landing: None,
+        })
+        .unwrap();
     send_json(
         &session,
         json!({"kind":"move","monitor":ID1,"x":640,"y":360}),
@@ -184,8 +149,9 @@ async fn desk_round_trip_preserves_forward_channel() {
         )
         .await
     );
-    assert!(!peer.desk.active(epoch));
-    assert_eq!(peer.desk.take_pause(epoch), Some(Some([50, 75])));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let status: serde_json::Value = serde_json::from_str(&session.status_json()).unwrap();
+    assert_eq!(status["state"], json!("connected"));
     session.teardown(Phase::Disconnected { reason: None });
     shutdown.send(true).unwrap();
     server.await.unwrap().unwrap();

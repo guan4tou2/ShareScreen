@@ -11,6 +11,9 @@ struct InputOptions: Codable, Equatable {
     var invert = false, accelerate = false, swap = false
     // Optional for profiles written before the shared mode was introduced.
     var sharedControl: Bool?
+    /// What a computer paired from 0.15 on starts with: both ⌘C and Control-C copy on Windows.
+    /// Saved settings keep what they had.
+    static let newDevice = InputOptions(sharedControl: true)
     var modifierMode: WindowsModifierMode {
         sharedControl == true ? .shared : (swap ? .swapped : .standard)
     }
@@ -90,9 +93,21 @@ extension AppState {
         DeviceProfile(
             name: String(peerDisplayName.prefix(64)), address: remoteAddress, shortcut: inputMethodShortcut.rawValue,
             mode: preferredMode, pointer: pointerGain, scroll: scrollGain, options: inputOptions,
-            stream: streamProfile.normalized, clipboard: clipboardSync, only: clipboardOnly, layout: nil,
+            stream: streamProfile.normalized, clipboard: clipboardSync, only: false, layout: nil,
             receiver: receiverStableID, bindings: displayBindings, names: baselineDisplayNames,
             workspaceAccess: rememberWorkspaceAccess ? true : nil)
+    }
+    /// Another paired device, also while connected: the current session ends the usual way
+    /// (input released, extended desktop stopped), then the new device connects and control
+    /// starts as with "連線並控制".
+    func switchDevice(_ id: String) {
+        guard id != expectedFingerprint, deviceProfiles[id] != nil, !receiverVisible,
+            layout.working == layout.baseline, !pairingPhase.isBusy
+        else { return }
+        let reconnect = connectionState != .disconnected
+        if reconnect { disconnect() }
+        selectProfile(id)
+        if reconnect { connectAndControl() }
     }
     func selectProfile(_ id: String, pairedNow: Bool = false) {
         guard id.count == 64, id != expectedFingerprint else { return }
@@ -113,11 +128,10 @@ extension AppState {
         let tuning = InputTuning(pointer: saved?.pointer, scroll: saved?.scroll)
         pointerGain = tuning.pointer
         scrollGain = tuning.scroll
-        restoreInput(saved?.options ?? InputOptions())
+        restoreInput(saved?.options ?? InputOptions.newDevice)
         inputMethodShortcut = InputMethodShortcut(rawValue: saved?.shortcut ?? "") ?? .shift
         streamProfile = saved?.stream.normalized ?? StreamProfile()
         clipboardSync = saved?.clipboard ?? false
-        clipboardOnly = saved?.only ?? false
         rememberWorkspaceAccess = saved?.workspaceAccess ?? false
         preferredMode = saved?.mode ?? "windows"
         receiverMonitor = ""
@@ -146,21 +160,26 @@ struct DevicesTab: View {
             PageTitle(WorkspaceUI.devices) {
                 HStack {
                     Button(WorkspaceUI.showCode) {
+                        // Standby pauses while this Mac shows a code and resumes afterwards.
+                        if host.standby { host.stop() }
                         host.prepare(app)
                         host.begin(app, pair: true)
-                    }.disabled(!available || host.phase != "idle")
+                    }.disabled(!available || !host.free)
                     Button(WorkspaceUI.enterCode, action: pair).buttonStyle(.borderedProminent)
-                        .disabled(!available || host.phase != "idle")
+                        .disabled(!available || !host.free)
                 }
             }
-            Hint("任一台電腦都可以顯示配對碼，在另一台輸入。配對後兩台互相信任，連線時再選擇由哪一台控制。")
+            Hint("在一台顯示配對碼，另一台輸入").help("任一台電腦都可以顯示配對碼，在另一台輸入。配對後兩台互相信任，連線時再選擇由哪一台控制。")
             if host.phase == "offering" {
                 GroupBox {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text("這台 Mac 的配對碼").font(.headline)
                             Spacer()
-                            Button(WorkspaceUI.cancelPairing) { host.stop() }
+                            Button(WorkspaceUI.cancelPairing) {
+                                host.stop()
+                                app.resumeStandby()
+                            }
                         }
                         Text("本機位址  " + host.address).textSelection(.enabled)
                         PairingCodeView(host: host)
@@ -171,7 +190,11 @@ struct DevicesTab: View {
                 Hint(host.message)
             }
             Text("已配對的電腦").font(.headline)
-            if !available { Hint("請先停止共享、中斷連線並套用或取消排列，再配對或切換裝置。") }
+            if !switchable {
+                Hint("請先套用或取消排列，並結束這台 Mac 正在接受的控制，再切換裝置。")
+            } else if !available {
+                Hint("配對前請先中斷連線；切換裝置會自動中斷目前的連線。")
+            }
             if ids.isEmpty { Hint("還沒有配對裝置。按「顯示配對碼」或「輸入對方的配對碼」開始。") }
             ForEach(ids, id: \.self) { id in
                 let current = id == app.expectedFingerprint
@@ -188,16 +211,18 @@ struct DevicesTab: View {
                             if current {
                                 Text("使用中").foregroundStyle(Color.accentColor)
                             } else {
-                                Button("選取") { app.selectProfile(id) }.disabled(!available)
+                                Button(app.connectionState == .disconnected ? "選取" : "切換並連線") {
+                                    app.switchDevice(id)
+                                }.disabled(!switchable)
                             }
                             Button(WorkspaceUI.removeDevice, role: .destructive) { forgetting = id }
-                                .disabled(host.phase != "idle")
+                                .disabled(!host.free)
                                 .accessibilityLabel(WorkspaceUI.removeDevice + " " + name(profile, id))
                         }.padding(8)
                     }
                 }
             }
-            Hint("每次連線一台。選取後回首頁連線，將以配對身分檢查對方。")
+            Hint("每次連線一台").help("每次連線一台。選取後回首頁連線，將以配對身分檢查對方。")
         }
         .confirmationDialog(
             "移除這台電腦？", isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
@@ -216,11 +241,16 @@ struct DevicesTab: View {
         profile.name.isEmpty ? "電腦 " + String(id.prefix(8)) : profile.name
     }
     private func details(_ profile: DeviceProfile) -> String {
-        (profile.address.isEmpty ? "位址由自動尋找決定" : profile.address) + "，" + profile.stream.label
+        (profile.address.isEmpty ? "位址由自動尋找決定" : profile.address) + "，" + profile.stream.choiceLabel
+    }
+    /// Switching disconnects first, so only an unsaved arrangement, this Mac being controlled
+    /// or pairing in progress hold it back.
+    private var switchable: Bool {
+        !app.receiverVisible && app.layout.working == app.layout.baseline && !app.pairingPhase.isBusy
     }
     private var available: Bool {
-        !app.receiverVisible && app.connectionState == "disconnected" && app.layout.working == app.layout.baseline
-            && app.pairingPhase != "waiting"
+        !app.receiverVisible && app.connectionState == .disconnected && app.layout.working == app.layout.baseline
+            && !app.pairingPhase.isBusy
     }
     private var ids: [String] {
         Set(Array(app.deviceProfiles.keys) + [app.expectedFingerprint]).filter { $0.count == 64 }.sorted()
@@ -265,5 +295,36 @@ extension LinkCandidate {
         let reachable = usable.filter { local.likelyReachable($0.address) }
         let rest = usable.filter { !local.likelyReachable($0.address) }
         return cableFirst + reachable + rest + (cableFirst.isEmpty ? failedPath : [])
+    }
+}
+
+extension LinkCandidate {
+    /// A cable path: wired adapters, or an IPv4 link-local address (direct USB4/Thunderbolt link).
+    var wired: Bool { priority == 0 || address.hasPrefix("169.254.") }
+    /// One reconnection round races each distinct address once, in list order, up to 8.
+    static func raceRound(_ candidates: [Self]) -> [Self] {
+        var seen = Set<String>()
+        return Array(candidates.filter { seen.insert($0.address).inserted }.prefix(8))
+    }
+    /// The list after a round: the first entry of each raced address is used up; repeats stay
+    /// for later rounds.
+    static func afterRound(_ candidates: [Self], raced: [Self]) -> [Self] {
+        var left = Set(raced.map(\.address))
+        return candidates.filter { !left.contains($0.address) || left.remove($0.address) == nil }
+    }
+    /// The JSON `ss_link_race_start` reads.
+    static func raceJSON(_ round: [Self]) -> String {
+        let items = round.map { ["address": $0.address, "wired": $0.wired] as [String: Any] }
+        guard let data = try? JSONSerialization.data(withJSONObject: items) else { return "[]" }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+extension AppState {
+    /// The name a peer reported in Hello, used only while this device has no name yet: a name the
+    /// person typed or one from discovery and pairing stays.
+    static func adoptedName(current: String, reported: String?) -> String? {
+        guard current.isEmpty, let reported, !reported.isEmpty else { return nil }
+        return String(reported.prefix(64))
     }
 }

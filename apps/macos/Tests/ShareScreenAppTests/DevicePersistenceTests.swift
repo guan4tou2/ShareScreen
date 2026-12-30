@@ -12,7 +12,7 @@ final class DevicePersistenceTests: XCTestCase {
     }
     func testReenumeratedMonitorsKeepPhysicalPositionsAfterRestart() throws {
         let app = RemoteLayoutTests().makeState()
-        app.connectionState = "connected"
+        app.connectionState = .connected
         app.remoteMonitors = [monitor("old-lat", "panel", true), monitor("old-dell", "edid-dell", false)]
         app.loadRemoteLayout()
         app.apply()
@@ -21,7 +21,7 @@ final class DevicePersistenceTests: XCTestCase {
         // Set deterministic local inventory so this test never needs a real desktop.
         restored.blocks = original
         restored.layout = app.layout
-        restored.connectionState = "connected"
+        restored.connectionState = .connected
         restored.remoteMonitors = [monitor("new-dell", "edid-dell", false), monitor("new-lat", "panel", true)]
         restored.loadRemoteLayout()
         XCTAssertEqual(restored.blocks.map(\.id), ["mac", "new-lat", "new-dell"])
@@ -29,10 +29,11 @@ final class DevicePersistenceTests: XCTestCase {
         XCTAssertEqual(restored.blocks[2].x, original[2].x)
         XCTAssertTrue(restored.blocks[2].dell)
         XCTAssertFalse(restored.blocks[1].dell)
+        XCTAssertTrue(restored.remoteLayoutRestored, "every screen matched its saved place")
     }
     func testNewPhysicalDisplayDoesNotInheritReusedGDIPosition() {
         let app = RemoteLayoutTests().makeState()
-        app.connectionState = "connected"
+        app.connectionState = .connected
         app.remoteMonitors = [monitor("lat", "panel", true), monitor("dell", "old-edid", false)]
         app.loadRemoteLayout()
         // Put the known old Dell at another valid location, then reuse its GDI id.
@@ -43,6 +44,7 @@ final class DevicePersistenceTests: XCTestCase {
         app.loadRemoteLayout()
         XCTAssertEqual(app.blocks[2].x, 200)
         XCTAssertNotEqual(app.blocks[2].x, original[2].x)
+        XCTAssertFalse(app.remoteLayoutRestored, "a new screen needs the person to place it")
     }
     func testConnectionOnlySettingsDoNotReportCorruptArrangement() throws {
         let store = ConfigStore(directory: NSTemporaryDirectory() + UUID().uuidString)
@@ -74,6 +76,6 @@ final class DevicePersistenceTests: XCTestCase {
         app.chooseDiscovered(found!)
         XCTAssertEqual(app.remoteAddress, "192.168.1.20:53001")
         XCTAssertEqual(app.expectedFingerprint, "verified")
-        XCTAssertEqual(app.connectionState, "disconnected")
+        XCTAssertEqual(app.connectionState, .disconnected)
     }
 }

@@ -10,7 +10,7 @@ extension AppState {
     /// `activate`: the person started control here, so ShareScreen comes to the front. Restarts
     /// after a mode change pass false: the person may be working on the other computer.
     func startControl(activate: Bool = true) {
-        guard !clipboardOnly, sessionRoles?.send_input != false else { return }
+        guard sessionRoles?.send_input != false else { return }
         guard !peerLocked else {
             connectionMessage = "\(peerName)已鎖定，解鎖後才能控制"
             return
@@ -18,8 +18,8 @@ extension AppState {
         resumeAvailable = false
         resumeAfterDrop = false
         refreshPermissions()
-        guard connectionState == "connected", !remoteMonitors.isEmpty, layout.working == layout.baseline,
-            ["off", "error", "active"].contains(videoPhase)
+        guard connectionState == .connected, !remoteMonitors.isEmpty, layout.working == layout.baseline,
+            videoPhase.isSettled
         else {
             connectionMessage = "請先完成連線，載入真實螢幕並套用排列"
             return
@@ -29,6 +29,7 @@ extension AppState {
         input.options = inputOptions
         input.crossingSettings = edgeCrossing
         input.setTuning(InputTuning(pointer: pointerGain, scroll: scrollGain))
+        input.sharedGain = sharedMouseGain
         controlGeneration &+= 1
         let generation = controlGeneration
         input.onStop = { [weak self] reason, disposition in
@@ -37,9 +38,15 @@ extension AppState {
         }
         input.onRecovery = { [weak self] reason in self?.connectionMessage = reason }
         input.onNotice = { [weak self] message in self?.connectionMessage = message }
+        input.onFilePaste = { [weak self] onWindows in self?.beginFilePaste(onWindows: onWindows) ?? false }
         input.onPointerLock = { [weak self] locked, remote in
             guard let self else { return }
             self.connectionMessage = Self.pointerLockMessage(locked: locked, remote: remote, peer: self.peerName)
+            self.notify(.pointerLock(locked: locked, remote: remote))
+        }
+        input.onReturnToMac = { [weak self] point in
+            guard let self, self.statusHints else { return }
+            self.ripple.play(at: point)
         }
         input.onOwnership = { [weak self] remote in
             self?.remoteOwnership = remote
@@ -57,13 +64,13 @@ extension AppState {
             if physical.isEmpty, let local = blocks.first(where: { !remoteMonitors.map(\.id).contains($0.id) }) {
                 native[local.id] = CGDisplayBounds(CGMainDisplayID())
             }
-            if videoPhase == "active" { native[receiverMonitor] = displayStream.bounds }
-            let windows = videoPhase == "active" ? remoteMonitors.filter { $0.id != receiverMonitor } : remoteMonitors
+            if videoPhase == .active { native[receiverMonitor] = displayStream.bounds }
+            let windows = videoPhase == .active ? remoteMonitors.filter { $0.id != receiverMonitor } : remoteMonitors
             try input.start(
                 layout: layout.baseline, blocks: blocks, monitors: windows, nativeSurfaces: native,
                 primaryID: primary?.id,
                 physicalDisplays: Dictionary(uniqueKeysWithValues: physical.map { ($0.block.id, $0.displayID) }),
-                virtualDisplayID: videoPhase == "active" ? displayStream.displayID : 0)
+                virtualDisplayID: videoPhase == .active ? displayStream.displayID : 0)
             controlling = true
             if rememberWorkspaceAccess && !allowWindowsModes { setWorkspaceAccess(true) }
             // Control pauses whenever another Mac app is frontmost while the pointer is on the
@@ -77,7 +84,14 @@ extension AppState {
         }
     }
 
+    /// Shows a status notice unless the person switched them off.
+    func notify(_ event: HUDEvent) {
+        // Unit tests never put panels on the screen.
+        guard statusHints, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        hud.show(event)
+    }
     func handleInputStop(reason: String, disposition: InputStopDisposition) {
+        if let event = HUDEvent.forStop(reason: reason) { notify(event) }
         setWorkspaceAccess(false)
         controlling = false
         remoteOwnership = false
@@ -129,7 +143,8 @@ extension AppState {
         if !preservingMode { setWorkspaceAccess(false) }
         controlGeneration &+= 1
         input.stop()
-        if controlling && connectionState == "connected" {
+        if pendingPaste != nil { cancelPaste() }
+        if controlling && connectionState == .connected {
             connectionMessage = "鍵鼠控制已停止；Mac 已恢復本機操作"
         }
         controlling = false
@@ -139,11 +154,7 @@ extension AppState {
 
 extension AppState {
     func clearWorkspaceAccess() {
-        sentLayout = nil
-        layoutProposal = nil
         allowWindowsModes = false
-        windowsDeskRequest = false
-        resumeDeskForPeer = nil
         modePointer = nil
     }
     /// Saves the choice for this device and applies it now when control is running.
@@ -162,12 +173,12 @@ extension AppState {
             clearWorkspaceAccess()
             return
         }
-        guard controlling, connectionState == "connected", !switchingMode, macModeTargetReady, screenCaptureGranted,
+        guard controlling, connectionState == .connected, !switchingMode, macModeTargetReady, screenCaptureGranted,
             routeFingerprint == expectedFingerprint, !expectedFingerprint.isEmpty, sessionRoles?.send_video == true
         else { return }
         allowWindowsModes = session.deskCommand(3)
+        // The receiver shows this arrangement read-only; only this Mac edits it.
         if allowWindowsModes, layout.working == layout.baseline {
-            layoutRevision = UInt32.random(in: 1...UInt32.max)
             var copy = blocks
             for i in copy.indices {
                 let b = blocks[i]
@@ -175,63 +186,45 @@ extension AppState {
                     id: "panel-\(i)", name: String(displayName(for: b).prefix(48)), x: b.x, y: b.y, width: b.width,
                     height: b.height, ppi: b.ppi, dell: b.dell)
             }
-            if let data = try? JSONEncoder().encode(Arrangement(blocks: copy)),
-                session.deskCommand(5, [layoutRevision, String(decoding: data, as: UTF8.self)])
-            {
-                sentLayout = layout.baseline
+            if let data = try? JSONEncoder().encode(Arrangement(blocks: copy)) {
+                _ = session.deskCommand(5, [UInt32.random(in: 1...UInt32.max), String(decoding: data, as: UTF8.self)])
             }
         }
     }
     func handleWorkspaceRequest(_ action: Int) {
-        guard (allowWindowsModes || action == 3), controlling, !switchingMode, routeFingerprint == expectedFingerprint,
+        guard allowWindowsModes, controlling, !switchingMode, routeFingerprint == expectedFingerprint,
             !expectedFingerprint.isEmpty,
-            connectionState == "connected"
+            connectionState == .connected
         else { return }
         switch action {
-        case 1 where videoPhase == "active": chooseWindowsMode()
-        case 2 where videoPhase != "active" && macModeTargetReady && screenCaptureGranted && accessibilityGranted:
+        case 1 where videoPhase == .active: chooseWindowsMode()
+        case 2 where videoPhase != .active && macModeTargetReady && screenCaptureGranted && accessibilityGranted:
             startMacMode()
-        case 3 where deskStatus == nil: windowsDeskRequest = true
         default: break
         }
     }
-    func enableDesk() {
-        windowsDeskRequest = false
-        input.startDesk(session) { [weak self] in self?.deskStatus = $0 }
-    }
     func rememberModePointer() {
         modePointer = nil
-        resumeDeskForPeer = nil
         guard controlling, let peer = routeFingerprint else { return }
         modePointer = input.capturePointer(peer: peer, layout: layout.baseline)
-        if input.deskGranted { resumeDeskForPeer = peer }
     }
     func restoreModePointer() {
-        defer {
-            modePointer = nil
-            resumeDeskForPeer = nil
-        }
+        defer { modePointer = nil }
         guard controlling, let peer = routeFingerprint else { return }
         if let saved = modePointer, saved.peer == peer, saved.layout == layout.baseline {
             input.restorePointer(saved)
         }
-        if resumeDeskForPeer == peer { enableDesk() }
     }
 }
 
 extension AppState {
     /// Label for the header stop button, or nil when nothing remote is active.
     var remoteStopLabel: String? {
-        if reverseRequested && connectionState == "connected" { return "結束對方控制" }
         if controlling { return "停止控制" }
         return nil
     }
     /// Same outcome as Ctrl＋Option＋Escape: release input and return control locally.
     func stopRemoteActivity() {
-        if reverseRequested {
-            disconnect()
-        } else if controlling {
-            stopControl()
-        }
+        if controlling { stopControl() }
     }
 }

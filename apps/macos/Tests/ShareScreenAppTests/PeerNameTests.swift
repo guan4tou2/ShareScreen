@@ -39,13 +39,15 @@ final class MacExtensionTests: XCTestCase {
         XCTAssertEqual(WindowsViewer.Presentation.forController(platform: nil), .window)
     }
     func testAMacReceiverIsOfferedOnlyWhatItDecodes() {
-        let release = StreamProfile.release
+        // What a Mac receiver declares (host.rs Frames): JPEG and 1080p30 low-latency H.264.
+        let mac = PeerVideoCapabilities(
+            codecs: ["jpeg", "h264_inter"], max_width: 1920, max_height: 1080, max_fps: 30, color_ranges: ["studio"])
         let wanted = StreamProfile(height: 2160, fps: 60, hevc: true, adaptive: true, inter: nil)
-        XCTAssertEqual(wanted.candidates(peer: release, platform: "macos"), [StreamProfile.macReceiver])
+        XCTAssertEqual(wanted.candidates(receiver: mac), [StreamProfile.macReceiver])
         XCTAssertEqual(StreamProfile.macReceiver.width, 1920)
         XCTAssertEqual(StreamProfile.macReceiver.inter, true)
         XCTAssertFalse(StreamProfile.macReceiver.hevc)
-        XCTAssertEqual(wanted.candidates(peer: "0.0.1", platform: "macos"), [])
-        XCTAssertEqual(wanted.candidates(peer: release, platform: "windows").first?.hevc, true)
+        XCTAssertEqual(wanted.candidates(receiver: PeerVideoCapabilities(codecs: ["jpeg"])), [])
+        XCTAssertEqual(wanted.candidates(receiver: QualityTests.windows).first?.hevc, true)
     }
 }

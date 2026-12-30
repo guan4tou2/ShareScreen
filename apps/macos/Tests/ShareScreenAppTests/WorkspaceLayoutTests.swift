@@ -12,7 +12,7 @@ final class WorkspaceLayoutTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         let app = AppState(store: ConfigStore(directory: dir.path), demoProvider: { "{}" })
         app.peerAppVersion = "0.14.7-dev"
-        app.connectionState = "connected"
+        app.connectionState = .connected
         app.expectedFingerprint = String(repeating: "a", count: 64)
         app.videoSupported = true
         app.sessionRoles = SessionRoles(
@@ -24,10 +24,8 @@ final class WorkspaceLayoutTests: XCTestCase {
             RemoteMonitor(id: "test", name: "外接顯示器", x: 0, y: 0, width: 1920, height: 1080, scale: 100)
         ]
         app.receiverMonitor = "test"
-        for phase in ["off", "preparing", "active", "error"] {
+        for phase in [VideoPhase.off, .preparing, .active, .error] {
             app.videoPhase = phase
-            app.windowsDeskRequest = phase == "off"
-            app.deskStatus = phase == "active" ? "雙向鍵鼠已就緒，從 Windows 藍邊進入" : nil
             for width: CGFloat in [570, 900] {
                 let card = SessionCard(app: app, performNextStep: {}, openArrangement: {})
                 let view = NSHostingView(rootView: card.frame(width: width))
@@ -67,11 +65,11 @@ extension WorkspaceLayoutTests {
         let app = AppState(store: ConfigStore(directory: dir.path), demoProvider: { "{}" })
         let models: [ConnectionModel] = [
             .controller(
-                peerName: "", peerPlatform: nil, paired: false, pairing: false, connection: "disconnected",
+                peerName: "", peerPlatform: nil, paired: false, pairing: false, connection: .disconnected,
                 controlling: false, address: "", rtt: nil),
             .controller(
                 peerName: "辦公室 Windows 桌機", peerPlatform: "windows", paired: true, pairing: false,
-                connection: "connected", controlling: true, address: "169.254.27.166", rtt: 0.8),
+                connection: .connected, controlling: true, address: "169.254.27.166", rtt: 0.8),
             .receiver(phase: "waiting", requester: "", code: "481207"),
         ]
         for receiving in [false, true] {
@@ -83,7 +81,7 @@ extension WorkspaceLayoutTests {
                         VStack(spacing: 16) {
                             WorkspaceToolbar(status: "已連線", tone: .ready, stopLabel: "停止控制", stop: {}, openStatus: {})
                             HStack {
-                                WorkspaceRoleSwitch(app: app, host: app.hostReceiver)
+                                StandbyBanner(app: app, host: app.hostReceiver)
                                 Spacer()
                                 StageRow(
                                     stages: StageProgress.controller(paired: true, connected: true, controlling: false))

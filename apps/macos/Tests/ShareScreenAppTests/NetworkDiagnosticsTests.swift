@@ -62,7 +62,7 @@ final class NetworkDiagnosticsTests: XCTestCase {
         app.updateConnection(
             SessionSnapshot(state: "connected", error: nil, peer_fingerprint: "other-trusted", monitors: [])
                 .fromSameRelease)
-        XCTAssertEqual(app.connectionState, "disconnected")
+        XCTAssertEqual(app.connectionState, .disconnected)
         XCTAssertTrue(app.connectionMessage.contains("身分不同"))
         app.disconnect()
         XCTAssertNil(app.networkSnapshot)
@@ -83,11 +83,11 @@ final class NetworkDiagnosticsTests: XCTestCase {
         app.updateConnection(
             SessionSnapshot(
                 state: "error", error: "heartbeat-timeout", peer_fingerprint: "paired", monitors: [], network: network))
-        XCTAssertEqual(app.connectionState, "reconnecting")
+        XCTAssertEqual(app.connectionState, .reconnecting)
         XCTAssertFalse(app.controlling)
-        XCTAssertEqual(app.videoPhase, "off")
+        XCTAssertEqual(app.videoPhase, .off)
         app.disconnect()
-        XCTAssertEqual(app.connectionState, "disconnected")
+        XCTAssertEqual(app.connectionState, .disconnected)
         XCTAssertNil(app.networkSnapshot)
         XCTAssertTrue(app.linkMessage.contains("取消"))
     }

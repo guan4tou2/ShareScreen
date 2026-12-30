@@ -147,7 +147,12 @@ async fn connect_flow(
         public_id: inner.fingerprint_hex.clone(),
         app_version: env!("SHARESCREEN_APP_VERSION").to_string(),
         platform: Some(sharescreen_protocol::frames::local_platform().into()),
-        features: vec![sharescreen_protocol::frames::FEATURE_AGENT_LOCKED.into()],
+        display_name: crate::peer_names::local(),
+        features: vec![
+            sharescreen_protocol::frames::FEATURE_AGENT_LOCKED.into(),
+            sharescreen_protocol::frames::FEATURE_LARGE_FILES.into(),
+            sharescreen_protocol::frames::FEATURE_FILE_PASTE.into(),
+        ],
     })?;
     framing::write_all_with_timeout(&mut tls, &hello, inner.limits.write_timeout)
         .await
@@ -182,12 +187,29 @@ async fn connect_flow(
                 app_version,
                 roles,
                 platform,
+                display_name,
+                features,
                 ..
             } if !got_hello => {
+                inner.peer_large_files.store(
+                    features
+                        .iter()
+                        .any(|f| f == sharescreen_protocol::frames::FEATURE_LARGE_FILES),
+                    std::sync::atomic::Ordering::SeqCst,
+                );
+                inner.peer_file_paste.store(
+                    features
+                        .iter()
+                        .any(|f| f == sharescreen_protocol::frames::FEATURE_FILE_PASTE),
+                    std::sync::atomic::Ordering::SeqCst,
+                );
                 *inner.peer_app_version.write().unwrap() =
                     Some(app_version.chars().take(40).collect());
                 *inner.peer_platform.write().unwrap() =
                     sharescreen_protocol::frames::known_platform(platform.as_deref());
+                *inner.peer_display_name.write().unwrap() = display_name
+                    .as_deref()
+                    .and_then(sharescreen_protocol::frames::display_name);
                 if public_id != peer_fp {
                     return Err(Error::Trust("hello-fingerprint-mismatch".into()));
                 }
@@ -230,6 +252,14 @@ async fn connect_flow(
                 inner
                     .peer_video
                     .store(resolved.send_video, std::sync::atomic::Ordering::SeqCst);
+                *inner.peer_video_caps.write().unwrap() = resolved.send_video.then(|| {
+                    caps.video.clone().unwrap_or_else(|| {
+                        sharescreen_protocol::VideoCapabilities::legacy(
+                            crate::video::same_release(inner),
+                            inner.peer_jpeg.load(std::sync::atomic::Ordering::SeqCst),
+                        )
+                    })
+                });
                 inner
                     .clipboard
                     .peer_supported
@@ -237,7 +267,6 @@ async fn connect_flow(
                 if caps.network.as_ref().is_some_and(|n| !n.valid()) {
                     return Err(Error::Protocol("invalid-network-inventory".into()));
                 }
-                inner.update.set_peer(&caps.build, caps.update_receiver);
                 inner
                     .shared
                     .peer_supported
@@ -266,7 +295,6 @@ async fn connect_flow(
     }
     let (read, write) = tokio::io::split(tls);
     pipeline::start(inner.clone(), read, write, true);
-    inner.update.offer_if_newer(inner);
     Ok(())
 }
 

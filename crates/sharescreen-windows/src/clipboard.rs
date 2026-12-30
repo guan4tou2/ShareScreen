@@ -3,6 +3,7 @@
 //! CF_UNICODETEXT and explicitly enabled registered PNG format. Content that its owner marked as
 //! private (password managers set these formats) is never read.
 use sharescreen_session::clipboard::{ClipboardBackend, MAX_TEXT_BYTES};
+use sharescreen_session::files::{Outgoing, ReceivedFile, LARGE_LIMIT, QUEUE_LIMIT};
 use std::sync::Mutex;
 
 /// Windows uses CR LF; text travels with LF only, as on the Mac.
@@ -194,6 +195,29 @@ mod native {
         write_formats(&formats, expected)
     }
 
+    const CF_HDROP: u32 = 15;
+    /// Files copied in Explorer (CF_HDROP), as paths. Empty when none or marked private.
+    pub fn read_files() -> Result<(u32, Vec<std::path::PathBuf>), ()> {
+        let _open = Open::new(std::ptr::null_mut()).ok_or(())?;
+        if private() || unsafe { IsClipboardFormatAvailable(CF_HDROP) } == 0 {
+            return Ok((sequence(), Vec::new()));
+        }
+        let data = unsafe { bytes(CF_HDROP, 22..=4 << 20) }?.unwrap_or_default();
+        Ok((sequence(), super::parse_dropfiles(&data)))
+    }
+    /// Puts files on the clipboard as Explorer copies them: CF_HDROP, and "Preferred
+    /// DropEffect" copy so a paste copies instead of moving them.
+    pub fn write_files(paths: &[std::path::PathBuf], expected: u32) -> Result<u32, u32> {
+        let drop = super::build_dropfiles(paths);
+        let effect = 1u32.to_le_bytes();
+        let id = format("Preferred DropEffect");
+        let mut formats = vec![(CF_HDROP, drop.as_slice())];
+        if id != 0 {
+            formats.push((id, &effect[..]));
+        }
+        write_formats(&formats, expected)
+    }
+
     pub fn sequence() -> u32 {
         unsafe { GetClipboardSequenceNumber() }
     }
@@ -381,14 +405,252 @@ mod native {
     }
 }
 
+/// The paths of a DROPFILES block (CF_HDROP). Only the wide-character form; anything malformed
+/// gives no paths.
+pub fn parse_dropfiles(data: &[u8]) -> Vec<std::path::PathBuf> {
+    let word = |at: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?))
+    };
+    let (Some(start), Some(wide)) = (word(0), word(16)) else {
+        return Vec::new();
+    };
+    let start = start as usize;
+    if wide == 0 || start < 20 || start > data.len() {
+        return Vec::new();
+    }
+    let units: Vec<u16> = data[start..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .collect();
+    // The list ends at two NULs in a row; without them the block is incomplete.
+    let Some(end) = units.windows(2).position(|w| w == [0, 0]) else {
+        return Vec::new();
+    };
+    units[..end]
+        .split(|&u| u == 0)
+        .filter(|part| !part.is_empty())
+        .map(|part| std::path::PathBuf::from(String::from_utf16_lossy(part)))
+        .collect()
+}
+/// A DROPFILES block for `paths`, wide characters, ending with two NULs.
+pub fn build_dropfiles(paths: &[std::path::PathBuf]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&20u32.to_le_bytes()); // pFiles
+    out.extend_from_slice(&[0; 8]); // pt
+    out.extend_from_slice(&0u32.to_le_bytes()); // fNC
+    out.extend_from_slice(&1u32.to_le_bytes()); // fWide
+    for path in paths {
+        for unit in path
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+        {
+            out.extend_from_slice(&unit.to_le_bytes());
+        }
+    }
+    out.extend_from_slice(&[0, 0]);
+    out
+}
+#[test]
+fn dropfiles_round_trip_and_refuse_malformed_blocks() {
+    let paths = vec![
+        std::path::PathBuf::from(r"C:\Users\a\報告.pdf"),
+        std::path::PathBuf::from(r"D:\b.txt"),
+    ];
+    let block = build_dropfiles(&paths);
+    assert_eq!(parse_dropfiles(&block), paths);
+    assert!(
+        parse_dropfiles(&block[..block.len() - 2]).is_empty(),
+        "no terminator"
+    );
+    assert!(parse_dropfiles(&block[..10]).is_empty());
+    let mut narrow = block.clone();
+    narrow[16] = 0;
+    assert!(parse_dropfiles(&narrow).is_empty(), "ANSI form is not read");
+}
+
 #[derive(Default)]
 struct Mailbox {
     session: u64,
-    incoming: Option<String>,
-    outgoing: Option<String>,
+    /// Received files with their receipts, oldest first; the first is the one shown.
+    incoming: std::collections::VecDeque<(u64, ReceivedFile)>,
+    outgoing: Option<Outgoing>,
     images: bool,
     seen: u32,
-    receipt: u64,
+    notice: Option<String>,
+    /// Clipboard sequence last checked for copied files, and whether those were announced.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    files_seen: u32,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    holds_files: bool,
+}
+impl Mailbox {
+    fn receipt(&self) -> u64 {
+        self.incoming.front().map_or(0, |(receipt, _)| *receipt)
+    }
+    fn discard_all(&mut self) {
+        for (_, file) in self.incoming.drain(..) {
+            file.discard();
+        }
+    }
+}
+/// "傳送中 40%" or "接收中 12%" while a file moves, otherwise empty.
+pub fn progress_label(progress: &sharescreen_session::files::Progress) -> String {
+    use std::sync::atomic::Ordering::Relaxed;
+    let part = |done: u32, total: u32| {
+        (total != 0 && done < total).then(|| done as u64 * 100 / total as u64)
+    };
+    if let Some(p) = part(
+        progress.received.load(Relaxed),
+        progress.receive_total.load(Relaxed),
+    ) {
+        return format!("接收中 {p}%");
+    }
+    part(
+        progress.sent.load(Relaxed),
+        progress.send_total.load(Relaxed),
+    )
+    .map(|p| format!("傳送中 {p}%"))
+    .unwrap_or_default()
+}
+/// What a paste of files from the Mac is doing, for the manager's status line.
+pub fn paste_label(
+    status: &sharescreen_session::paste::Status,
+    progress: &sharescreen_session::files::Progress,
+) -> String {
+    let count = status.names.len();
+    match status.phase {
+        "receiving" => {
+            let part = progress_label(progress).replace("接收中 ", "");
+            let which = if count > 1 {
+                format!("第 {} 個，共 {count} 個", (status.done + 1).min(count))
+            } else {
+                status.names.first().cloned().unwrap_or_default()
+            };
+            format!("正在接收貼上的檔案：{which} {part}")
+                .trim_end()
+                .into()
+        }
+        "ready" => format!("已貼上 {count} 個檔案"),
+        "sending" => "正在傳送複製的檔案到 Mac".into(),
+        "delivered" => format!("已把 {count} 個檔案傳到 Mac"),
+        "cancelled" => "已取消貼上檔案".into(),
+        "failed" => format!(
+            "貼上檔案失敗：{}",
+            status.error.as_deref().unwrap_or("未知原因")
+        ),
+        _ => String::new(),
+    }
+}
+/// The floating paste window's content for the manager. An empty `paste_phase` hides it.
+/// The window shows while files move and after a failure, with 取消 or 關閉.
+pub fn paste_panel(
+    status: &sharescreen_session::paste::Status,
+    progress: &sharescreen_session::files::Progress,
+) -> serde_json::Value {
+    use std::sync::atomic::Ordering::Relaxed;
+    let count = status.names.len();
+    let what = match status.names.as_slice() {
+        [one] => format!("「{one}」"),
+        _ => format!(" {count} 個檔案"),
+    };
+    let which = if count > 1 {
+        format!("第 {} 個，共 {count} 個", (status.done + 1).min(count))
+    } else {
+        String::new()
+    };
+    let (done, total) = match status.phase {
+        "receiving" => (
+            progress.received.load(Relaxed),
+            progress.receive_total.load(Relaxed),
+        ),
+        "sending" => (
+            progress.sent.load(Relaxed),
+            progress.send_total.load(Relaxed),
+        ),
+        _ => (0, 0),
+    };
+    let (title, detail) = match status.phase {
+        "receiving" => (format!("正在從 Mac 取得{what}"), which),
+        "sending" => (format!("正在把{what}傳到 Mac"), which),
+        "failed" => (
+            "貼上失敗".to_string(),
+            status.error.clone().unwrap_or_else(|| "未知原因".into()),
+        ),
+        _ => {
+            return serde_json::json!({"paste_phase":"","paste_title":"","paste_detail":"","paste_fraction":"","paste_transfer":""})
+        }
+    };
+    let fraction = if total == 0 {
+        String::new()
+    } else {
+        format!("{:.3}", (done as f64 / total as f64).min(1.0))
+    };
+    serde_json::json!({
+        "paste_phase": status.phase,
+        "paste_title": title,
+        "paste_detail": detail,
+        "paste_fraction": fraction,
+        "paste_transfer": status.transfer.to_string(),
+    })
+}
+/// "已收到「a.pdf」（1.2 MB），還有 2 個待收" for the first received file.
+pub fn received_label(status: &FileStatus) -> String {
+    if status.receipt == 0 {
+        return String::new();
+    }
+    let size = match status.size {
+        s if s >= 1 << 20 => format!("{:.1} MB", s as f64 / (1 << 20) as f64),
+        s if s >= 1 << 10 => format!("{:.1} KB", s as f64 / (1 << 10) as f64),
+        s => format!("{s} B"),
+    };
+    let more = status.waiting.saturating_sub(1);
+    if more == 0 {
+        format!("已收到「{}」（{size}），請另存或略過", status.name)
+    } else {
+        format!("已收到「{}」（{size}），還有 {more} 個待收", status.name)
+    }
+}
+#[test]
+fn labels_show_progress_and_the_first_file() {
+    let progress = sharescreen_session::files::Progress::default();
+    assert_eq!(progress_label(&progress), "");
+    progress
+        .send_total
+        .store(10, std::sync::atomic::Ordering::Relaxed);
+    progress.sent.store(4, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(progress_label(&progress), "傳送中 40%");
+    progress
+        .sent
+        .store(10, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(progress_label(&progress), "", "done is not shown");
+    let mut status = FileStatus {
+        session: 1,
+        receipt: 0,
+        images: false,
+        name: "a.pdf".into(),
+        size: 3 << 20,
+        waiting: 3,
+        notice: None,
+    };
+    assert_eq!(received_label(&status), "");
+    status.receipt = 9;
+    assert_eq!(
+        received_label(&status),
+        "已收到「a.pdf」（3.0 MB），還有 2 個待收"
+    );
+}
+/// What the manager shows about received files.
+pub struct FileStatus {
+    pub session: u64,
+    pub receipt: u64,
+    pub images: bool,
+    pub name: String,
+    pub size: u64,
+    pub waiting: usize,
+    pub notice: Option<String>,
 }
 impl WindowsClipboard {
     pub fn new(local_images: bool) -> Self {
@@ -399,44 +661,70 @@ impl WindowsClipboard {
     }
     pub fn status(&self) -> (u64, u64, bool) {
         let m = self.files.lock().unwrap();
-        (m.session, m.receipt, m.images)
+        (m.session, m.receipt(), m.images)
     }
-    #[cfg(windows)]
+    pub fn file_status(&self) -> FileStatus {
+        let mut m = self.files.lock().unwrap();
+        let front = m.incoming.front().map(|(_, f)| (f.display_name(), f.size));
+        let (name, size) = front.unwrap_or_default();
+        FileStatus {
+            session: m.session,
+            receipt: m.receipt(),
+            images: m.images,
+            name,
+            size,
+            waiting: m.incoming.len(),
+            notice: m.notice.take(),
+        }
+    }
+    /// `file_send` queues a file on disk; `file_save` and `file_skip` act on the first received
+    /// file, which must still be the one the person saw (`receipt`).
     pub fn command(&self, command: &serde_json::Value) -> Result<String, String> {
         let id = command["session"].as_u64().ok_or("連線已變更")?;
-        let path = std::path::Path::new(command["path"].as_str().ok_or("未選取檔案")?);
-        let sending = command["op"] == "file_send";
-        if !sending && command["op"] != "file_save" {
-            return Err("不支援此操作".into());
-        }
-        let wire = if sending {
-            Some(load_file(path)?)
-        } else {
-            None
-        };
+        let op = command["op"].as_str().unwrap_or_default();
         let mut m = self.files.lock().unwrap();
         if id == 0 || m.session != id {
             return Err("連線已變更，請重新操作".into());
         }
-        if let Some(wire) = wire {
+        if op == "file_send" {
+            let path = std::path::Path::new(command["path"].as_str().ok_or("未選取檔案")?);
+            let info = path.symlink_metadata().map_err(|_| "無法讀取檔案")?;
+            if !info.is_file() || info.len() > LARGE_LIMIT {
+                return Err(format!("只接受一般檔案，最多 {} MiB", LARGE_LIMIT >> 20));
+            }
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| sharescreen_session::files::valid_name(n))
+                .ok_or("檔名無效")?;
             if m.outgoing.is_some() {
                 return Err("上一個檔案尚未開始傳送".into());
             }
-            m.outgoing = Some(wire);
+            m.outgoing = Some(Outgoing {
+                path: path.into(),
+                name: name.into(),
+            });
             return Ok("已排入傳送，請在對方裝置確認收到。".into());
         }
-        if m.receipt == 0 || Some(m.receipt) != command["receipt"].as_u64() {
+        if op != "file_save" && op != "file_skip" {
+            return Err("不支援此操作".into());
+        }
+        if m.receipt() == 0 || Some(m.receipt()) != command["receipt"].as_u64() {
             return Err("檔案已變更，請重新確認".into());
         }
-        let wire = m.incoming.take().ok_or("尚未收到檔案")?;
-        let receipt = m.receipt;
-        m.receipt = 0;
+        let (receipt, file) = m.incoming.pop_front().ok_or("尚未收到檔案")?;
+        if op == "file_skip" {
+            file.discard();
+            return Ok("已略過".into());
+        }
         drop(m);
-        if let Err(e) = save_file(path, &wire) {
+        let path = std::path::Path::new(command["path"].as_str().ok_or("未選取位置")?);
+        if let Err(e) = file.save_to(path) {
             let mut m = self.files.lock().unwrap();
-            if m.session == id && m.incoming.is_none() {
-                m.incoming = Some(wire);
-                m.receipt = receipt;
+            if m.session == id {
+                m.incoming.push_front((receipt, file));
+            } else {
+                file.discard();
             }
             return Err(e);
         }
@@ -452,19 +740,88 @@ impl ClipboardBackend for WindowsClipboard {
         m.images = self.local_images && enabled && m.session != 0;
         m.seen = native::sequence();
     }
-    fn take_attachment(&self) -> Option<String> {
+    fn take_file(&self) -> Option<Outgoing> {
+        self.files.lock().unwrap().outgoing.take()
+    }
+    fn file_failed(&self, why: &str) {
+        self.files.lock().unwrap().notice = Some(why.into());
+    }
+    fn receive_file(&self, file: ReceivedFile) -> Result<(), ReceivedFile> {
         let mut m = self.files.lock().unwrap();
-        if m.outgoing.is_some() {
-            return m.outgoing.take();
+        if m.session == 0 || m.incoming.len() >= QUEUE_LIMIT {
+            file.discard();
+            m.notice = Some("待收檔案已滿，請先另存或略過".into());
+        } else {
+            m.incoming.push_back((next_id(), file));
         }
+        Ok(())
+    }
+    fn take_local_files(&self) -> Option<Vec<Outgoing>> {
         #[cfg(windows)]
-        if m.images && m.seen != native::sequence() {
-            use base64::{engine::general_purpose::STANDARD, Engine};
-            let (seen, bytes) = native::read_png().ok()?;
-            m.seen = seen;
-            let bytes = bytes?;
-            if png_header(&bytes) {
-                return Some(format!("ShareScreen-PNG/1:{}", STANDARD.encode(bytes)));
+        {
+            let mut m = self.files.lock().unwrap();
+            if m.session == 0 || m.files_seen == native::sequence() {
+                return None;
+            }
+            let (seen, paths) = native::read_files().ok()?;
+            m.files_seen = seen;
+            if paths.is_empty() {
+                return std::mem::take(&mut m.holds_files).then(Vec::new);
+            }
+            m.holds_files = true;
+            Some(
+                paths
+                    .into_iter()
+                    .map(|path| Outgoing {
+                        name: path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                        path,
+                    })
+                    .collect(),
+            )
+        }
+        #[cfg(not(windows))]
+        None
+    }
+    fn paste_files(&self, paths: &[std::path::PathBuf]) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            let mut state = self.state.lock().unwrap();
+            let mut m = self.files.lock().unwrap();
+            if m.session == 0 || !state.enabled {
+                return Err("共用剪貼簿已關閉".into());
+            }
+            // One retry: another app may hold the clipboard for a moment.
+            let written = native::write_files(paths, native::sequence())
+                .or_else(|_| native::write_files(paths, native::sequence()))
+                .map_err(|_| "Windows 剪貼簿忙碌中，請再貼上一次".to_string())?;
+            // Not a local copy: neither announced back nor sent as text.
+            state.handled = written;
+            m.seen = written;
+            m.files_seen = written;
+            m.holds_files = false;
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = paths;
+            Err("這台電腦無法貼上檔案".into())
+        }
+    }
+    fn take_attachment(&self) -> Option<String> {
+        #[cfg(windows)]
+        {
+            let mut m = self.files.lock().unwrap();
+            if m.images && m.seen != native::sequence() {
+                use base64::{engine::general_purpose::STANDARD, Engine};
+                let (seen, bytes) = native::read_png().ok()?;
+                m.seen = seen;
+                let bytes = bytes?;
+                if png_header(&bytes) {
+                    return Some(format!("ShareScreen-PNG/1:{}", STANDARD.encode(bytes)));
+                }
             }
         }
         None
@@ -486,18 +843,17 @@ impl ClipboardBackend for WindowsClipboard {
                     }
                 }
             }
-            return;
         }
-        let mut m = self.files.lock().unwrap();
-        if m.session != 0 && wire.starts_with("ShareScreen-File/1:") {
-            m.incoming = Some(wire);
-            m.receipt = next_id();
-        }
+        // Files arrive through `receive_file`, streamed to disk.
+        let _ = wire;
     }
     fn reset(&self, enabled: bool) {
         let mut state = self.state.lock().unwrap();
+        self.files.lock().unwrap().discard_all();
         *self.files.lock().unwrap() = Mailbox {
             session: if enabled { next_id() } else { 0 },
+            // Files copied before sharing switched on are not announced.
+            files_seen: native::sequence(),
             ..Default::default()
         };
         *state = SyncState {
@@ -532,6 +888,54 @@ impl ClipboardBackend for WindowsClipboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_paste_window_shows_moving_files_and_failures_only() {
+        use sharescreen_session::{files::Progress, paste::Status};
+        use std::sync::atomic::Ordering::Relaxed;
+        let progress = Progress::default();
+        progress.received.store(5, Relaxed);
+        progress.receive_total.store(20, Relaxed);
+        let status = |phase, names: &[&str]| Status {
+            phase,
+            transfer: 7,
+            names: names.iter().map(|n| n.to_string()).collect(),
+            done: 1,
+            error: Some("磁碟已滿".into()),
+            ..Default::default()
+        };
+        let panel = paste_panel(&status("receiving", &["a.txt", "b.bin"]), &progress);
+        assert_eq!(panel["paste_title"], "正在從 Mac 取得 2 個檔案");
+        assert_eq!(panel["paste_detail"], "第 2 個，共 2 個");
+        assert_eq!(panel["paste_fraction"], "0.250");
+        assert_eq!(panel["paste_transfer"], "7");
+        let panel = paste_panel(&status("sending", &["報告.pdf"]), &Progress::default());
+        assert_eq!(panel["paste_title"], "正在把「報告.pdf」傳到 Mac");
+        assert_eq!(panel["paste_fraction"], "");
+        let panel = paste_panel(&status("failed", &["a"]), &progress);
+        assert_eq!(
+            (
+                panel["paste_title"].as_str(),
+                panel["paste_detail"].as_str()
+            ),
+            (Some("貼上失敗"), Some("磁碟已滿"))
+        );
+        for quiet in ["idle", "ready", "delivered", "cancelled"] {
+            assert_eq!(
+                paste_panel(&status(quiet, &["a"]), &progress)["paste_phase"],
+                "",
+                "{quiet}"
+            );
+        }
+        assert_eq!(
+            paste_label(&status("cancelled", &["a"]), &progress),
+            "已取消貼上檔案"
+        );
+        assert_eq!(
+            paste_label(&status("delivered", &["a"]), &progress),
+            "已把 1 個檔案傳到 Mac"
+        );
+    }
 
     #[test]
     fn busy_read_is_retried_without_reading_while_disabled() {
@@ -601,74 +1005,6 @@ mod tests {
     }
 }
 
-#[cfg(any(windows, test))]
-mod attachment {
-    use base64::{engine::general_purpose::STANDARD, Engine};
-    pub const LIMIT: usize = sharescreen_session::clipboard::FILE_LIMIT;
-    pub fn pack(bytes: &[u8], name: &str) -> Option<String> {
-        if bytes.len() > LIMIT || name.is_empty() || name.len() > 1024 {
-            return None;
-        }
-        Some(format!(
-            "ShareScreen-File/1:{}:{}",
-            STANDARD.encode(name),
-            STANDARD.encode(bytes)
-        ))
-    }
-    pub fn unpack(text: &str) -> Option<Vec<u8>> {
-        if !sharescreen_session::clipboard::valid_wire(text) {
-            return None;
-        }
-        let (name, data) = text.strip_prefix("ShareScreen-File/1:")?.split_once(':')?;
-        let name = String::from_utf8(STANDARD.decode(name).ok()?).ok()?;
-        if name.is_empty() || name.len() > 1024 {
-            return None;
-        }
-        let bytes = STANDARD.decode(data).ok()?;
-        (bytes.len() <= LIMIT).then_some(bytes)
-    }
-}
-#[cfg(windows)]
-fn load_file(path: &std::path::Path) -> Result<String, String> {
-    use std::io::Read;
-    let info = path.symlink_metadata().map_err(|_| "無法讀取檔案")?;
-    if !info.is_file() || info.len() > attachment::LIMIT as u64 {
-        return Err("只接受一般檔案，最多 16 MiB".into());
-    }
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .map_err(|_| "無法開啟檔案")?
-        .take(attachment::LIMIT as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "讀取失敗")?;
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or("檔名無效")?;
-    if bytes.len() as u64 != info.len() {
-        return Err("讀取時檔案已變更".into());
-    }
-    attachment::pack(&bytes, name).ok_or("檔案過大".into())
-}
-#[cfg(windows)]
-fn save_file(path: &std::path::Path, wire: &str) -> Result<(), String> {
-    use std::io::Write;
-    let bytes = attachment::unpack(wire).ok_or("檔案內容無效")?;
-    let mut file = std::fs::File::create_new(path).map_err(|_| "請選擇未使用的新檔名")?;
-    file.write_all(&bytes)
-        .map_err(|_| "寫入失敗，檔案可能不完整")?;
-    Ok(())
-}
-#[test]
-fn file_wire_limits() {
-    use attachment::*;
-    assert_eq!(pack(b"abc", "x").unwrap(), "ShareScreen-File/1:eA==:YWJj");
-    let data = vec![255; LIMIT];
-    assert_eq!(unpack(&pack(&data, "圖片.png").unwrap()), Some(data));
-    assert!(pack(&vec![0; LIMIT + 1], "x").is_none());
-    assert!(unpack("ShareScreen-File/1:eA==:!").is_none());
-}
-
 fn next_id() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -684,16 +1020,34 @@ fn png_header(bytes: &[u8]) -> bool {
             .all(|v| (1..=8192).contains(&u32::from_be_bytes(*v)))
 }
 #[test]
-fn mailbox_requires_both_sides_and_forgets_files() {
+fn mailbox_requires_both_sides_and_queues_commands_by_receipt() {
     assert!(!png_header(b"bad"));
     let board = WindowsClipboard::default();
     board.reset(true);
     board.allow_images(true);
     assert!(!board.status().2);
-    board.set_attachment("ShareScreen-File/1:eA==:YWJj".into());
-    assert_ne!(board.status().1, 0);
+    let session = board.status().0;
+    let dir = std::env::temp_dir().join(format!("ss-win-mailbox-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("報告.txt");
+    std::fs::write(&source, b"abc").unwrap();
+    let send = |path: &std::path::Path| {
+        board.command(
+            &serde_json::json!({"op":"file_send","session":session,"path":path.to_str().unwrap()}),
+        )
+    };
+    assert!(send(&source).is_ok());
+    assert!(send(&source).is_err(), "one waits at a time");
+    let queued = board.take_file().unwrap();
+    assert_eq!(queued.name, "報告.txt");
+    assert!(send(&dir).is_err(), "folders are refused");
+    assert!(board
+        .command(&serde_json::json!({"op":"file_send","session":session + 1,"path":source.to_str().unwrap()}))
+        .is_err());
+    assert_eq!(board.status().1, 0);
     board.reset(false);
     assert_eq!(board.status(), (0, 0, false));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 #[cfg(windows)]
 #[test]

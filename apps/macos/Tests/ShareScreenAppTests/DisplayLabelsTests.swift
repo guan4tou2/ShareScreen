@@ -29,7 +29,7 @@ final class DisplayLabelsTests: XCTestCase {
             id: "win", name: "\\\\.\\DISPLAY1", x: 0, y: 0, width: 1920, height: 1080, scale: 125)
         monitor.is_internal = true
         monitor.stable_id = "physical-panel"
-        app.connectionState = "connected"
+        app.connectionState = .connected
         app.remoteMonitors = [monitor]
         app.loadRemoteLayout()
         app.renameDisplay(id: "win", name: "Latitude 筆電")
@@ -52,7 +52,7 @@ final class DisplayLabelsTests: XCTestCase {
         let directory = NSTemporaryDirectory() + UUID().uuidString
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let app = AppState(store: ConfigStore(directory: directory))
-        app.connectionState = "connected"
+        app.connectionState = .connected
         app.remoteMonitors = [
             RemoteMonitor(id: "win", name: "Windows", x: 0, y: 0, width: 1920, height: 1080, scale: 100)
         ]

@@ -33,8 +33,19 @@ struct Receiver {
     cursor_images: Mutex<Vec<CursorPicture>>,
     /// Simulates a decoder that was replaced and needs a key frame.
     wants_refresh: AtomicBool,
+    /// What the receiver declares instead of the default for its kind.
+    declared: Option<sharescreen_protocol::VideoCapabilities>,
+    /// The last stream asked for a 0–255 picture.
+    full_range: AtomicBool,
+    /// The last stream asked for a 4:4:4 picture.
+    chroma444: AtomicBool,
 }
 impl VideoBackend for Receiver {
+    fn capabilities(&self) -> sharescreen_protocol::VideoCapabilities {
+        self.declared
+            .clone()
+            .unwrap_or_else(|| sharescreen_protocol::VideoCapabilities::legacy(true, self.jpeg()))
+    }
     fn take_refresh(&self) -> bool {
         self.wants_refresh.swap(false, Ordering::SeqCst)
     }
@@ -54,6 +65,25 @@ impl VideoBackend for Receiver {
         self.prepare(m)
     }
 
+    fn prepare_stream(
+        &self,
+        m: &MonitorInfo,
+        p: sharescreen_session::video::Profile,
+        full_range: bool,
+    ) -> Result<(), String> {
+        self.full_range.store(full_range, Ordering::SeqCst);
+        self.prepare_profile(m, p)
+    }
+    fn prepare_picture(
+        &self,
+        m: &MonitorInfo,
+        p: sharescreen_session::video::Profile,
+        full_range: bool,
+        chroma444: bool,
+    ) -> Result<(), String> {
+        self.chroma444.store(chroma444, Ordering::SeqCst);
+        self.prepare_stream(m, p, full_range)
+    }
     fn prepare(&self, m: &MonitorInfo) -> Result<(), String> {
         *self.prepared.lock().unwrap() = Some(m.id.clone());
         self.paint.store(false, Ordering::SeqCst);
@@ -335,6 +365,8 @@ async fn video_grant_is_bound_to_control_peer_nonce_and_single_use() {
                 profile: None,
                 stream_id: 42,
                 monitor: ID2.into(),
+                color_range: None,
+                chroma: None,
             },
         )
         .unwrap(),
@@ -521,6 +553,8 @@ async fn invalid_target_geometry_never_opens_a_receiver() {
                 profile: None,
                 stream_id: 123,
                 monitor: target.into(),
+                color_range: None,
+                chroma: None,
             })
             .unwrap();
         tokio::time::timeout(Duration::from_secs(3), async {
@@ -810,6 +844,107 @@ async fn mac_receiver_accepts_low_latency_h264_from_a_mac_controller() {
     let _ = task.await;
 }
 
+/// Windows→Mac share (0.15): a Mac viewer that declares 1080p60 takes ordered H.264 at 60.
+#[tokio::test]
+async fn mac_viewer_that_declared_60_takes_1080p60_h264() {
+    use sharescreen_protocol::frames::{RANGE_STUDIO, VIDEO_H264_INTER, VIDEO_JPEG};
+    let smooth = (1920, 1080, 60, false);
+    let receiver = Arc::new(Receiver {
+        mac_viewer: true,
+        ordered: true,
+        requested: Some(smooth),
+        declared: Some(sharescreen_protocol::VideoCapabilities::new(
+            &[VIDEO_JPEG, VIDEO_H264_INTER],
+            (1920, 1080, 60),
+            &[RANGE_STUDIO],
+        )),
+        ..Default::default()
+    });
+    let (session, stop, task) = open_stream("mac-60", receiver.clone()).await;
+    assert!(sharescreen_session::video::peer_allows(
+        &session, smooth, true
+    ));
+    let status = session.video.status();
+    assert!(status.inter);
+    session.video.submit(1, idr()).unwrap();
+    let p = vec![0, 0, 0, 1, 0x41, 0x88];
+    for id in 2..=10 {
+        eventually(|| session.video.has_room(status.stream_id)).await;
+        session.video.submit(id, p.clone()).unwrap();
+    }
+    eventually(|| receiver.received.lock().unwrap().len() == 10).await;
+    receiver.paint.store(true, Ordering::SeqCst);
+    wait_video(&session, "active").await;
+    sharescreen_session::video::stop(&session).unwrap();
+    wait_video(&session, "off").await;
+    stop.send(true).unwrap();
+    let _ = task.await;
+}
+
+/// A Mac in "ask each time" standby: a share started after the one-minute approval window
+/// still opens its video link, which belongs to the session the person allowed, and raises no
+/// new request on screen.
+#[tokio::test]
+async fn a_share_started_after_the_approval_window_still_opens() {
+    use sharescreen_protocol::frames::{RANGE_STUDIO, VIDEO_H264_INTER, VIDEO_JPEG};
+    let smooth = (1920, 1080, 60, false);
+    let controller = setup_identity("late-share-win");
+    let viewer = setup_identity("late-share-mac");
+    trust_peer(&viewer, &controller);
+    let grant = Arc::new(sharescreen_session::host::Grant::standby(true));
+    let receiver = Arc::new(Receiver {
+        mac_viewer: true,
+        ordered: true,
+        requested: Some(smooth),
+        declared: Some(sharescreen_protocol::VideoCapabilities::new(
+            &[VIDEO_JPEG, VIDEO_H264_INTER],
+            (1920, 1080, 60),
+            &[RANGE_STUDIO],
+        )),
+        ..Default::default()
+    });
+    let server = AgentServer {
+        identity: viewer.identity.clone(),
+        trust: Arc::new(TrustStore::open(&viewer.dir).unwrap()),
+        backend: Arc::new(RecorderBackend::new(default_monitors())),
+        monitors: vec![monitor(ID2, "Mac", 0, 0, 1920, 1080, 100)],
+        limits: sharescreen_session::session::SessionLimits {
+            receiver_grant: Some(grant.clone()),
+            ..default_limits()
+        },
+        video: Some(receiver.clone()),
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn(async move {
+        let _ = server.run_at(listener, rx).await;
+    });
+    let connect =
+        || connect_client(&controller, &viewer.fp_hex, &address, default_limits()).unwrap();
+    let asked = connect();
+    assert!(wait_state(&asked, "error", Duration::from_secs(5))
+        .await
+        .is_some());
+    assert_eq!(grant.pending().as_deref(), Some(controller.fp_hex.as_str()));
+    assert!(grant.decide(&controller.fp_hex, true));
+    let session = connect();
+    wait_state(&session, "connected", Duration::from_secs(5))
+        .await
+        .unwrap();
+    grant.expire_allowances();
+    sharescreen_session::video::prepare_mode(&session, ID2.into(), smooth, true).unwrap();
+    wait_video(&session, "ready").await;
+    session.video.submit(1, idr()).unwrap();
+    eventually(|| receiver.received.lock().unwrap().len() == 1).await;
+    receiver.paint.store(true, Ordering::SeqCst);
+    wait_video(&session, "active").await;
+    assert_eq!(grant.pending(), None, "the video link must not ask again");
+    sharescreen_session::video::stop(&session).unwrap();
+    tx.send(true).unwrap();
+    let _ = task.await;
+}
+
 /// The macOS receiver has no HEVC or 1440p/4K path; the controller must not offer them.
 #[tokio::test]
 async fn mac_receiver_rejects_profiles_it_cannot_decode() {
@@ -849,6 +984,240 @@ async fn mac_receiver_rejects_profiles_it_cannot_decode() {
             "{profile:?} inter={inter} must be refused"
         );
     }
+    tx.send(true).unwrap();
+    let _ = task.await;
+}
+
+/// A receiver that declares no HEVC: the controller sees what it declared, HEVC is refused
+/// before anything is sent, and H.264 opens. The receiver also refuses a format it did not
+/// declare even when the controller asks for it anyway.
+#[tokio::test]
+async fn the_controller_offers_only_what_the_receiver_declared() {
+    use sharescreen_protocol::frames::{VIDEO_H264_INTER, VIDEO_H264_INTRA, VIDEO_HEVC_INTER};
+    let declared = sharescreen_protocol::VideoCapabilities::new(
+        &[VIDEO_H264_INTRA, VIDEO_H264_INTER],
+        (2560, 1440, 60),
+        &["studio"],
+    );
+    let receiver = Arc::new(Receiver {
+        declared: Some(declared.clone()),
+        ordered: true,
+        ..Default::default()
+    });
+    let mac = setup_identity("caps-mac");
+    let win = setup_identity("caps-win");
+    trust_peer(&win, &mac);
+    let limits = default_limits();
+    let server = AgentServer {
+        identity: win.identity.clone(),
+        trust: Arc::new(TrustStore::open(&win.dir).unwrap()),
+        backend: Arc::new(RecorderBackend::new(default_monitors())),
+        monitors: vec![monitor(ID2, "Dell", 0, 0, 2560, 1440, 100)],
+        limits: limits.clone(),
+        video: Some(receiver.clone()),
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn(async move {
+        let _ = server.run_at(listener, rx).await;
+    });
+    let session = connect_client(&mac, &win.fp_hex, &address, limits).unwrap();
+    wait_state(&session, "connected", Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(*session.peer_video_caps.read().unwrap(), Some(declared));
+    let status: serde_json::Value = serde_json::from_str(&session.status_json()).unwrap();
+    assert_eq!(status["peer_video_caps"]["codecs"][1], VIDEO_H264_INTER);
+    use sharescreen_session::video::{peer_allows, prepare_mode};
+    assert!(!peer_allows(&session, (2560, 1440, 60, true), true));
+    assert!(prepare_mode(&session, ID2.into(), (2560, 1440, 60, true), true).is_err());
+    assert!(!peer_allows(&session, (3840, 2160, 30, false), true));
+    assert!(peer_allows(&session, (2560, 1440, 60, false), true));
+    // A controller that ignores the declaration is refused by the receiver itself.
+    session
+        .peer_video_caps
+        .write()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .codecs
+        .push(VIDEO_HEVC_INTER.into());
+    prepare_mode(&session, ID2.into(), (1920, 1080, 30, true), true).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !session.is_breaking_down() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the receiver refuses HEVC it did not declare");
+    assert!(receiver.prepared.lock().unwrap().is_none());
+    tx.send(true).unwrap();
+    let _ = task.await;
+}
+
+/// A receiver that declares any size and full range gets a 1920×1200 picture in 0–255 for a
+/// 16:10 screen; a controller never asks for full range from one that did not declare it.
+#[tokio::test]
+async fn a_16_by_10_screen_gets_its_own_size_in_full_range() {
+    use sharescreen_protocol::frames::{RANGE_FULL, RANGE_STUDIO, VIDEO_H264_INTER};
+    let declared = sharescreen_protocol::VideoCapabilities::new(
+        &[VIDEO_H264_INTER],
+        (3840, 2160, 60),
+        &[RANGE_STUDIO, RANGE_FULL],
+    )
+    .with_any_aspect();
+    let receiver = Arc::new(Receiver {
+        declared: Some(declared.clone()),
+        ordered: true,
+        requested: Some((1920, 1200, 60, false)),
+        ..Default::default()
+    });
+    let mac = setup_identity("aspect-mac");
+    let win = setup_identity("aspect-win");
+    trust_peer(&win, &mac);
+    let limits = default_limits();
+    let server = AgentServer {
+        identity: win.identity.clone(),
+        trust: Arc::new(TrustStore::open(&win.dir).unwrap()),
+        backend: Arc::new(RecorderBackend::new(default_monitors())),
+        monitors: vec![monitor(ID2, "Dell", 0, 0, 1920, 1200, 100)],
+        limits: limits.clone(),
+        video: Some(receiver.clone()),
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn(async move {
+        let _ = server.run_at(listener, rx).await;
+    });
+    let session = connect_client(&mac, &win.fp_hex, &address, limits).unwrap();
+    wait_state(&session, "connected", Duration::from_secs(5))
+        .await
+        .unwrap();
+    use sharescreen_session::video::{peer_allows, prepare_stream};
+    assert!(peer_allows(&session, (1920, 1200, 60, false), true));
+    assert!(!peer_allows(&session, (1920, 1200, 60, true), true));
+    // Without "full" in the declaration the controller refuses before sending anything.
+    let saved = session.peer_video_caps.read().unwrap().clone();
+    session
+        .peer_video_caps
+        .write()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .color_ranges
+        .retain(|r| r != RANGE_FULL);
+    assert!(prepare_stream(&session, ID2.into(), (1920, 1200, 60, false), true, true).is_err());
+    *session.peer_video_caps.write().unwrap() = saved;
+    prepare_stream(&session, ID2.into(), (1920, 1200, 60, false), true, true).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while receiver.prepared.lock().unwrap().is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the receiver prepares the 16:10 stream");
+    assert!(receiver.full_range.load(Ordering::SeqCst));
+    tx.send(true).unwrap();
+    let _ = task.await;
+}
+
+/// HEVC 4:4:4 goes only to a receiver that declared `hevc_444`, only as ordered HEVC, and the
+/// receiver is told to expect 4:4:4.
+#[tokio::test]
+async fn a_receiver_that_declared_444_gets_a_444_stream() {
+    use sharescreen_protocol::frames::{RANGE_STUDIO, VIDEO_HEVC_444, VIDEO_HEVC_INTER};
+    let declared = sharescreen_protocol::VideoCapabilities::new(
+        &[VIDEO_HEVC_INTER, VIDEO_HEVC_444],
+        (3840, 2160, 60),
+        &[RANGE_STUDIO],
+    );
+    let receiver = Arc::new(Receiver {
+        declared: Some(declared),
+        ordered: true,
+        requested: Some((1920, 1080, 60, true)),
+        ..Default::default()
+    });
+    let mac = setup_identity("sharp-mac");
+    let win = setup_identity("sharp-win");
+    trust_peer(&win, &mac);
+    let limits = default_limits();
+    let server = AgentServer {
+        identity: win.identity.clone(),
+        trust: Arc::new(TrustStore::open(&win.dir).unwrap()),
+        backend: Arc::new(RecorderBackend::new(default_monitors())),
+        monitors: vec![monitor(ID2, "Dell", 0, 0, 1920, 1080, 100)],
+        limits: limits.clone(),
+        video: Some(receiver.clone()),
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn(async move {
+        let _ = server.run_at(listener, rx).await;
+    });
+    let session = connect_client(&mac, &win.fp_hex, &address, limits).unwrap();
+    wait_state(&session, "connected", Duration::from_secs(5))
+        .await
+        .unwrap();
+    use sharescreen_session::video::prepare_picture;
+    // H.264 or independent frames cannot carry 4:4:4.
+    assert!(prepare_picture(
+        &session,
+        ID2.into(),
+        (1920, 1080, 60, false),
+        true,
+        false,
+        true
+    )
+    .is_err());
+    assert!(prepare_picture(
+        &session,
+        ID2.into(),
+        (1920, 1080, 60, true),
+        false,
+        false,
+        true
+    )
+    .is_err());
+    // Without "hevc_444" in the declaration the controller refuses before sending anything.
+    let saved = session.peer_video_caps.read().unwrap().clone();
+    session
+        .peer_video_caps
+        .write()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .codecs
+        .retain(|c| c != VIDEO_HEVC_444);
+    assert!(prepare_picture(
+        &session,
+        ID2.into(),
+        (1920, 1080, 60, true),
+        true,
+        false,
+        true
+    )
+    .is_err());
+    *session.peer_video_caps.write().unwrap() = saved;
+    prepare_picture(
+        &session,
+        ID2.into(),
+        (1920, 1080, 60, true),
+        true,
+        false,
+        true,
+    )
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while receiver.prepared.lock().unwrap().is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the receiver prepares the 4:4:4 stream");
+    assert!(receiver.chroma444.load(Ordering::SeqCst));
     tx.send(true).unwrap();
     let _ = task.await;
 }

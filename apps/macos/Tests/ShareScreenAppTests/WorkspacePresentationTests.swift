@@ -4,8 +4,8 @@ import XCTest
 
 final class WorkspacePresentationTests: XCTestCase {
     private func present(
-        paired: Bool = true, pairing: Bool = false, connection: String = "connected", arranged: Bool = true,
-        accessibility: Bool = true, controlling: Bool = false, video: String = "off", remote: Bool = false,
+        paired: Bool = true, pairing: Bool = false, connection: ConnectionPhase = .connected, arranged: Bool = true,
+        accessibility: Bool = true, controlling: Bool = false, video: VideoPhase = .off, remote: Bool = false,
         issue: Bool = false
     ) -> WorkspacePresentation {
         WorkspacePresentation(
@@ -16,7 +16,7 @@ final class WorkspacePresentationTests: XCTestCase {
     }
 
     func testFirstLaunchPointsAtPairingAndNothingElse() {
-        let view = present(paired: false, connection: "disconnected", arranged: false, accessibility: false)
+        let view = present(paired: false, connection: .disconnected, arranged: false, accessibility: false)
         XCTAssertEqual(view.headline, "尚未配對裝置")
         XCTAssertEqual(view.tone, .neutral)
         XCTAssertFalse(view.setupComplete)
@@ -25,10 +25,10 @@ final class WorkspacePresentationTests: XCTestCase {
 
     func testExactlyOneStepIsCurrentOrBusyUntilSetupCompletes() {
         let cases = [
-            present(paired: false, connection: "disconnected", arranged: false),
-            present(paired: false, pairing: true, connection: "disconnected", arranged: false),
-            present(connection: "disconnected", arranged: false),
-            present(connection: "connecting", arranged: false),
+            present(paired: false, connection: .disconnected, arranged: false),
+            present(paired: false, pairing: true, connection: .disconnected, arranged: false),
+            present(connection: .disconnected, arranged: false),
+            present(connection: .connecting, arranged: false),
             present(arranged: false),
             present(accessibility: false),
         ]
@@ -39,12 +39,12 @@ final class WorkspacePresentationTests: XCTestCase {
     }
 
     func testPermissionGrantedEarlyShowsDoneWithoutSkippingEarlierSteps() {
-        let view = present(connection: "disconnected", arranged: false, accessibility: true)
+        let view = present(connection: .disconnected, arranged: false, accessibility: true)
         XCTAssertEqual(view.steps.map(\.state), [.done, .current, .pending, .done])
     }
 
     func testSavedArrangementIsNotShownDoneWhileDisconnected() {
-        let view = present(connection: "disconnected", arranged: true)
+        let view = present(connection: .disconnected, arranged: true)
         XCTAssertEqual(view.steps[2].state, .pending)
     }
 
@@ -54,8 +54,8 @@ final class WorkspacePresentationTests: XCTestCase {
         XCTAssertEqual(ready.tone, .ready)
         XCTAssertEqual(ready.steps.map(\.state), [.done, .done, .done, .done])
         XCTAssertTrue(present(controlling: true).setupComplete)
-        XCTAssertTrue(present(video: "preparing").setupComplete)
-        XCTAssertEqual(present(video: "preparing").tone, .busy)
+        XCTAssertTrue(present(video: .preparing).setupComplete)
+        XCTAssertEqual(present(video: .preparing).tone, .busy)
     }
 
     func testMenuSymbolDistinguishesWhoOwnsThePointer() {
@@ -66,13 +66,13 @@ final class WorkspacePresentationTests: XCTestCase {
     }
 
     func testDroppedConnectionIsAWarningButNeverLooksReady() {
-        let dropped = present(connection: "disconnected", issue: true)
+        let dropped = present(connection: .disconnected, issue: true)
         XCTAssertEqual(dropped.tone, .warning)
         XCTAssertEqual(dropped.badge, "已中斷")
         XCTAssertFalse(dropped.setupComplete)
-        let failed = present(connection: "error")
+        let failed = present(connection: .error)
         XCTAssertEqual(failed.tone, .warning)
-        let idle = present(connection: "disconnected")
+        let idle = present(connection: .disconnected)
         XCTAssertEqual(idle.tone, .neutral)
         XCTAssertEqual(idle.badge, "未連線")
     }
@@ -84,7 +84,7 @@ final class WorkspacePresentationTests: XCTestCase {
     }
 
     func testMacModeIsNamedInTheHeadline() {
-        XCTAssertEqual(present(video: "active").headline, "延伸桌面已顯示")
-        XCTAssertEqual(present(controlling: true, video: "active").headline, "延伸桌面使用中")
+        XCTAssertEqual(present(video: .active).headline, "延伸桌面已顯示")
+        XCTAssertEqual(present(controlling: true, video: .active).headline, "延伸桌面使用中")
     }
 }

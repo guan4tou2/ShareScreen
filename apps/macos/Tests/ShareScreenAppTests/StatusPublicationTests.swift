@@ -23,7 +23,7 @@ final class StatusPublicationTests: XCTestCase {
         XCTAssertEqual(app.peerAppVersion, StreamProfile.release)
         snapshot.peer_app_version = "0.6.0"
         app.updateConnection(snapshot)
-        XCTAssertEqual(app.connectionState, "disconnected")
+        XCTAssertEqual(app.connectionState, .disconnected)
         XCTAssertNil(app.peerAppVersion)
         XCTAssertTrue(app.connectionMessage.contains("0.6.0"))
         XCTAssertTrue(app.connectionMessage.contains(StreamProfile.release.replacingOccurrences(of: "-dev", with: "")))

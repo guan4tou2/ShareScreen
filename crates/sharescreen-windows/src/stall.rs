@@ -80,6 +80,15 @@ pub fn note(line: &str) {
     }
 }
 
+/// Send `note` lines to `path` without the stall watcher, for a process that has no marked
+/// loop (the window). Does nothing when a log is already set.
+pub fn log_only(path: PathBuf) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = PATH.set(path);
+}
+
 /// Start the watcher thread. It writes to `path` and never blocks the receiver.
 pub fn watch(path: PathBuf) {
     if let Some(dir) = path.parent() {

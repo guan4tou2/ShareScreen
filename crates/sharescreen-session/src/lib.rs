@@ -20,11 +20,13 @@ pub mod clipboard;
 pub mod desk;
 pub mod error;
 pub mod ffi;
+pub mod files;
 pub mod framing;
 pub mod fsutil;
 pub mod host;
 pub mod identity;
 pub mod input;
+pub mod paste;
 pub mod pipeline;
 pub mod queue_delay;
 pub mod reverse;
@@ -44,9 +46,9 @@ pub mod video;
 
 pub mod diagnostics;
 
+pub mod build_info;
 pub mod link_probe;
 pub mod pairing;
 pub mod pairing_ffi;
-pub mod peer_update;
+pub mod peer_names;
 pub mod shared;
-pub mod updates;

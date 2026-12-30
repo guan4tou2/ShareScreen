@@ -1,6 +1,7 @@
 import AppKit
 
-/// Applies authenticated, bounded events on the main run loop only during a one-time grant.
+/// Applies authenticated, bounded events on the main run loop: the Mac accepting control
+/// (ReceiverCard) and the Windows desk (DeskInputConsumer).
 final class ReverseInput {
     var tag: Int64?
     var dragging: Bool { !buttons.isEmpty }
@@ -34,7 +35,7 @@ final class ReverseInput {
         }
     }
 
-    func start(_ session: SessionBridge, bounds: CGRect, source: (() -> [[Int]])? = nil, stop: @escaping () -> Void)
+    func start(bounds: CGRect, source: @escaping () -> [[Int]], stop: @escaping () -> Void)
         -> Bool
     {
         finish()
@@ -57,13 +58,13 @@ final class ReverseInput {
             finish()
             return false
         }
-        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self, weak session] _ in
-            guard let self, let session else { return }
+        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
+            guard let self else { return }
             guard CGDisplayBounds(CGMainDisplayID()) == self.target else {
                 stop()
                 return
             }
-            for event in source?() ?? session.receivedEvents() { self.apply(event) }
+            for event in source() { self.apply(event) }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
@@ -149,63 +150,4 @@ final class ReverseInput {
         release()
     }
     deinit { finish() }
-}
-
-extension AppState {
-    func allowWindowsControl() {
-        guard connectionState == "connected", sessionRoles?.send_input == true,
-            let peer = routeFingerprint, peer == expectedFingerprint, peer.count == 64,
-            !controlling, !switchingMode, videoPhase != "active", !checkingLink,
-            AXIsProcessTrusted()
-        else { return }
-        let address = attemptedAddress
-        guard !address.isEmpty else { return }
-        disconnect()
-        reverseRequested = true
-        routeFingerprint = peer
-        attemptedAddress = address
-        connectionState = "connecting"
-        connectionMessage = "正在等待 Windows 開啟控制視窗…"
-        // Allow the old transport to release its session slot first.
-        let timer = Timer(timeInterval: 0.75, repeats: false) { [weak self] _ in
-            guard let self, self.reverseRequested else { return }
-            let bounds = CGDisplayBounds(CGMainDisplayID())
-            guard AXIsProcessTrusted(), self.expectedFingerprint == peer,
-                self.session.receive(address: address, peer: peer, bounds: bounds),
-                self.reverseInput.start(self.session, bounds: bounds, stop: { [weak self] in self?.disconnect() })
-            else {
-                self.disconnect()
-                self.connectionMessage = "無法開始接收，請核對權限與配對"
-                return
-            }
-            let poll = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.pollConnection() }
-            self.statusTimer = poll
-            RunLoop.main.add(poll, forMode: .common)
-        }
-        statusTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
-    }
-
-    func updateReverseConnection(_ snapshot: SessionSnapshot) {
-        if snapshot.state == "connecting" { return }
-        guard snapshot.state == "connected", snapshot.roles?.receive_input == true,
-            snapshot.peer_fingerprint == routeFingerprint, AXIsProcessTrusted()
-        else {
-            disconnect()
-            connectionMessage = "\(peerName)的控制已結束。若無法啟動，請確認兩端版本相同並已開始一般共享。"
-            return
-        }
-        if let mismatch = VersionPolicy.mismatch(peer: snapshot.peer_app_version) {
-            disconnect()
-            connectionMessage = mismatch
-            return
-        }
-        if connectionState != "connected" {
-            connectionState = "connected"
-            sessionRoles = snapshot.roles
-            peerAppVersion = snapshot.peer_app_version
-            peerPlatform = snapshot.peer_platform
-            connectionMessage = "已允許\(peerName)控制本機主螢幕，僅限本次連線"
-        }
-    }
 }

@@ -16,6 +16,9 @@ extension AppState {
         }
         config.deviceProfiles = deviceProfiles
         config.lastAddress = remoteAddress
+        config.standbyMode = standbyMode.rawValue
+        config.standbyVideo = standbyVideo
+        config.statusHints = statusHints
         config.automaticConnection = automaticConnection
         config.resumeControlAutomatically = resumeControlAutomatically
         config.sharedPeerInput = sharedPeerInput
@@ -23,10 +26,10 @@ extension AppState {
         config.inputMethodShortcut = inputMethodShortcut.rawValue
         config.pointerGain = pointerGain
         config.scrollGain = scrollGain
+        config.sharedMouseGain = sharedMouseGain
         config.preferredMode = preferredMode
         config.peerName = String(peerDisplayName.prefix(64))
         config.clipboardSync = clipboardSync
-        config.clipboardOnly = clipboardOnly
         config.displayBindings = displayBindings
         config.receiverStableID = receiverStableID
     }
@@ -35,26 +38,37 @@ extension AppState {
         imagesRequested = false
         if !clipboardSync {
             imageAgreement = false
-            receivedFile = nil
+            fileQueue = FileQueue()
             transferNotice = ""
         }
         saveConnectionSettings()
-        guard connectionState == "connected", clipboardSupported else { return }
+        guard connectionState == .connected, clipboardSupported else { return }
         _ = session.clipboardEnable(clipboardSync)
         clipboard.reset()
     }
+    /// Reads received files and progress; publishes only changes.
+    func refreshFiles() {
+        guard var next = session.files() else { return }
+        if let notice = next.notice { transferNotice = notice }
+        next.notice = nil
+        if fileQueue != next {
+            if next.files.count > fileQueue.files.count { transferNotice = "收到檔案，請確認來源再另存。" }
+            fileQueue = next
+        }
+    }
     /// Runs with every status poll (five times a second while a session exists).
     func syncClipboard(_ snapshot: SessionSnapshot) {
-        let agreed = clipboardSync && snapshot.images_enabled == true && snapshot.state == "connected"
+        let agreed = clipboardSync && snapshot.images_enabled == true && snapshot.connectionPhase == .connected
         if imageAgreement != agreed {
             imageAgreement = agreed
             clipboard.reset()
         }
-        let supported = snapshot.state == "connected" && snapshot.clipboard_supported == true
+        let supported = snapshot.connectionPhase == .connected && snapshot.clipboard_supported == true
         if clipboardSupported != supported { clipboardSupported = supported }
         guard supported else {
             imagesRequested = false
             clipboardAnnounced = false
+            if pendingPaste != nil || paste != PasteState() { endPaste() }
             return
         }
         if !clipboardAnnounced {
@@ -72,15 +86,10 @@ extension AppState {
             imagesRequested = true
             session.requestImages(true)
         }
+        syncFilePaste()
         if imageAgreement, let wire = clipboard.localPNG() { _ = session.sendAttachment(wire) }
-        if let wire = session.takeAttachment() {
-            if let file = SharedFile(wire: wire) {
-                receivedFile = file
-                transferNotice = "收到檔案，請確認來源再另存。"
-            } else if imageAgreement {
-                clipboard.applyPNG(wire)
-            }
-        }
+        if let wire = session.takeAttachment(), imageAgreement { clipboard.applyPNG(wire) }
+        refreshFiles()
         if let text = clipboard.localChange() { _ = session.clipboardOffer(text) }
         if let text = session.clipboardTake() {
             clipboard.apply(text)
@@ -100,10 +109,22 @@ extension AppState {
         fillConnectionSettings(&config)
         do { try store.save(config) } catch { alertMessage = "連線設定保存失敗：\(error)" }
     }
+    /// Held keys would come up as different keys under a new mapping, so control stops first
+    /// (every held key is released), the mapping changes, and control starts again.
+    func changeModifiers(_ mode: WindowsModifierMode) {
+        guard mode != windowsModifiers else { return }
+        let resume = controlling && connectionState == .connected
+        if resume { stopControl(preservingMode: true) }
+        windowsModifiers = mode
+        updateInputTuning()
+        if resume { startControl(activate: false) }
+    }
     func updateInputTuning() {
         let tuning = InputTuning(pointer: pointerGain, scroll: scrollGain)
         pointerGain = tuning.pointer
         scrollGain = tuning.scroll
+        sharedMouseGain = InputTuning.sharedGain(sharedMouseGain)
+        input.sharedGain = sharedMouseGain
         input.options = inputOptions
         input.crossingSettings = edgeCrossing
         input.setTuning(tuning)

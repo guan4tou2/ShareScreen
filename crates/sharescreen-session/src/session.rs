@@ -44,7 +44,6 @@ pub type ControllerOpen = Arc<dyn Fn(std::sync::Weak<SessionInner>, u32, u32) + 
 pub struct SessionLimits {
     pub receiver_grant: Option<Arc<crate::host::Grant>>,
     pub workspace: Option<Arc<Mutex<std::sync::Weak<SessionInner>>>>,
-    pub open_desk: Option<crate::desk::Open>,
     pub open_controller: Option<ControllerOpen>,
     pub receive_target: Option<(u32, u32, Arc<dyn InputBackend>)>,
     pub clipboard_only: bool,
@@ -71,10 +70,6 @@ pub struct SessionLimits {
     pub status_observer: Option<Arc<dyn Fn(String) + Send + Sync>>,
     pub network_inventory:
         Option<Arc<dyn Fn() -> sharescreen_protocol::NetworkInventory + Send + Sync>>,
-    /// Controller: the agent installer this app carries, offered to older agents.
-    pub update_source: Option<Arc<crate::peer_update::UpdateSource>>,
-    /// Agent: the directory a received installer is saved in. None: updates are not accepted.
-    pub update_sink: Option<Arc<crate::peer_update::UpdateSink>>,
     /// Agent: its own mouse and keyboard may drive the controller's pointer (shared.rs).
     pub shared_input: bool,
 }
@@ -98,7 +93,6 @@ impl Default for SessionLimits {
         SessionLimits {
             receiver_grant: None,
             workspace: None,
-            open_desk: None,
             open_controller: None,
             receive_target: None,
             clipboard_only: false,
@@ -113,8 +107,6 @@ impl Default for SessionLimits {
             environment_check: None,
             network_inventory: None,
             status_observer: None,
-            update_source: None,
-            update_sink: None,
             shared_input: false,
         }
     }
@@ -145,13 +137,10 @@ pub struct SessionInner {
     pub video: crate::video::VideoHub,
     pub clipboard: crate::clipboard::Clipboard,
     pub workspace_layout: Mutex<Option<(u64, String)>>,
-    pub workspace_edit: Mutex<Option<serde_json::Value>>,
     pub workspace_access: AtomicBool,
     pub workspace_request: std::sync::atomic::AtomicU8,
     /// Accepted remote input, for the receiver to show that someone controls it now.
     pub input_activity: InputActivity,
-    pub desk: crate::desk::Desk,
-    pub reverse_queue: OnceLock<Arc<crate::reverse::Queue>>,
     pub peer_jpeg: AtomicBool,
     pub peer_video: AtomicBool,
     pub roles: OnceLock<sharescreen_protocol::roles::Offer>,
@@ -163,14 +152,21 @@ pub struct SessionInner {
     pub monitors: RwLock<Vec<MonitorInfo>>,
     pub peer_fingerprint: RwLock<Option<String>>,
     pub peer_app_version: RwLock<Option<String>>,
-    pub update: crate::peer_update::Update,
+    /// What the peer's video receiver decodes; None until its Capabilities arrive.
+    pub peer_video_caps: RwLock<Option<sharescreen_protocol::VideoCapabilities>>,
     pub shared: crate::shared::Shared,
     /// Agent: the controller handles AgentLocked, so a lock pauses the session instead of ending it.
     pub peer_lock_aware: AtomicBool,
+    /// The peer's Hello lists `FEATURE_LARGE_FILES`.
+    pub peer_large_files: AtomicBool,
+    /// The peer's Hello lists `FEATURE_FILE_PASTE`.
+    pub peer_file_paste: AtomicBool,
     /// Agent: this computer is locked. Controller: the agent said it is locked.
     pub agent_locked: AtomicBool,
     /// Peer OS from Hello ("macos" / "windows"); None for older peers.
     pub peer_platform: RwLock<Option<&'static str>>,
+    /// The peer's computer name from its Hello, filtered; None from peers before 0.15.
+    pub peer_display_name: RwLock<Option<String>>,
     pub guard: Mutex<InputGuard>,
     pub(crate) input_lock: Mutex<()>,
     pub seq: AtomicU64,
@@ -220,12 +216,9 @@ impl SessionInner {
             },
             roles: OnceLock::new(),
             workspace_layout: Default::default(),
-            workspace_edit: Default::default(),
             workspace_access: AtomicBool::new(false),
             workspace_request: Default::default(),
             input_activity: Default::default(),
-            desk: Default::default(),
-            reverse_queue: OnceLock::new(),
             peer_jpeg: Default::default(),
             peer_video: AtomicBool::new(false),
             fingerprint_hex,
@@ -235,11 +228,14 @@ impl SessionInner {
             monitors: RwLock::new(monitors),
             peer_fingerprint: RwLock::new(None),
             peer_app_version: RwLock::new(None),
-            update: Default::default(),
+            peer_video_caps: RwLock::new(None),
             shared: Default::default(),
             peer_lock_aware: AtomicBool::new(false),
+            peer_large_files: AtomicBool::new(false),
+            peer_file_paste: AtomicBool::new(false),
             agent_locked: AtomicBool::new(false),
             peer_platform: RwLock::new(None),
+            peer_display_name: RwLock::new(None),
             guard: Mutex::new(InputGuard::new(Vec::new())),
             input_lock: Mutex::new(()),
             seq: AtomicU64::new(0),
@@ -327,15 +323,16 @@ impl SessionInner {
             _ => None,
         };
         serde_json::json!({
-            "workspace_edit":self.workspace_edit.lock().unwrap().take(),"workspace_request":self.workspace_request.swap(0,Ordering::SeqCst),
+            "workspace_request":self.workspace_request.swap(0,Ordering::SeqCst),
             "state": phase.state_str(),
             "roles":self.roles.get(),
             "error": error,
             "peer_fingerprint": self.peer_fingerprint.read().unwrap().clone(),
             "peer_app_version": self.peer_app_version.read().unwrap().clone(),
-            "update": self.update.status_json(),
+            "peer_video_caps": self.peer_video_caps.read().unwrap().clone(),
             "peer_locked": self.agent_locked.load(Ordering::SeqCst),
             "peer_platform": *self.peer_platform.read().unwrap(),
+            "peer_display_name": self.peer_display_name.read().unwrap().clone(),
             "monitors": self.monitors.read().unwrap().clone(),
             "network": self.diagnostics.snapshot(),
             "video": self.video.status(), "video_supported":self.peer_video.load(Ordering::SeqCst),
@@ -522,25 +519,9 @@ fn apply_payload(
             }
             Ok(())
         }
-        ControlMsg::WorkspaceEdit {
-            revision,
-            positions,
-        } => {
-            if !role_client
-                || !(2..=8).contains(&positions.len())
-                || positions
-                    .iter()
-                    .flatten()
-                    .any(|v| v.unsigned_abs() > 1_000_000)
-            {
-                return Err("layout-invalid".into());
-            }
-            if inner.workspace_access.load(Ordering::SeqCst) {
-                *inner.workspace_edit.lock().unwrap() =
-                    Some(serde_json::json!({"revision":revision,"positions":positions}))
-            }
-            Ok(())
-        }
+        // A 0.14 receiver's arrangement suggestion. 0.15 edits the arrangement only on the
+        // controller, so it is accepted (the session goes on) and dropped.
+        ControlMsg::WorkspaceEdit { .. } => Ok(()),
         ControlMsg::WorkspaceAccess { enabled }
             if !role_client
                 && inner
@@ -555,7 +536,10 @@ fn apply_payload(
         ControlMsg::WorkspaceRequest {
             action: action @ 1..=3,
         } if role_client => {
-            if (action == 3 || inner.workspace_access.load(Ordering::SeqCst))
+            // 3 asked for the 0.14 two-way invitation (replaced by the shared pointer): accepted
+            // so an older receiver's request does not end the session, and dropped.
+            if action != 3
+                && inner.workspace_access.load(Ordering::SeqCst)
                 && inner
                     .roles
                     .get()
@@ -569,12 +553,11 @@ fn apply_payload(
             Err("workspace-direction".into())
         }
         ControlMsg::DeskGrant { epoch, edges } if !role_client => {
-            crate::desk::open(inner, epoch, edges)
+            crate::desk::refuse(inner, epoch, &edges)
         }
-        ControlMsg::DeskEvent { epoch, data } if role_client => inner.desk.receive(epoch, data),
-        ControlMsg::DeskPause { epoch, landing } if !role_client => {
-            crate::desk::pause(inner, epoch, landing)
-        }
+        // Only follow a desk this app never opens (0.14 peers); nothing to do.
+        ControlMsg::DeskEvent { .. } if role_client => Ok(()),
+        ControlMsg::DeskPause { .. } if !role_client => Ok(()),
         ControlMsg::DeskGrant { .. }
         | ControlMsg::DeskEvent { .. }
         | ControlMsg::DeskPause { .. } => Err("desk-direction".into()),
@@ -695,8 +678,7 @@ fn apply_payload(
                 }
                 // Only park beneath this session's existing Mac receiver, after
                 // all held inputs have been released. Never click a covered desktop.
-                if returning_to_mac && !inner.desk.armed() && inner.video.status().phase == "active"
-                {
+                if returning_to_mac && inner.video.status().phase == "active" {
                     if let Some(id) = inner.video.blocked_monitor() {
                         if let Some(monitor) = inner.monitors().into_iter().find(|m| m.id == id) {
                             backend
@@ -751,18 +733,14 @@ fn apply_payload(
             }
             Ok(())
         }
-        // In-app update (peer_update.rs): offers and pieces go to an agent, requests to a
-        // controller. Either end refuses one in the wrong direction.
-        ControlMsg::UpdateOffer {
-            version,
-            build,
-            size,
-            sha256,
-        } => {
+        // In-app updates from the paired Mac were removed in 0.15 (updates come from GitHub
+        // Releases). A 0.14 peer still knows these messages: they are accepted in the right
+        // direction and ignored, so an older controller never ends the session over them.
+        ControlMsg::UpdateOffer { .. } => {
             if role_client {
                 return Err("unexpected-update-offer".into());
             }
-            inner.update.on_offer(inner, version, build, size, sha256)
+            Ok(())
         }
         ControlMsg::AgentLocked { locked } => {
             if !role_client {
@@ -790,13 +768,14 @@ fn apply_payload(
             if !role_client {
                 return Err("unexpected-update-request".into());
             }
-            inner.update.on_request(inner, &build)
+            let _ = build;
+            Ok(())
         }
-        ControlMsg::UpdateChunk { index, count, data } => {
+        ControlMsg::UpdateChunk { .. } => {
             if role_client {
                 return Err("unexpected-update-chunk".into());
             }
-            inner.update.on_chunk(inner, index, count, data)
+            Ok(())
         }
         ControlMsg::AttachmentChunk {
             transfer,
@@ -807,11 +786,17 @@ fn apply_payload(
             if !inner.clipboard.active(!role_client) || !crate::clipboard::modern(inner) {
                 return Ok(());
             }
-            if let Some(wire) = inner
-                .clipboard
-                .attachments
-                .accept(transfer, index, count, data)?
-            {
+            let wire = inner.clipboard.attachments.accept(
+                transfer,
+                index,
+                count,
+                data,
+                inner.limits.clipboard.as_deref(),
+            )?;
+            crate::paste::after_accept(inner, !role_client);
+            if let Some(wire) = wire {
+                // A copied picture replaced the peer's copied files.
+                inner.clipboard.attachments.paste.remote_replaced();
                 if let Some(backend) = &inner.limits.clipboard {
                     backend.set_attachment(wire)
                 } else {
@@ -820,6 +805,10 @@ fn apply_payload(
             }
             Ok(())
         }
+        msg @ (ControlMsg::ClipboardFiles { .. }
+        | ControlMsg::FilePasteRequest { .. }
+        | ControlMsg::FilePasteReady { .. }
+        | ControlMsg::FilePasteFailed { .. }) => crate::paste::handle(inner, !role_client, msg),
         ControlMsg::ClipboardChunk {
             transfer,
             index,
@@ -828,6 +817,10 @@ fn apply_payload(
         } => {
             // The agent is the end with an input backend.
             let agent = !role_client;
+            if index == 0 {
+                // Copied text replaced the peer's copied files.
+                inner.clipboard.attachments.paste.remote_replaced();
+            }
             if let Some(text) = inner
                 .clipboard
                 .accept(agent, transfer, index, count, &data)?

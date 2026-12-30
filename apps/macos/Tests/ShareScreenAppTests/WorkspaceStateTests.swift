@@ -35,20 +35,36 @@ final class WorkspaceStateTests: XCTestCase {
             let (x, y) = (luminance(a), luminance(b))
             return (max(x, y) + 0.05) / (min(x, y) + 0.05)
         }
-        for surface in [WorkspaceUI.colorWindow, WorkspaceUI.colorCard, WorkspaceUI.colorWell] {
-            XCTAssertGreaterThanOrEqual(ratio(WorkspaceUI.colorInk, surface), 4.5)
-            XCTAssertGreaterThanOrEqual(ratio(WorkspaceUI.colorMuted, surface), 4.5)
-            XCTAssertGreaterThanOrEqual(ratio(WorkspaceUI.colorAccentInk, surface), 4.5)
-            XCTAssertGreaterThanOrEqual(ratio(WorkspaceUI.colorDangerInk, surface), 4.5)
+        typealias Theme = (
+            window: Int, card: Int, well: Int, ink: Int, muted: Int, accentInk: Int, dangerInk: Int, accent: Int,
+            danger: Int
+        )
+        let dark: Theme = (
+            WorkspaceUI.colorWindow, WorkspaceUI.colorCard, WorkspaceUI.colorWell, WorkspaceUI.colorInk,
+            WorkspaceUI.colorMuted, WorkspaceUI.colorAccentInk, WorkspaceUI.colorDangerInk, WorkspaceUI.colorAccent,
+            WorkspaceUI.colorDanger
+        )
+        let light: Theme = (
+            WorkspaceUI.colorWindowLight, WorkspaceUI.colorCardLight, WorkspaceUI.colorWellLight,
+            WorkspaceUI.colorInkLight, WorkspaceUI.colorMutedLight, WorkspaceUI.colorAccentInkLight,
+            WorkspaceUI.colorDangerInkLight, WorkspaceUI.colorAccentLight, WorkspaceUI.colorDangerLight
+        )
+        for theme in [dark, light] {
+            for surface in [theme.window, theme.card, theme.well] {
+                XCTAssertGreaterThanOrEqual(ratio(theme.ink, surface), 4.5)
+                XCTAssertGreaterThanOrEqual(ratio(theme.muted, surface), 4.5)
+                XCTAssertGreaterThanOrEqual(ratio(theme.accentInk, surface), 4.5)
+                XCTAssertGreaterThanOrEqual(ratio(theme.dangerInk, surface), 4.5)
+            }
+            XCTAssertGreaterThanOrEqual(ratio(0xFFFFFF, theme.accent), 4.5)
+            XCTAssertGreaterThanOrEqual(ratio(0xFFFFFF, theme.danger), 4.5)
         }
-        XCTAssertGreaterThanOrEqual(ratio(0xFFFFFF, WorkspaceUI.colorAccent), 4.5)
-        XCTAssertGreaterThanOrEqual(ratio(0xFFFFFF, WorkspaceUI.colorDanger), 4.5)
     }
 }
 
 final class ConnectionModelTests: XCTestCase {
     private func controller(
-        name: String = "", paired: Bool = false, pairing: Bool = false, connection: String = "disconnected",
+        name: String = "", paired: Bool = false, pairing: Bool = false, connection: ConnectionPhase = .disconnected,
         controlling: Bool = false, address: String = "", rtt: Double? = nil
     ) -> ConnectionModel {
         .controller(
@@ -60,14 +76,14 @@ final class ConnectionModelTests: XCTestCase {
         XCTAssertNil(controller().peer)
         XCTAssertEqual(controller(paired: true).peer, "已配對的裝置")
         XCTAssertEqual(controller(name: "桌機", pairing: true).link, .waiting)
-        XCTAssertEqual(controller(name: "桌機", connection: "connecting").link, .waiting)
-        let connected = controller(name: "桌機", connection: "connected", address: "169.254.1.2", rtt: 0.4)
+        XCTAssertEqual(controller(name: "桌機", connection: .connecting).link, .waiting)
+        let connected = controller(name: "桌機", connection: .connected, address: "169.254.1.2", rtt: 0.4)
         XCTAssertEqual(connected.link, .connected)
         XCTAssertEqual(connected.label, "有線直連，往返 1 ms")
         XCTAssertEqual(connected.peerSystem, "Windows")
         XCTAssertEqual(
-            controller(name: "桌機", connection: "connected", controlling: true, address: "10.0.0.2").label, "區域網路")
-        XCTAssertEqual(controller(name: "桌機", connection: "connected", controlling: true).link, .active)
+            controller(name: "桌機", connection: .connected, controlling: true, address: "10.0.0.2").label, "區域網路")
+        XCTAssertEqual(controller(name: "桌機", connection: .connected, controlling: true).link, .active)
     }
     func testReceiverLineFollowsTheHostPhase() {
         XCTAssertEqual(ConnectionModel.receiver(phase: "idle", requester: "", code: "").link, .none)

@@ -33,18 +33,22 @@ enum DiagnosticSummary {
             version.count <= 40
                 && version.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || ".+-".contains($0)) })
             ? version : "開發版"
-        let connected = app.connectionState == "connected"
-        let connection =
-            [
-                "connected": "已建立加密連線", "connecting": WorkspaceUI.phaseConnecting, "reconnecting": "重新連線中",
-                "disconnected": "尚未連線",
-                "error": "連線失敗", "updating": "只用來更新 Windows",
-            ][app.connectionState] ?? "未知狀態"
-        let mode =
-            [
-                "off": WorkspaceUI.windowsMode, "active": WorkspaceUI.macMode,
-                "error": "延伸失敗，已恢復\(WorkspaceUI.windowsMode)",
-            ][app.videoPhase] ?? "顯示模式切換中"
+        let connected = app.connectionState == .connected
+        let connection: String
+        switch app.connectionState {
+        case .connected: connection = "已建立加密連線"
+        case .connecting: connection = WorkspaceUI.phaseConnecting
+        case .reconnecting: connection = "重新連線中"
+        case .disconnected: connection = "尚未連線"
+        case .error: connection = "連線失敗"
+        }
+        let mode: String
+        switch app.videoPhase {
+        case .off: mode = WorkspaceUI.windowsMode
+        case .active: mode = WorkspaceUI.macMode
+        case .error: mode = "延伸失敗，已恢復\(WorkspaceUI.windowsMode)"
+        case .preparing, .ready, .presented, .stopping: mode = "顯示模式切換中"
+        }
         var lines = [
             "ShareScreen 診斷摘要", "版本：\(version)", "建置：\(BuildLabel.text(BuildLabel.current) ?? "未記錄")",
             "macOS：\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)",
@@ -93,7 +97,7 @@ enum DiagnosticSummary {
                 lines.append("Windows 網路介面：未取得近期資料")
             }
         }
-        if app.videoPhase == "active" {
+        if app.videoPhase == .active {
             if let elapsed = app.startupElapsedMS {
                 lines.append("延伸就緒：\(elapsed) ms，\(app.startupRetried ? "重試後成功" : "首次成功")")
             }
@@ -103,7 +107,7 @@ enum DiagnosticSummary {
             if let write = app.networkSnapshot?.video_write_ms {
                 lines.append(String(format: "每幀寫入：%.1f ms", write))
             }
-            if app.videoPhase == "active" {
+            if app.videoPhase == .active {
                 lines.append("接收端要求的關鍵幀：\(app.displayStream.refreshRequests) 次")
             }
             if let queue = app.networkSnapshot?.video_queue_ms {
@@ -155,8 +159,10 @@ enum DiagnosticSummary {
             lines.append("螢幕交接後略過舊移動：\(route.staleMoves)")
         }
         var issues: [String] = []
-        if ["error", "reconnecting"].contains(app.connectionState) { issues.append(issue(app.connectionMessage)) }
-        if app.videoPhase == "error" { issues.append(issue(app.videoMessage)) }
+        if app.connectionState == .error || app.connectionState == .reconnecting {
+            issues.append(issue(app.connectionMessage))
+        }
+        if app.videoPhase == .error { issues.append(issue(app.videoMessage)) }
         if let error = app.inlineError { issues.append(issue(error)) }
         if !issues.isEmpty { lines.append("問題分類：\(Set(issues).sorted().joined(separator: "、"))") }
         lines.append("此摘要含 IP 與裝置狀態；不含配對碼、金鑰、憑證、裝置名稱或鍵盤內容。")
@@ -213,6 +219,53 @@ struct DiagnosticCopyView: View {
             .onChange(of: expanded) { open in summary = open ? DiagnosticSummary.render(app) : "" }
             .onReceive(app.telemetry) { _ in if expanded { summary = DiagnosticSummary.render(app) } }
             .onChange(of: app.connectionState) { _ in if expanded { summary = DiagnosticSummary.render(app) } }
+        }
+    }
+}
+
+/// The four numbers the diagnostics card shows at a glance; "—" when there is no recent sample.
+enum DiagnosticKPI {
+    struct Item: Equatable, Identifiable {
+        let label: String
+        let value: String
+        var id: String { label }
+    }
+    static func items(
+        connected: Bool, snapshot: NetworkSnapshot?, streamID: UInt64?, encodeMS: Double
+    ) -> [Item] {
+        let live = connected ? snapshot : nil
+        func number(_ value: Double?, _ unit: String, digits: Int = 1) -> String {
+            guard let value, value.isFinite else { return "—" }
+            return String(format: "%.\(digits)f \(unit)", value)
+        }
+        let receiver = live?.receiver.flatMap { $0.stream_id == streamID && streamID != nil ? $0 : nil }
+        return [
+            Item(label: "往返延遲", value: number(live?.rtt_ms, "ms")),
+            Item(label: "影像速率", value: number(streamID == nil ? nil : live?.video_mbps, "Mbps")),
+            Item(
+                label: "Windows 顯示",
+                value: number(receiver.map { Double($0.painted_fps_milli) / 1000 }, "fps")),
+            Item(label: "Mac 編碼", value: number(streamID == nil || encodeMS <= 0 ? nil : encodeMS, "ms")),
+        ]
+    }
+}
+
+/// Sampled with the rest of the telemetry; only these four labels redraw.
+struct DiagnosticKPIRow: View {
+    @ObservedObject var app: AppState
+    var body: some View {
+        let items = DiagnosticKPI.items(
+            connected: app.connectionState == .connected, snapshot: app.networkSnapshot,
+            streamID: app.activeStreamID, encodeMS: app.streamPerformance.averageEncodeMS)
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(items) { item in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.label).font(.caption).foregroundStyle(.secondary)
+                    Text(item.value).monospacedDigit()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+            }
         }
     }
 }

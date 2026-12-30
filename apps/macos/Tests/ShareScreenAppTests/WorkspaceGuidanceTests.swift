@@ -27,7 +27,7 @@ final class WorkspaceGuidanceTests: XCTestCase {
         }
         let app = RemoteLayoutTests().makeState()
         XCTAssertTrue(app.peerVersionMessage.contains("版本相同"))
-        app.connectionState = "connected"
+        app.connectionState = .connected
         app.peerAppVersion = StreamProfile.release
         XCTAssertTrue(app.peerVersionMessage.contains("與本機版本相同"))
     }
@@ -50,18 +50,18 @@ final class WorkspaceGuidanceTests: XCTestCase {
         let app = RemoteLayoutTests().makeState()
         app.automaticConnection = true
         app.expectedFingerprint = String(repeating: "a", count: 64)
-        app.connectionState = "connected"
+        app.connectionState = .connected
         app.prepareForSleep()
         XCTAssertFalse(app.controlling)
-        XCTAssertEqual(app.videoPhase, "off")
-        XCTAssertEqual(app.connectionState, "disconnected")
+        XCTAssertEqual(app.videoPhase, .off)
+        XCTAssertEqual(app.connectionState, .disconnected)
         XCTAssertTrue(app.connectionMessage.contains("會重新尋找"))
         app.disconnect()
         app.resumeAfterSleep()
-        XCTAssertEqual(app.connectionState, "disconnected")
+        XCTAssertEqual(app.connectionState, .disconnected)
         XCTAssertFalse(app.controlling)
         app.automaticConnection = false
-        app.connectionState = "connected"
+        app.connectionState = .connected
         app.prepareForSleep()
         XCTAssertFalse(app.connectionMessage.contains("會重新尋找"))
     }
@@ -80,7 +80,7 @@ final class WorkspaceGuidanceTests: XCTestCase {
         app.automaticConnection = true
         app.updateConnection(
             SessionSnapshot(state: "error", error: "trust: revoked", peer_fingerprint: "peer", monitors: []))
-        XCTAssertEqual(app.connectionState, "error")
+        XCTAssertEqual(app.connectionState, .error)
         XCTAssertTrue(app.linkMessage.contains("自動恢復已停止"))
         XCTAssertFalse(app.controlling)
     }

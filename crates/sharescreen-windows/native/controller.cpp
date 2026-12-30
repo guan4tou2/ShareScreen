@@ -8,8 +8,38 @@
 #include <cstdint>
 #include "edge_route.hpp"
 #include "input_options.hpp"
+#include "manager_theme.hpp"
 
 namespace {
+// Task 5.3: the control window follows Windows' light or dark app theme; high contrast wins.
+struct PadColors {
+    COLORREF window, ink, muted, line, accent;
+};
+PadColors padColors() {
+    using namespace sharescreen::theme;
+    const auto choice = choose(appsUseLightTheme(), highContrastOn());
+    auto pick = [&](unsigned value, int system) {
+        return choice.systemColors ? GetSysColor(system) : (COLORREF)rgb24(value);
+    };
+    return {pick(choice.palette->window, COLOR_WINDOW), pick(choice.palette->ink, COLOR_WINDOWTEXT),
+            pick(choice.palette->muted, COLOR_GRAYTEXT), pick(choice.palette->line, COLOR_WINDOWTEXT),
+            pick(choice.palette->accent, COLOR_HIGHLIGHT)};
+}
+void darkTitleBar(HWND w) {
+    using namespace sharescreen::theme;
+    BOOL dark = choose(appsUseLightTheme(), highContrastOn()).dark;
+    if (auto dll = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
+        using SetAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+        if (auto set = (SetAttribute)GetProcAddress(dll, "DwmSetWindowAttribute")) set(w, 20, &dark, sizeof(dark));
+        FreeLibrary(dll);
+    }
+}
+int scaled(HWND w, int value) {
+    HDC dc = GetDC(w);
+    const int dpi = dc ? GetDeviceCaps(dc, LOGPIXELSY) : 96;
+    if (dc) ReleaseDC(w, dc);
+    return MulDiv(value, dpi > 0 ? dpi : 96, 96);
+}
 using Callback = int (*)(void*,int,int,int);
 struct Pad {
     Callback send;
@@ -24,25 +54,30 @@ struct Pad {
     POINT center{};
     sharescreen::EdgeRoute route{};
     HWND previous=nullptr;
-    int strip=-1;
-    RECT band{};
-    POINT back{};
-    bool vertical=false,invite=false, accepted=false;
+    RECT collapse{};             // the "收合為右側邊緣（F8）" button, in client coordinates
+    ULONGLONG hintUntil=0,lastHint=0;
+    // Windows refused to bring the edge to the front: widen it for two seconds into a strip
+    // that says to click it, since a click always grants the foreground.
+    void refused(HWND w){
+        const auto now=GetTickCount64();
+        if(!edge||active||now-lastHint<3000)return;
+        lastHint=now;hintUntil=now+2000;
+        POINT pt{};GetCursorPos(&pt);
+        const int width=scaled(w,200),height=scaled(w,40);
+        const int top=std::clamp(int(pt.y)-height/2,int(surface.top),int(surface.bottom)-height);
+        SetWindowPos(w,HWND_TOPMOST,surface.right-width,top,width,height,SWP_NOACTIVATE);
+        SetLayeredWindowAttributes(w,0,235,LWA_ALPHA);
+        InvalidateRect(w,nullptr,TRUE);
+        SetTimer(w,2,2000,nullptr);
+    }
     void dock(HWND w){
-        if(strip>=0){
-            SetWindowPos(w,HWND_TOPMOST,band.left,band.top,band.right-band.left,band.bottom-band.top,
-                SWP_FRAMECHANGED|SWP_NOACTIVATE|SWP_SHOWWINDOW);
-            SetLayeredWindowAttributes(w,0,200,LWA_ALPHA);
-            InvalidateRect(w,nullptr,TRUE);
-            return;
-        }
+        hintUntil=0;KillTimer(w,2);
         SetWindowPos(w,HWND_TOPMOST,surface.right-4,surface.top,4,surface.bottom-surface.top,
             SWP_FRAMECHANGED|SWP_NOACTIVATE|SWP_SHOWWINDOW);
         SetLayeredWindowAttributes(w,0,200,LWA_ALPHA);
         InvalidateRect(w,nullptr,TRUE);
     }
     void toggle(HWND w){
-        if(strip>=0){PostMessageW(w,WM_CLOSE,0,0);return;}
         if(active||transition)return;
         if(edge){
             edge=false;
@@ -68,15 +103,13 @@ struct Pad {
         dock(w);
     }
     void enter(HWND w){
-        if(strip>=0&&!send(context,11,0,0))return;
         if(!edge||active||transition||GetAsyncKeyState(VK_LBUTTON)<0||GetAsyncKeyState(VK_RBUTTON)<0)return;
         POINT pt{};
         if(!GetCursorPos(&pt)||WindowFromPoint(pt)!=w)return;
         previous=GetForegroundWindow();
-        if(previous!=w&&!SetForegroundWindow(w))return;
+        if(previous!=w&&!SetForegroundWindow(w)){refused(w);return;}
         SetFocus(w);
-        if(GetForegroundWindow()!=w||GetFocus()!=w)return;
-        back={std::clamp(pt.x,surface.left+12,surface.right-13),std::clamp(pt.y,surface.top+12,surface.bottom-13)};
+        if(GetForegroundWindow()!=w||GetFocus()!=w){refused(w);return;}
         route.enter(pt.y-surface.top,surface.bottom-surface.top,height);
         center={(surface.left+surface.right)/2,(surface.top+surface.bottom)/2};
         transition=true;
@@ -87,11 +120,8 @@ struct Pad {
         horizontal={};verticalGain={};wheel[0]={};wheel[1]={};
         options=sharescreen::inputOptions.load();
         active=true;
-        if(strip>=0)SetTimer(w,1,16,nullptr);
         SetCursor(nullptr);
-        bool ok=SetCursorPos(center.x,center.y)&&(strip>=0?
-            emit(w,5,strip,vertical ? pt.y-surface.top:pt.x-surface.left)
-            :emit(w,1,route.x,route.y));
+        bool ok=SetCursorPos(center.x,center.y)&&emit(w,1,route.x,route.y);
         transition=false;
         if(!ok)pause(w);
     }
@@ -103,7 +133,6 @@ struct Pad {
     void pause(HWND window){
         if(!active)return;
         active=false;
-        if(strip>=0)SetTimer(window,1,200,nullptr);
         transition=true;
         buttons=0;
         if(GetCapture()==window)ReleaseCapture();
@@ -111,8 +140,7 @@ struct Pad {
         if(edge){
             dock(window);
             SetCursor(LoadCursorW(nullptr,IDC_ARROW));
-            if(strip>=0)SetCursorPos(back.x,back.y);
-            else SetCursorPos(surface.right-24,surface.top+route.map(route.y,height,surface.bottom-surface.top));
+            SetCursorPos(surface.right-24,surface.top+route.map(route.y,height,surface.bottom-surface.top));
             if(GetForegroundWindow()==window&&previous&&previous!=window&&IsWindow(previous))SetForegroundWindow(previous);
         }
         transition=false;
@@ -132,10 +160,6 @@ struct Pad {
                 if(SetCursorPos(center.x,center.y))return true;
                 pause(window);return false;
             }
-            if(strip>=0){
-                if(!SetCursorPos(center.x,center.y)){pause(window);return false;}
-                return emit(window,1,dx,dy);
-            }
             if(!route.move(dx,dy,width,height,buttons!=0)||!SetCursorPos(center.x,center.y)){
                 pause(window);return false;
             }
@@ -152,37 +176,13 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM key,LPARAM l){
     if(msg==WM_NCCREATE)SetWindowLongPtrW(w,GWLP_USERDATA,(LONG_PTR)((CREATESTRUCTW*)l)->lpCreateParams);
     auto* p=(Pad*)GetWindowLongPtrW(w,GWLP_USERDATA);
     if(!p)return DefWindowProcW(w,msg,key,l);
-    if(p->strip>=0||p->invite){
-        if(msg==WM_TIMER){
-            if(!p->active&&!p->invite){
-                if(!p->send(p->context,11,0,0))PostMessageW(w,WM_CLOSE,0,0);
-            }
-            else {
-                int state=p->send(p->context,8,0,0);
-                if(!state)PostMessageW(w,WM_CLOSE,0,0);
-                else if(state>1){
-                    p->pause(w);
-                    if(state==3)SetCursorPos(p->send(p->context,9,0,0),p->send(p->context,10,0,0));
-                }
-            }
-            if(p->active&&(GetForegroundWindow()!=w||GetFocus()!=w))p->pause(w);
-            return 0;
-        }
-        if(msg==WM_DISPLAYCHANGE){PostMessageW(w,WM_CLOSE,0,0);return 0;}
-        if((msg>=WM_MOUSEFIRST&&msg<=WM_MOUSELAST)||(msg>=WM_KEYFIRST&&msg<=WM_KEYLAST)){
-            if(GetMessageExtraInfo()==0x53534352)return 0;
-            if(msg==WM_KEYDOWN&&key==VK_ESCAPE){PostMessageW(w,WM_CLOSE,0,0);return 0;}
-            if(p->invite){
-                if(msg==WM_LBUTTONDOWN&&GetForegroundWindow()==w)p->buttons=1;
-                if(msg==WM_LBUTTONUP&&p->buttons&&GetForegroundWindow()==w)p->accepted=true;
-                return 0;
-            }
-            if(p->active&&GetFocus()!=w){p->pause(w);return 0;}
-        }
-    }
     switch(msg){
-    case WM_CREATE:return SetTimer(w,1,200,nullptr)?0:-1;
-    case WM_TIMER:p->emit(w,5);if(p->active&&GetForegroundWindow()!=w)p->pause(w);return 0;
+    case WM_CREATE:darkTitleBar(w);return SetTimer(w,1,200,nullptr)?0:-1;
+    case WM_SETTINGCHANGE:darkTitleBar(w);InvalidateRect(w,nullptr,TRUE);break;
+    case WM_ERASEBKGND:return 1; // WM_PAINT fills the whole window in the theme's colour
+    case WM_TIMER:
+        if(key==2){if(p->edge&&!p->active)p->dock(w);else KillTimer(w,2);return 0;}
+        p->emit(w,5);if(p->active&&GetForegroundWindow()!=w)p->pause(w);return 0;
     case WM_DISPLAYCHANGE:if(p->edge){p->pause(w);p->toggle(w);}return 0;
     case WM_SETCURSOR:if(p->edge&&p->active){SetCursor(nullptr);return TRUE;}break;
     case WM_LBUTTONUP:if(p->edge&&!p->active){p->enter(w);return 0;}break;
@@ -192,26 +192,55 @@ LRESULT CALLBACK procedure(HWND w,UINT msg,WPARAM key,LPARAM l){
         if(key==VK_F8&&!p->active&&!(l&(1L<<30))){p->toggle(w);return 0;}
         if(key==VK_ESCAPE&&p->edge){p->pause(w);p->toggle(w);return 0;}
         break;
-    case WM_KILLFOCUS:case WM_CANCELMODE:if(p->invite)p->buttons=0;p->pause(w);return 0;
+    case WM_KILLFOCUS:case WM_CANCELMODE:p->pause(w);return 0;
     case WM_CAPTURECHANGED:if(p->buttons)p->pause(w);return 0;
     case WM_DESTROY:p->pause(w);KillTimer(w,1);PostQuitMessage(0);return 0;
     case WM_PAINT:{
         PAINTSTRUCT paint{};
         HDC dc=BeginPaint(w,&paint);
         RECT r;GetClientRect(w,&r);
-        if(p->edge){
-            HBRUSH brush=CreateSolidBrush(RGB(18,136,232));
-            FillRect(dc,&r,brush);DeleteObject(brush);EndPaint(w,&paint);return 0;
-        }
+        const auto colors=padColors();
+        HFONT font=CreateFontW(-scaled(w,14),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Microsoft JhengHei UI");
+        HGDIOBJ oldFont=SelectObject(dc,font);
         SetBkMode(dc,TRANSPARENT);
-        DrawTextW(dc,p->invite?L"按一下允許本次鍵鼠跨到對方。移到藍邊進入，Esc 結束，關閉即拒絕。":p->active?L"正在控制對方主螢幕。移出或按 Esc 暫停，關閉即結束。":
+        if(p->edge){
+            HBRUSH brush=CreateSolidBrush(colors.accent);
+            FillRect(dc,&r,brush);DeleteObject(brush);
+            if(p->hintUntil>GetTickCount64()){
+                SetTextColor(dc,RGB(255,255,255));
+                DrawTextW(dc,L"點一下開始控制",-1,&r,DT_SINGLELINE|DT_CENTER|DT_VCENTER|DT_NOPREFIX);
+            }
+            SelectObject(dc,oldFont);DeleteObject(font);EndPaint(w,&paint);return 0;
+        }
+        HBRUSH background=CreateSolidBrush(colors.window);
+        FillRect(dc,&r,background);DeleteObject(background);
+        p->collapse={};
+        if(!p->active){
+            // Top right: collapse the window into the right edge, the same as F8.
+            const wchar_t* label=L"收合為右側邊緣（F8）";
+            RECT size{0,0,0,0};DrawTextW(dc,label,-1,&size,DT_SINGLELINE|DT_CALCRECT|DT_NOPREFIX);
+            const int padX=scaled(w,14),height=scaled(w,32),margin=scaled(w,12);
+            p->collapse={r.right-margin-(size.right+2*padX),margin,r.right-margin,margin+height};
+            HPEN pen=CreatePen(PS_SOLID,scaled(w,1),colors.line);
+            HGDIOBJ oldPen=SelectObject(dc,pen),oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));
+            RoundRect(dc,p->collapse.left,p->collapse.top,p->collapse.right,p->collapse.bottom,scaled(w,12),scaled(w,12));
+            SelectObject(dc,oldPen);SelectObject(dc,oldBrush);DeleteObject(pen);
+            SetTextColor(dc,colors.ink);
+            RECT button=p->collapse;
+            DrawTextW(dc,label,-1,&button,DT_SINGLELINE|DT_CENTER|DT_VCENTER|DT_NOPREFIX);
+        }
+        SetTextColor(dc,p->active?colors.ink:colors.muted);
+        DrawTextW(dc,p->active?L"正在控制對方主螢幕。移出或按 Esc 暫停，關閉即結束。":
             L"點擊開始控制。F8 啟用右側跨屏，右鍵藍邊或按 Esc 退出。",-1,&r,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
+        SelectObject(dc,oldFont);DeleteObject(font);
         EndPaint(w,&paint);return 0;
     }
     case WM_LBUTTONDOWN:
         if(p->edge&&!p->active){p->enter(w);return 0;}
         if(!p->active && GetForegroundWindow()==w){
             SetFocus(w);
+            if(PtInRect(&p->collapse,POINT{GET_X_LPARAM(l),GET_Y_LPARAM(l)})){p->toggle(w);return 0;}
             p->options=sharescreen::inputOptions.load();
             p->active=p->move(w,GET_X_LPARAM(l),GET_Y_LPARAM(l));
             InvalidateRect(w,nullptr,TRUE);
@@ -272,45 +301,4 @@ extern "C" void ss_control_pad(void* context,Callback send,int width,int height)
     MSG msg;
     while(GetMessageW(&msg,nullptr,0,0)>0)DispatchMessageW(&msg);
     if(IsWindow(w))DestroyWindow(w);
-}
-
-// Each strip sits on a visible Windows monitor. Activation never installs hooks.
-extern "C" void ss_desk_pad(void* context,Callback send,const int* edges,int count){
-    if(count<1||count>32)return;
-    WNDCLASSW c{};
-    c.lpfnWndProc=procedure;c.hInstance=GetModuleHandleW(nullptr);
-    c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);
-    c.lpszClassName=L"ShareScreenDeskPad";
-    if(!RegisterClassW(&c)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return;
-    Pad invite{send,context,0,0};
-    invite.invite=true;
-    HWND prompt=CreateWindowExW(0,c.lpszClassName,L"ShareScreen 雙向鍵鼠",
-        WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU,edges[0]+20,edges[1]+50,670,150,nullptr,nullptr,c.hInstance,&invite);
-    if(!prompt)return;
-    ShowWindow(prompt,SW_SHOWNORMAL);
-    MSG msg;
-    while(!invite.accepted&&GetMessageW(&msg,nullptr,0,0)>0)DispatchMessageW(&msg);
-    HWND windows[32]{};
-    Pad pads[32]{};
-    if(invite.accepted&&send(context,6,0,0)){
-        ShowWindow(prompt,SW_HIDE);
-        KillTimer(prompt,1);
-        for(int i=0;i<count;i++){
-            auto e=edges+i*7;
-            Pad& p=pads[i];
-            p.send=send;p.context=context;p.edge=true;p.strip=i;p.vertical=e[4]<2;
-            p.surface={e[0],e[1],e[0]+e[2],e[1]+e[3]};
-            int x=e[0]+(p.vertical?(e[4]==0?0:e[2]-4):e[5]);
-            int y=e[1]+(p.vertical?e[5]:(e[4]==2?0:e[3]-4));
-            int width=p.vertical?4:e[6]-e[5],height=p.vertical?e[6]-e[5]:4;
-            p.band={x,y,x+width,y+height};
-            windows[i]=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW,c.lpszClassName,L"ShareScreen 跨屏邊緣",
-                WS_POPUP,x,y,width,height,nullptr,nullptr,c.hInstance,&p);
-            if(!windows[i]){PostQuitMessage(0);break;}
-            p.dock(windows[i]);
-        }
-        while(GetMessageW(&msg,nullptr,0,0)>0)DispatchMessageW(&msg);
-    }
-    for(HWND window:windows)if(window&&IsWindow(window))DestroyWindow(window);
-    if(IsWindow(prompt))DestroyWindow(prompt);
 }

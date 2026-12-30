@@ -60,44 +60,46 @@ final class StartupAndInputTests: XCTestCase {
     func testRetryRestrictedToSamePeerTargetProfileAndInitialTimeout() {
         let retry = StreamStartupRetry(peer: peer, monitor: target, profile: StreamProfile())
         let timeout = VideoSnapshot(phase: "error", stream_id: 9, monitor: target.id, error: "first-frame-timeout")
-        func permitted(_ phase: String, _ peer: String?, _ monitor: RemoteMonitor?, _ profile: StreamProfile = .init())
+        func permitted(
+            _ phase: VideoPhase, _ peer: String?, _ monitor: RemoteMonitor?, _ profile: StreamProfile = .init()
+        )
             -> Bool
         {
             retry.permits(timeout, phase: phase, peer: peer, monitor: monitor, profile: profile)
         }
-        XCTAssertTrue(permitted("ready", peer, target))
-        XCTAssertTrue(permitted("preparing", peer, target))
-        for phase in ["active", "off", "stopping", "error", "presented"] {
+        XCTAssertTrue(permitted(.ready, peer, target))
+        XCTAssertTrue(permitted(.preparing, peer, target))
+        for phase in [VideoPhase.active, .off, .stopping, .error, .presented] {
             XCTAssertFalse(permitted(phase, peer, target))
         }
-        XCTAssertFalse(permitted("ready", "different", target))
-        XCTAssertFalse(permitted("ready", peer, nil))
-        XCTAssertFalse(permitted("ready", peer, target, StreamProfile(height: 1440)))
+        XCTAssertFalse(permitted(.ready, "different", target))
+        XCTAssertFalse(permitted(.ready, peer, nil))
+        XCTAssertFalse(permitted(.ready, peer, target, StreamProfile(height: 1440)))
         let error = VideoSnapshot(phase: "error", stream_id: 9, monitor: target.id, error: "decoder error")
-        XCTAssertFalse(retry.permits(error, phase: "ready", peer: peer, monitor: target, profile: .init()))
+        XCTAssertFalse(retry.permits(error, phase: .ready, peer: peer, monitor: target, profile: .init()))
     }
 
     func testVideoRecoveryRequiresActiveSameTargetAndTransportFailure() {
         let policy = StreamStartupRetry(peer: peer, monitor: target, profile: .init())
         let broken = VideoSnapshot(phase: "error", stream_id: 9, monitor: target.id, error: "Broken pipe (os error 32)")
-        XCTAssertTrue(policy.permits(broken, phase: "active", peer: peer, monitor: target, profile: .init()))
-        for state in ["off", "stopping", "preparing", "error"] {
+        XCTAssertTrue(policy.permits(broken, phase: .active, peer: peer, monitor: target, profile: .init()))
+        for state in [VideoPhase.off, .stopping, .preparing, .error] {
             XCTAssertFalse(policy.permits(broken, phase: state, peer: peer, monitor: target, profile: .init()))
         }
-        XCTAssertFalse(policy.permits(broken, phase: "active", peer: "other", monitor: target, profile: .init()))
-        XCTAssertFalse(policy.permits(broken, phase: "active", peer: peer, monitor: nil, profile: .init()))
+        XCTAssertFalse(policy.permits(broken, phase: .active, peer: "other", monitor: target, profile: .init()))
+        XCTAssertFalse(policy.permits(broken, phase: .active, peer: peer, monitor: nil, profile: .init()))
     }
 
     func testStopPreventsLateReadyAndActiveSnapshotsFromTakingControl() {
         let app = RemoteLayoutTests().makeState()
         app.streamRequest = 9
-        app.videoPhase = "ready"
+        app.videoPhase = .ready
         app.startupRetry = StreamStartupRetry(peer: peer, monitor: target, profile: .init())
         app.stopMacMode(resumeControl: false)
         XCTAssertNil(app.startupRetry)
         for phase in ["ready", "active"] {
             app.updateVideo(VideoSnapshot(phase: phase, stream_id: 9, monitor: target.id, error: nil))
-            XCTAssertEqual(app.videoPhase, "stopping")
+            XCTAssertEqual(app.videoPhase, .stopping)
             XCTAssertFalse(app.controlling)
             XCTAssertFalse(app.streamStarting)
         }
@@ -139,5 +141,60 @@ final class StartupAndInputTests: XCTestCase {
         location.x = 200
         sender.refreshPicture()
         XCTAssertEqual(reads, 1)
+    }
+}
+
+/// Task 3.1: settings change while in use, each through a safe stop.
+final class LiveChangeTests: XCTestCase {
+    func testAStandbySettingChangedDuringASessionWaitsForItToEnd() {
+        let app = RemoteLayoutTests().makeState()
+        app.hostReceiver.phase = "connected"
+        app.restartStandby()
+        XCTAssertNotNil(app.hostReceiver.restartAfterSession, "applied once the session ends")
+        app.hostReceiver.stop()
+        XCTAssertNil(app.hostReceiver.restartAfterSession, "a full stop starts fresh next time")
+    }
+    func testQualityChangeStopsTheStreamThenStartsItAgain() {
+        let app = RemoteLayoutTests().makeState()
+        app.connectionState = .connected
+        app.preferredMode = "mac"
+        app.streamRequest = 9
+        app.videoPhase = .active
+        app.restartStreamIfLive()
+        XCTAssertTrue(app.restartStreamAfterStop)
+        XCTAssertEqual(app.videoPhase, .stopping)
+        // Once stopped, it starts again (here the start is refused: nothing is arranged).
+        app.updateVideo(VideoSnapshot(phase: "off", stream_id: 9, monitor: nil, error: nil))
+        XCTAssertFalse(app.restartStreamAfterStop)
+        XCTAssertEqual(app.videoMessage, "請先連線、載入並套用排列，再選擇接收螢幕")
+    }
+    func testNoRestartWithoutARunningStream() {
+        let app = RemoteLayoutTests().makeState()
+        app.connectionState = .connected
+        app.preferredMode = "mac"
+        for phase in [VideoPhase.off, .preparing, .ready, .stopping, .error] {
+            app.videoPhase = phase
+            app.restartStreamIfLive()
+            XCTAssertFalse(app.restartStreamAfterStop, "\(phase)")
+        }
+    }
+    func testDisconnectForgetsAPendingRestart() {
+        let app = RemoteLayoutTests().makeState()
+        app.restartStreamAfterStop = true
+        app.disconnect()
+        XCTAssertFalse(app.restartStreamAfterStop)
+    }
+    func testModifierChangeWhileIdleOnlySavesTheChoice() {
+        let app = RemoteLayoutTests().makeState()
+        let next: WindowsModifierMode = app.windowsModifiers == .shared ? .swapped : .shared
+        app.changeModifiers(next)
+        XCTAssertEqual(app.windowsModifiers, next)
+        XCTAssertFalse(app.controlling)
+    }
+    func testSwitchingNeedsASavedArrangementAndAKnownDevice() {
+        let app = RemoteLayoutTests().makeState()
+        let before = app.expectedFingerprint
+        app.switchDevice(String(repeating: "f", count: 64))  // not a paired device
+        XCTAssertEqual(app.expectedFingerprint, before)
     }
 }

@@ -10,7 +10,7 @@ struct SetupCard: View {
     let performNextStep: () -> Void
     let openSettings: () -> Void
     private var readiness: SetupReadiness { app.setupReadiness }
-    private var pairingBusy: Bool { ["connecting", "waiting_approval"].contains(app.pairingPhase) }
+    private var pairingBusy: Bool { app.pairingPhase.isBusy }
 
     var body: some View {
         DashboardCard {
@@ -19,8 +19,16 @@ struct SetupCard: View {
                 Spacer()
                 Label(peerName, systemImage: "laptopcomputer").font(.callout).foregroundStyle(.secondary)
             }
+            // Finished steps fold into one line; only the step in progress is spelled out.
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(presentation.steps) { step in SetupStepRow(step: step) }
+                if let done = SetupProgress.doneSummary(presentation.steps) {
+                    Label(done, systemImage: "checkmark.circle.fill").foregroundStyle(WorkspacePalette.ok)
+                        .font(.callout)
+                }
+                ForEach(presentation.steps.filter { $0.state == .current || $0.state == .busy }) { step in
+                    SetupStepRow(step: step)
+                }
+                if let left = SetupProgress.pendingSummary(presentation.steps) { Hint(left) }
             }
             if !presentation.setupComplete && !(readiness.step == .pair && pairingVisible) {
                 Divider()
@@ -29,10 +37,10 @@ struct SetupCard: View {
                     Button(readiness.button, action: performNextStep)
                         .buttonStyle(.borderedProminent).tint(WorkspacePalette.accent).keyboardShortcut(.defaultAction)
                         .disabled(readiness.busy)
-                    if app.connectionState != "disconnected" {
+                    if app.connectionState != .disconnected {
                         Button("中斷連線") { app.disconnect() }
                     }
-                    if !app.expectedFingerprint.isEmpty && app.connectionState != "connected" && !readiness.busy {
+                    if !app.expectedFingerprint.isEmpty && app.connectionState != .connected && !readiness.busy {
                         Button("重新尋找裝置") {
                             showDevices = true
                             app.findWindows()
@@ -122,7 +130,7 @@ struct SetupCard: View {
                 if !app.expectedFingerprint.isEmpty { Button("返回已配對電腦") { showPairing = false } }
             }
         }
-        if app.pairingPhase != "idle" { Text(app.pairingMessage).font(.callout).textSelection(.enabled) }
+        if app.pairingPhase != .idle { Text(app.pairingMessage).font(.callout).textSelection(.enabled) }
     }
 
     private func submitIfReady() {
@@ -160,7 +168,7 @@ struct SetupCard: View {
             Spacer()
             Button("收起") { showDevices = false }
         }
-        Hint("探索結果只用來尋找位址，連線仍會核對已配對的身分。")
+        Hint("連線仍會核對配對身分").help("探索結果只用來尋找位址，連線仍會核對已配對的身分。")
     }
 }
 
@@ -185,6 +193,18 @@ private struct PairingStepRow: View {
     private var icon: String {
         step.rawValue < current.rawValue
             ? "checkmark.circle.fill" : step == current ? "arrow.right.circle.fill" : "circle"
+    }
+}
+
+/// The one-line summaries of the setup wizard.
+enum SetupProgress {
+    static func doneSummary(_ steps: [WorkspacePresentation.Step]) -> String? {
+        let done = steps.filter { $0.state == .done }.map(\.title)
+        return done.isEmpty ? nil : "已完成：" + done.joined(separator: "、")
+    }
+    static func pendingSummary(_ steps: [WorkspacePresentation.Step]) -> String? {
+        let left = steps.filter { $0.state == .pending }.count
+        return left == 0 ? nil : "之後還有 \(left) 步"
     }
 }
 

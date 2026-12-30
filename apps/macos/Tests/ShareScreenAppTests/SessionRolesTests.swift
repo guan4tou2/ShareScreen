@@ -3,7 +3,8 @@ import XCTest
 @testable import ShareScreenApp
 
 final class SessionRolesTests: XCTestCase {
-    func testTextOnlyNeverPromptsForControlPermissions() throws {
+    /// A 0.14 peer can still open a clipboard-only connection; this Mac no longer asks for one.
+    func testAnOlderPeersClipboardOnlyConnectionNeverPromptsForControl() throws {
         let raw = """
             {"state":"connected","monitors":[],"roles":{"send_input":false,"receive_input":false,
             "send_video":false,"receive_video":false,"text":true}}
@@ -12,36 +13,30 @@ final class SessionRolesTests: XCTestCase {
         let roles = try XCTUnwrap(snapshot.roles)
         XCTAssertTrue(roles.textOnly)
         let readiness = SetupReadiness(
-            paired: true, connection: "connected", arrangementReady: false, accessibility: false,
-            controlling: false, videoPhase: "off")
+            paired: true, connection: .connected, arrangementReady: false, accessibility: false,
+            controlling: false, videoPhase: .off)
         let view = WorkspacePresentation(
-            readiness: readiness, remoteOwnership: false, hasIssue: false, textOnly: roles.textOnly)
+            readiness: readiness, remoteOwnership: false, hasIssue: false, peerClipboardOnly: roles.textOnly)
         XCTAssertTrue(view.steps.isEmpty)
-        XCTAssertEqual(view.headline, "僅剪貼簿連線")
+        XCTAssertEqual(view.headline, "對方只開放剪貼簿")
     }
 
-    func testOldConfigurationAndExplicitSelection() throws {
-        var config = try JSONDecoder().decode(StoredConfigV1.self, from: Data(#"{"version":1}"#.utf8))
-        XCTAssertNil(config.clipboardOnly)
-        config.clipboardOnly = true
-        let saved = try JSONEncoder().encode(config)
-        XCTAssertEqual(try JSONDecoder().decode(StoredConfigV1.self, from: saved).clipboardOnly, true)
+    func testASavedClipboardOnlyChoiceIsIgnored() throws {
+        let config = try JSONDecoder().decode(
+            StoredConfigV1.self,
+            from: Data(#"{"version":1,"clipboard_only":true,"last_address":"10.0.0.2:53001"}"#.utf8))
+        XCTAssertEqual(config.lastAddress, "10.0.0.2:53001")
+        let saved = String(decoding: try JSONEncoder().encode(config), as: UTF8.self)
+        XCTAssertFalse(saved.contains("clipboard_only"))
     }
 }
 
 extension SessionRolesTests {
-    func testReverseControlUsesPrimaryKeysAndDisplaysOneTimeGrant() {
+    func testReceivedKeysUsePrimaryKeys() {
         XCTAssertEqual(ReverseInput.key(13), 36)
         XCTAssertEqual(ReverseInput.key(38), 126)
         XCTAssertEqual(ReverseInput.key(40), 125)
         XCTAssertEqual(ReverseInput.key(17), 59)
         XCTAssertNil(ReverseInput.key(255))
-        let readiness = SetupReadiness(
-            paired: true, connection: "connected", arrangementReady: false, accessibility: true,
-            controlling: false, videoPhase: "off")
-        let view = WorkspacePresentation(
-            readiness: readiness, remoteOwnership: false, hasIssue: false, reverse: true)
-        XCTAssertEqual(view.headline, "已允許對方控制本機")
-        XCTAssertTrue(view.steps.isEmpty)
     }
 }

@@ -7,14 +7,12 @@ final class DiagnosticSummaryTests: XCTestCase {
     func testSummaryNeverCopiesIdentityCodesNamesPathsOrRawErrors() {
         let app = RemoteLayoutTests().makeState()
         app.expectedFingerprint = "SECRET_PIN"
-        app.ownFingerprint = "SECRET_LOCAL_PIN"
         app.pairingCode = "123456"
-        app.peerCertificate = "/Users/PRIVATE_PERSON/secret.pem"
         app.pairingMessage = "SECRET_PAIRING"
         app.statusMessage = "TYPED_INPUT"
-        app.connectionState = "error"
+        app.connectionState = .error
         app.connectionMessage = "-----BEGIN PRIVATE KEY----- SECRET_KEY"
-        app.videoPhase = "error"
+        app.videoPhase = .error
         app.videoMessage = "SECRET_FRAME_CONTENT"
         app.localNetwork = NetworkInventory(
             adapters: [
@@ -34,7 +32,7 @@ final class DiagnosticSummaryTests: XCTestCase {
     }
     func testDisconnectedSummaryDoesNotPresentOldWindowsInventoryAsCurrent() {
         let app = RemoteLayoutTests().makeState()
-        app.connectionState = "connected"
+        app.connectionState = .connected
         app.remoteMonitors = [
             .init(id: "win", name: "PRIVATE_PANEL", x: 0, y: 0, width: 3111, height: 1999, scale: 100)
         ]
@@ -58,7 +56,7 @@ final class DiagnosticSummaryTests: XCTestCase {
     }
     func testConnectedSummaryUsesNumericEndpointsAndOnlyFreshFiniteMetrics() {
         let app = RemoteLayoutTests().makeState()
-        app.connectionState = "connected"
+        app.connectionState = .connected
         let remote = NetworkInventory(
             adapters: [
                 .init(
@@ -84,12 +82,36 @@ final class DiagnosticSummaryTests: XCTestCase {
     }
     func testKnownIssueCategoryAndUnknownVersionCannotInjectRawText() {
         let app = RemoteLayoutTests().makeState()
-        app.connectionState = "error"
+        app.connectionState = .error
         app.connectionMessage = "timeout /Users/SECRET_PATH"
         let summary = DiagnosticSummary.render(app, version: "PRIVATE_VERSION\nSECRET", os: os)
         XCTAssertTrue(summary.contains("版本：開發版"))
         XCTAssertTrue(summary.contains("問題分類：連線逾時"))
         XCTAssertFalse(summary.contains("SECRET"))
         XCTAssertFalse(summary.contains("PRIVATE_VERSION"))
+    }
+}
+
+final class DiagnosticKPITests: XCTestCase {
+    func snapshot(stream: UInt64) -> NetworkSnapshot {
+        var value = NetworkSnapshot(
+            supported: true, local_endpoint: "a", peer_endpoint: "b", rtt_ms: 1.26, rtt_age_ms: 0, remote: nil,
+            report_age_ms: 0, video_mbps: 42)
+        value.receiver = ReceiverPerformance(
+            stream_id: stream, received_fps_milli: 30_000, painted_fps_milli: 29_500, decode_us: 0, convert_us: 0,
+            paint_us: 0, width: 1920, height: 1080, overwritten_fps_milli: 0)
+        return value
+    }
+    func testLiveStreamShowsAllFour() {
+        let items = DiagnosticKPI.items(connected: true, snapshot: snapshot(stream: 7), streamID: 7, encodeMS: 3.04)
+        XCTAssertEqual(items.map(\.value), ["1.3 ms", "42.0 Mbps", "29.5 fps", "3.0 ms"])
+    }
+    func testNoStreamOrOldStreamShowsDashes() {
+        let idle = DiagnosticKPI.items(connected: true, snapshot: snapshot(stream: 7), streamID: nil, encodeMS: 0)
+        XCTAssertEqual(idle.map(\.value), ["1.3 ms", "—", "—", "—"])
+        let other = DiagnosticKPI.items(connected: true, snapshot: snapshot(stream: 6), streamID: 7, encodeMS: 2)
+        XCTAssertEqual(other[2].value, "—", "a sample from an earlier stream is not shown")
+        let offline = DiagnosticKPI.items(connected: false, snapshot: snapshot(stream: 7), streamID: 7, encodeMS: 2)
+        XCTAssertEqual(offline.map(\.value).prefix(3), ["—", "—", "—"])
     }
 }

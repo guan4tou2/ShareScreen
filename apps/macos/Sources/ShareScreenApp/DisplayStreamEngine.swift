@@ -30,6 +30,9 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
                 == noErr
         {
             targetRate = next
+            // The peak follows the average; an encoder without the property keeps the old one.
+            _ = VTSessionSetProperty(
+                encoder, key: kVTCompressionPropertyKey_DataRateLimits, value: Self.dataRateLimits(bitrate: next))
         }
     }
     private var displayHandle: UnsafeMutableRawPointer?
@@ -57,9 +60,16 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     var writable: (() -> Bool)?
     /// The receiver lost its reference frames and asked for a key frame.
     var refreshRequested: (() -> Bool)?
+    /// The receiver asks for a key frame when it needs one (Windows); set before `start()`.
+    var receiverAsksForKeyFrames = false
+    private var keyFrameInterval: Int { profile.keyFrameInterval(receiverAsks: receiverAsksForKeyFrames) }
     private var submitted: UInt64 = 0
     // Accessed on the serial capture queue. Retain at most one surface.
     private var tail: (buffer: CVPixelBuffer, time: CMTime)?
+    /// 4:4:4 (0.15): the capture is BGRA and this turns it into 4:4:4 YCbCr for the encoder,
+    /// which encodes HEVC RExt 4:4:4 from such input. Encoders given BGRA pick 4:2:0.
+    private var sharpTransfer: VTPixelTransferSession?
+    private var sharpPool: CVPixelBufferPool?
     private var captureRevision: UInt64 = 0
     private var lastPTS = CMTime.invalid
     private var epoch: UInt = 1
@@ -108,7 +118,8 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         var error = [CChar](repeating: 0, count: 256)
         guard
             let handle = ss_virtual_create(
-                UInt32(profile.width), UInt32(profile.height), UInt32(profile.fps), &id, &error, error.count)
+                UInt32(profile.width), UInt32(profile.pixelHeight), UInt32(profile.fps),
+                profile.usesHiDPI ? 1 : 0, &id, &error, error.count)
         else {
             throw StreamError.message("無法建立虛擬螢幕：" + String(cString: error))
         }
@@ -197,64 +208,72 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let config = SCStreamConfiguration()
         config.width = profile.width
-        config.height = profile.height
+        config.height = profile.pixelHeight
         // The virtual display already paces 60 Hz. A second interval gate can skip early refreshes.
         config.minimumFrameInterval = profile.fps == 60 ? .zero : CMTime(value: 1, timescale: Int32(profile.fps))
-        config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        // 0–255 keeps the darkest and brightest text steps a 16–235 picture merges.
+        config.pixelFormat =
+            profile.chroma444 == true
+            ? kCVPixelFormatType_32BGRA
+            : profile.fullRange == true
+                ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        if profile.chroma444 == true { try makeSharpTransfer() }
         config.colorMatrix = kCVImageBufferYCbCrMatrix_ITU_R_709_2
         config.queueDepth = profile.fps == 60 ? 5 : 3
         config.showsCursor = capturesCursor
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        // Low-latency rate control suits a live desktop. HEVC asks for it first and goes on without it
+        // where the encoder refuses; H.264 has always had it.
         var session: VTCompressionSession?
-        let result = VTCompressionSessionCreate(
-            allocator: kCFAllocatorDefault, width: Int32(profile.width), height: Int32(profile.height),
-            codecType: profile.hevc ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264,
-            encoderSpecification: [
-                kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: true,
-                kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: profile.hevc,
-                kVTVideoEncoderSpecification_EnableLowLatencyRateControl: !profile.hevc,
-            ] as CFDictionary,
-            imageBufferAttributes: nil, compressedDataAllocator: nil,
-            outputCallback: { ref, frameRef, status, flags, sample in
-                guard let ref else { return }
-                let engine = Unmanaged<DisplayStreamEngine>.fromOpaque(ref).takeUnretainedValue()
-                guard let finished = engine.frameGate.complete(UInt(bitPattern: frameRef)),
-                    finished.ticket.generation == engine.currentEpoch()
-                else { return }
-                let generation = finished.ticket.generation
-                if status == noErr
-                    && (flags.contains(.frameDropped) || !engine.acceptsFrame(generation, ageMS: finished.ageMS))
-                {
-                    engine.frameGate.recordResult(sent: false, ageMS: finished.ageMS)
-                    return
-                }
-                guard status == noErr, let sample else {
-                    engine.fail("視訊編碼失敗", generation: generation)
-                    return
-                }
-                engine.encoded(sample, generation: generation, ageMS: finished.ageMS)
-            }, refcon: Unmanaged.passUnretained(self).toOpaque(), compressionSessionOut: &session)
+        var result: OSStatus = -1
+        // Low-latency rate control makes the encoder emit 4:2:0 even from 4:4:4 input.
+        for lowLatency in profile.chroma444 == true ? [false] : [true, false] {
+            result = VTCompressionSessionCreate(
+                allocator: kCFAllocatorDefault, width: Int32(profile.width), height: Int32(profile.pixelHeight),
+                codecType: profile.hevc ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264,
+                encoderSpecification: [
+                    kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: true,
+                    kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: profile.hevc,
+                    kVTVideoEncoderSpecification_EnableLowLatencyRateControl: lowLatency,
+                ] as CFDictionary,
+                imageBufferAttributes: nil, compressedDataAllocator: nil,
+                outputCallback: Self.encoderOutput, refcon: Unmanaged.passUnretained(self).toOpaque(),
+                compressionSessionOut: &session)
+            if result == noErr || !profile.hevc { break }
+        }
         guard result == noErr, let session else { throw StreamError.message("無法建立視訊編碼器") }
         encoder = session
         for (key, value) in [
             (kVTCompressionPropertyKey_RealTime, kCFBooleanTrue as CFTypeRef),
             (kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse as CFTypeRef),
-            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: profile.keyFrameInterval)),
-            // Refresh every 2 s in ordered mode. Compatibility mode stays all-IDR.
+            (kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: keyFrameInterval)),
+            // Ordered mode refreshes on the interval above. Compatibility mode stays all-IDR.
             (kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: profile.bitrate)),
             (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: profile.fps)),
             (kVTCompressionPropertyKey_ColorPrimaries, kCMFormatDescriptionColorPrimaries_ITU_R_709_2 as CFTypeRef),
             (kVTCompressionPropertyKey_TransferFunction, kCMFormatDescriptionTransferFunction_ITU_R_709_2 as CFTypeRef),
             (kVTCompressionPropertyKey_YCbCrMatrix, kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2 as CFTypeRef),
-            (
-                kVTCompressionPropertyKey_ProfileLevel,
-                (profile.hevc ? kVTProfileLevel_HEVC_Main_AutoLevel : kVTProfileLevel_H264_High_AutoLevel) as CFTypeRef
-            ),
-        ] {
+        ]
+            + (profile.chroma444 == true
+                ? []
+                : [
+                    (
+                        kVTCompressionPropertyKey_ProfileLevel,
+                        (profile.hevc ? kVTProfileLevel_HEVC_Main_AutoLevel : kVTProfileLevel_H264_High_AutoLevel)
+                            as CFTypeRef
+                    )
+                ])
+        {
             guard VTSessionSetProperty(session, key: key, value: value) == noErr else {
                 throw StreamError.message("無法設定視訊編碼參數")
             }
+        }
+        // Lower latency where the encoder supports it; an encoder that does not keeps its default.
+        for (key, value) in Self.latencyHints + [
+            (kVTCompressionPropertyKey_DataRateLimits, Self.dataRateLimits(bitrate: profile.bitrate))
+        ] {
+            _ = VTSessionSetProperty(session, key: key, value: value)
         }
         guard VTCompressionSessionPrepareToEncodeFrames(session) == noErr else {
             throw StreamError.message("無法準備視訊編碼器")
@@ -267,6 +286,36 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             throw StreamError.message("已取消舊串流請求")
         }
     }
+    private static let encoderOutput: VTCompressionOutputCallback = { ref, frameRef, status, flags, sample in
+        guard let ref else { return }
+        let engine = Unmanaged<DisplayStreamEngine>.fromOpaque(ref).takeUnretainedValue()
+        guard let finished = engine.frameGate.complete(UInt(bitPattern: frameRef)),
+            finished.ticket.generation == engine.currentEpoch()
+        else { return }
+        let generation = finished.ticket.generation
+        if status == noErr
+            && (flags.contains(.frameDropped) || !engine.acceptsFrame(generation, ageMS: finished.ageMS))
+        {
+            engine.frameGate.recordResult(sent: false, ageMS: finished.ageMS)
+            return
+        }
+        guard status == noErr, let sample else {
+            engine.fail("視訊編碼失敗", generation: generation)
+            return
+        }
+        engine.encoded(sample, generation: generation, ageMS: finished.ageMS)
+    }
+    /// At most 1.5 times the average bit rate in any one second, in bytes: a scroll then cannot
+    /// burst far past what the link carries and fill the socket buffer.
+    static func dataRateLimits(bitrate: Int) -> CFArray {
+        [NSNumber(value: bitrate * 3 / 16), NSNumber(value: 1.0)] as CFArray
+    }
+    /// Each frame comes out as soon as it is encoded, and speed wins over quality when the
+    /// encoder must choose: a late frame of a live desktop is worth less than a sharper one.
+    static let latencyHints: [(CFString, CFTypeRef)] = [
+        (kVTCompressionPropertyKey_MaxFrameDelayCount, NSNumber(value: 0)),
+        (kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue),
+    ]
     private func acceptsFrame(_ generation: UInt, ageMS: Double) -> Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -317,6 +366,9 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             lastPTS = .invalid
             if let encoder { VTCompressionSessionInvalidate(encoder) }
             encoder = nil
+            if let sharpTransfer { VTPixelTransferSessionInvalidate(sharpTransfer) }
+            sharpTransfer = nil
+            sharpPool = nil
         }
         writable = nil
         refreshRequested = nil
@@ -340,7 +392,8 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             let raw = attachment.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
             let buffer = CMSampleBufferGetImageBuffer(sampleBuffer), encoder != nil
         else { return }
-        guard CVPixelBufferGetWidth(buffer) == profile.width, CVPixelBufferGetHeight(buffer) == profile.height else {
+        guard CVPixelBufferGetWidth(buffer) == profile.width, CVPixelBufferGetHeight(buffer) == profile.pixelHeight
+        else {
             fail("擷取影像尺寸與延伸桌面不符，已停止以避免縮放模糊", source: stream)
             return
         }
@@ -350,6 +403,10 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.unlock()
         guard enabled else { return }
         let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        guard let buffer = sharpTransfer == nil ? buffer : sharpPicture(buffer) else {
+            fail("無法把畫面轉成 4:4:4", source: stream)
+            return
+        }
         captureRevision &+= 1
         let revision = captureRevision
         if profile.inter == true { tail = (buffer, time) }
@@ -363,8 +420,11 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             tail = nil
         }
     }
+    /// One frame interval, at least 16 ms: long enough that a new capture usually supersedes the
+    /// flush, short enough that the last picture of a gesture is not held back 65 ms.
+    static func flushDelayMS(fps: Int) -> Int { max(16, 1000 / max(1, fps)) }
     private func flushOnIdle(revision: UInt64, generation: UInt, remaining: Int, attempts: Int) {
-        queue.asyncAfter(deadline: .now() + .milliseconds(65)) { [weak self] in
+        queue.asyncAfter(deadline: .now() + .milliseconds(Self.flushDelayMS(fps: profile.fps))) { [weak self] in
             guard let self, self.captureRevision == revision, self.currentEpoch() == generation, let tail = self.tail
             else { return }
             let sent = self.submitSurface(tail.buffer, time: tail.time, generation: generation)
@@ -388,7 +448,7 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         lastPTS = pts
         let requested = refreshRequested?() == true
         if requested { frameGate.recordRefreshRequest() }
-        let refresh = submitted % UInt64(profile.keyFrameInterval) == 0 || requested
+        let refresh = submitted % UInt64(keyFrameInterval) == 0 || requested
         submitted &+= 1
         let result = VTCompressionSessionEncodeFrame(
             encoder, imageBuffer: buffer, presentationTimeStamp: pts,
@@ -401,6 +461,55 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         return result == noErr
     }
+    private func makeSharpTransfer() throws {
+        var transfer: VTPixelTransferSession?
+        guard VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &transfer) == noErr,
+            let transfer
+        else { throw StreamError.message("無法建立 4:4:4 轉換") }
+        for (key, value) in [
+            (kVTPixelTransferPropertyKey_DestinationYCbCrMatrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2),
+            (kVTPixelTransferPropertyKey_DestinationColorPrimaries, kCVImageBufferColorPrimaries_ITU_R_709_2),
+            (kVTPixelTransferPropertyKey_DestinationTransferFunction, kCVImageBufferTransferFunction_ITU_R_709_2),
+        ] {
+            _ = VTSessionSetProperty(transfer, key: key, value: value)
+        }
+        var pool: CVPixelBufferPool?
+        let attributes: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: Self.sharpFormat(fullRange: profile.fullRange == true),
+            kCVPixelBufferWidthKey: profile.width, kCVPixelBufferHeightKey: profile.pixelHeight,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+        ]
+        guard CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool) == kCVReturnSuccess, let pool
+        else {
+            VTPixelTransferSessionInvalidate(transfer)
+            throw StreamError.message("無法建立 4:4:4 轉換")
+        }
+        queue.sync {
+            sharpTransfer = transfer
+            sharpPool = pool
+        }
+    }
+    /// chroma_format_idc from an HEVC format description: 1 is 4:2:0, 3 is 4:4:4.
+    static func chromaFormat(_ format: CMFormatDescription) -> Int? {
+        guard
+            let atoms = CMFormatDescriptionGetExtension(
+                format, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any],
+            let record = atoms["hvcC"] as? Data, record.count > 16
+        else { return nil }
+        return Int(record[record.startIndex + 16] & 3)
+    }
+    static func sharpFormat(fullRange: Bool) -> OSType {
+        fullRange ? kCVPixelFormatType_444YpCbCr8BiPlanarFullRange : kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange
+    }
+    /// The captured BGRA picture in 4:4:4 YCbCr, on the capture queue.
+    private func sharpPicture(_ source: CVPixelBuffer) -> CVPixelBuffer? {
+        guard let sharpTransfer, let sharpPool else { return nil }
+        var target: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, sharpPool, &target) == kCVReturnSuccess, let target,
+            VTPixelTransferSessionTransferImage(sharpTransfer, from: source, to: target) == noErr
+        else { return nil }
+        return target
+    }
     static func monotonicTime(_ time: CMTime, after previous: CMTime, fps: Int) -> CMTime {
         guard previous.isValid && time <= previous else { return time }
         return CMTimeAdd(previous, CMTime(value: 1, timescale: Int32(fps)))
@@ -409,6 +518,11 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let format = CMSampleBufferGetFormatDescription(sample), let buffer = CMSampleBufferGetDataBuffer(sample)
         else {
             fail("編碼影格缺少資料", generation: generation)
+            return
+        }
+        // The receiver was told 4:4:4; a 4:2:0 picture must not reach it under that label.
+        if profile.chroma444 == true && Self.chromaFormat(format) != 3 {
+            fail("編碼器沒有輸出 4:4:4，改用一般 HEVC", generation: generation)
             return
         }
         var annex = Data()
@@ -440,15 +554,11 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
             fail("視訊影格過大", generation: generation)
             return
         }
-        var avcc = Data(count: length)
-        let result = avcc.withUnsafeMutableBytes {
-            CMBlockBufferCopyDataBytes(buffer, atOffset: 0, dataLength: length, destination: $0.baseAddress!)
-        }
-        guard result == noErr, let converted = Self.annexB(avcc) else {
+        annex.reserveCapacity(annex.count + length)
+        guard Self.appendAnnexB(from: buffer, length: length, to: &annex) else {
             fail("視訊影格格式無效", generation: generation)
             return
         }
-        annex.append(converted)
         lock.lock()
         guard running && epoch == generation else {
             lock.unlock()
@@ -465,22 +575,68 @@ final class DisplayStreamEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         frameGate.recordResult(sent: sent, ageMS: ageMS, sendMS: sendMS)
         if !sent { fail("影像傳輸已中斷", generation: generation) }
     }
+    /// Annex B for a whole AVCC payload; nil when it is empty or a length runs past the end.
     static func annexB(_ avcc: Data) -> Data? {
-        let bytes = [UInt8](avcc)
-        var offset = 0
         var result = Data()
-        while offset < bytes.count {
-            guard bytes.count - offset >= 4 else { return nil }
-            let size =
-                Int(bytes[offset]) << 24 | Int(bytes[offset + 1]) << 16 | Int(bytes[offset + 2]) << 8
-                | Int(bytes[offset + 3])
-            offset += 4
-            guard size > 0, size <= bytes.count - offset else { return nil }
-            result.append(contentsOf: [0, 0, 0, 1])
-            result.append(contentsOf: bytes[offset..<offset + size])
-            offset += size
+        guard !avcc.isEmpty, avcc.withUnsafeBytes({ appendAnnexB($0, to: &result) }) else { return nil }
+        return result
+    }
+    /// Appends the encoder's payload as Annex B with one copy. A 4-byte AVCC length and a 4-byte
+    /// start code have the same size, so the bytes go in as they are and each length is then
+    /// overwritten with 00 00 00 01. A contiguous block buffer is read in place; only a block
+    /// split over several memory blocks is gathered first.
+    static func appendAnnexB(from buffer: CMBlockBuffer, length: Int, to annex: inout Data) -> Bool {
+        var contiguous = 0
+        var total = 0
+        var pointer: UnsafeMutablePointer<CChar>?
+        if CMBlockBufferGetDataPointer(
+            buffer, atOffset: 0, lengthAtOffsetOut: &contiguous, totalLengthOut: &total, dataPointerOut: &pointer)
+            == noErr, contiguous == length, total == length, let pointer
+        {
+            return appendAnnexB(UnsafeRawBufferPointer(start: pointer, count: length), to: &annex)
         }
-        return result.isEmpty ? nil : result
+        let start = annex.count
+        annex.count += length
+        let copied = annex.withUnsafeMutableBytes {
+            CMBlockBufferCopyDataBytes(
+                buffer, atOffset: 0, dataLength: length, destination: $0.baseAddress!.advanced(by: start))
+        }
+        guard copied == noErr, rewriteLengths(in: &annex, from: start) else {
+            annex.count = start
+            return false
+        }
+        return true
+    }
+    static func appendAnnexB(_ avcc: UnsafeRawBufferPointer, to annex: inout Data) -> Bool {
+        let start = annex.count
+        annex.append(contentsOf: avcc)
+        guard rewriteLengths(in: &annex, from: start) else {
+            annex.count = start
+            return false
+        }
+        return true
+    }
+    /// Replaces each 4-byte big-endian NAL length after `start` with a start code. False when a
+    /// length is zero, runs past the end, or a header is cut short.
+    private static func rewriteLengths(in data: inout Data, from start: Int) -> Bool {
+        data.withUnsafeMutableBytes { raw in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            var offset = start
+            guard offset < bytes.count else { return false }
+            while offset < bytes.count {
+                guard bytes.count - offset >= 4 else { return false }
+                let size =
+                    Int(bytes[offset]) << 24 | Int(bytes[offset + 1]) << 16 | Int(bytes[offset + 2]) << 8
+                    | Int(bytes[offset + 3])
+                guard size > 0, size <= bytes.count - offset - 4 else { return false }
+                bytes[offset] = 0
+                bytes[offset + 1] = 0
+                bytes[offset + 2] = 0
+                bytes[offset + 3] = 1
+                offset += 4 + size
+            }
+            return true
+        }
     }
     private func fail(_ message: String, generation expected: UInt? = nil, source: SCStream? = nil) {
         lock.lock()

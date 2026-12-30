@@ -20,10 +20,24 @@ final class ReceiverState: ObservableObject {
         }
     }
     @Published var message = ""
-    @Published var code = ""
+    @Published var code = "" {
+        didSet { if code != oldValue { codeShownAt = code.isEmpty ? nil : Date() } }
+    }
+    /// When the current code appeared; codes last two minutes.
+    @Published var codeShownAt: Date?
     @Published var request = ""
     @Published var name = ""
     @Published var video = false
+    /// Waiting for any paired computer (0.15) instead of one selected for two minutes.
+    @Published var standby = false
+    /// The computer whose standby connection waits for an answer.
+    @Published var standbyRequest = ""
+    /// A standby setting changed during a session: restart standby with it once the session ends.
+    var restartAfterSession: (() -> Void)?
+    /// Idle, or in standby with nobody connected: pairing and device changes may go ahead.
+    var free: Bool { phase == "idle" || standby && phase == "waiting" }
+    /// Tells the app when a standby session starts (true) or ends (false).
+    var onControl: ((Bool) -> Void)?
     private var viewer: WindowsViewer?
     private var timer: Timer?
     private var directory = ""
@@ -77,6 +91,10 @@ final class ReceiverState: ObservableObject {
         advertisement?.stop()
         advertisement = nil
         if phase != "idle" { _ = action("stop") }
+        if phase == "connected" { onControl?(false) }
+        standby = false
+        standbyRequest = ""
+        restartAfterSession = nil
         phase = "idle"
         request = ""
         code = ""
@@ -93,12 +111,66 @@ final class ReceiverState: ObservableObject {
         }
         prepare(app)
     }
+    /// Starts standby on every address this Mac offers. False (with a message) when it cannot.
+    @discardableResult func startStandby(_ app: AppState) -> Bool {
+        guard phase == "idle" else { return false }
+        prepare(app)
+        guard !peers.isEmpty, !addresses.isEmpty else { return false }
+        guard AXIsProcessTrusted() else {
+            message = "允許輔助使用後，已配對的電腦才能連入控制"
+            return false
+        }
+        let bounds = CGDisplayBounds(CGMainDisplayID())
+        let reply = action(
+            "standby",
+            [
+                "addresses": addresses, "approve": app.standbyMode == .auto ? "auto" : "ask",
+                "video": app.standbyVideo, "width": Int(bounds.width), "height": Int(bounds.height),
+            ])
+        if let error = reply["error"] as? String {
+            message = error
+            return false
+        }
+        phase = "waiting"
+        standby = true
+        video = app.standbyVideo
+        onControl = { [weak app] on in app?.receiverVisible = on }
+        if let fp = app.session.identity()["fingerprint"] as? String, let first = addresses.first {
+            advertise(fingerprint: fp, address: first)
+        }
+        guard
+            input.start(
+                bounds: bounds, source: { [weak self] in self?.events() ?? [] },
+                stop: { [weak self] in self?.stop() })
+        else {
+            stop()
+            message = "無法建立緊急停止快捷鍵"
+            return false
+        }
+        if video { viewer = WindowsViewer() }
+        message = ""
+        return true
+    }
+    /// Answers the computer asking to control this Mac; an allowed one gets in on its next try.
+    func answer(_ allow: Bool) {
+        let peer = standbyRequest
+        standbyRequest = ""
+        if let error = action(allow ? "allow" : "deny", ["peer": peer])["error"] as? String { message = error }
+    }
+    private func advertise(fingerprint fp: String, address: String) {
+        let service = NetService(
+            domain: "local.", type: "_sharescreen._tcp.", name: Host.current().localizedName ?? "Mac", port: 53001)
+        service.setTXTRecord(
+            NetService.data(fromTXTRecord: ["fp": Data(fp.utf8), "ip": Data(address.utf8), "os": Data("macos".utf8)]))
+        service.publish()
+        advertisement = service
+    }
     func decide(_ allow: Bool) {
         if let error = action(allow ? "allow" : "deny", ["request": request])["error"] as? String { message = error }
         request = ""
     }
     func begin(_ app: AppState, pair: Bool) {
-        guard !address.isEmpty, phase == "idle", !app.controlling, app.connectionState != "connected" else { return }
+        guard !address.isEmpty, phase == "idle", !app.controlling, app.connectionState != .connected else { return }
         let requestedVideo = video && !pair
         app.disconnect()
         video = requestedVideo
@@ -125,16 +197,11 @@ final class ReceiverState: ObservableObject {
             return
         }
         phase = pair ? "offering" : "waiting"
-        let service = NetService(
-            domain: "local.", type: "_sharescreen._tcp.", name: Host.current().localizedName ?? "Mac", port: 53001)
-        service.setTXTRecord(
-            NetService.data(fromTXTRecord: ["fp": Data(fp.utf8), "ip": Data(address.utf8), "os": Data("macos".utf8)]))
-        service.publish()
-        advertisement = service
+        advertise(fingerprint: fp, address: address)
         if !pair {
             guard
                 input.start(
-                    app.session, bounds: bounds, source: { [weak self] in self?.events() ?? [] },
+                    bounds: bounds, source: { [weak self] in self?.events() ?? [] },
                     stop: { [weak self] in self?.stop() })
             else {
                 stop()
@@ -160,6 +227,7 @@ final class ReceiverState: ObservableObject {
                     self.selected = peer
                     if r["phase"] as? String == "complete" { app.rememberPairedPeer(peer, name: name) }
                 }
+                app.resumeStandby()
             }
             self.message = text
         }
@@ -182,10 +250,22 @@ final class ReceiverState: ObservableObject {
         if let viewer {
             viewer.presentation = WindowsViewer.Presentation.forController(platform: r["peer_platform"] as? String)
         }
+        let request = r["request"] as? String ?? ""
+        if standbyRequest != request { standbyRequest = request }
         if r["phase"] as? String == "connected" && phase != "connected" {
             phase = "connected"
             message = "對方正在控制這台 Mac 的主螢幕。單按 Shift 或 Caps Lock 切換 Mac 的 ABC／注音。"
-            advertisement?.stop()
+            if !standby { advertisement?.stop() }
+            onControl?(true)
+        } else if standby && r["phase"] as? String == "waiting" && phase == "connected" {
+            // The session ended; standby waits for the next one.
+            phase = "waiting"
+            message = ""
+            onControl?(false)
+            if let restart = restartAfterSession {
+                restartAfterSession = nil
+                DispatchQueue.main.async(execute: restart)
+            }
         }
         if let viewer, !viewer.poll() {
             stop()
@@ -200,7 +280,6 @@ struct ReceiverCard: View {
     @ObservedObject var app: AppState
     @ObservedObject var host: ReceiverState
     @State private var confirm = false
-    @State private var revoke = false
     var body: some View {
         DashboardCard {
             HStack {
@@ -221,7 +300,7 @@ struct ReceiverCard: View {
                 if !host.peers.isEmpty {
                     Picker(WorkspaceUI.pairedDevices, selection: $host.selected) {
                         Text("選擇裝置").tag("")
-                        ForEach(host.peers, id: \.self) { Text("裝置 " + String($0.prefix(16))).tag($0) }
+                        ForEach(host.peers, id: \.self) { Text(app.deviceLabel($0)).tag($0) }
                     }
                     Toggle("本次也允許對方傳送畫面", isOn: $host.video)
                         .help("Mac 主控時顯示為這台 Mac 的延伸桌面，Windows 主控時顯示為分享畫面視窗")
@@ -230,14 +309,13 @@ struct ReceiverCard: View {
                             host.selected.isEmpty || host.address.isEmpty
                         )
                         .confirmationDialog("允許所選裝置操作主螢幕？", isPresented: $confirm, titleVisibility: .visible) {
+                            Button("取消", role: .cancel) {}
                             Button("僅允許本次") { host.begin(app, pair: false) }
                         } message: {
-                            Text((host.video ? "畫面與鍵鼠控制" : "僅鍵鼠控制，不接收畫面") + "，裝置 " + host.selected + "。允許後請勿開啟敏感資料。")
+                            Text(
+                                (host.video ? "畫面與鍵鼠控制" : "僅鍵鼠控制，不接收畫面") + "，" + app.deviceLabel(host.selected)
+                                    + "。允許後請勿開啟敏感資料。")
                         }
-                        Button("撤銷配對", role: .destructive) { revoke = true }.disabled(host.selected.isEmpty)
-                            .confirmationDialog("撤銷所選裝置的信任？", isPresented: $revoke, titleVisibility: .visible) {
-                                Button("撤銷", role: .destructive) { host.revoke(app) }
-                            }
                     }
                 }
                 Hint(host.peers.isEmpty ? "首次使用請顯示配對碼，讓對方輸入本機位址與配對碼。" : "選擇裝置並開始共享，對方必須在兩分鐘內連入。")
@@ -269,8 +347,24 @@ struct PairingCodeView: View {
     @ObservedObject var host: ReceiverState
     var body: some View {
         if !host.code.isEmpty && host.request.isEmpty {
-            Text(host.code).font(.system(.largeTitle, design: .monospaced))
-                .accessibilityLabel("配對碼 " + host.code.map(String.init).joined(separator: " "))
+            HStack(spacing: 12) {
+                Text(PairingCode.grouped(host.code)).font(.system(.largeTitle, design: .monospaced))
+                    .accessibilityLabel("配對碼 " + host.code.map(String.init).joined(separator: " "))
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(host.code, forType: .string)
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                }.buttonStyle(.borderless).help("複製配對碼").accessibilityLabel("複製配對碼")
+            }
+            if let shown = host.codeShownAt {
+                TimelineView(.periodic(from: shown, by: 1)) { context in
+                    let left = PairingCode.secondsLeft(shownAt: shown, now: context.date)
+                    ProgressView(value: Double(left), total: PairingCode.lifetime)
+                        .frame(maxWidth: 220)
+                        .accessibilityLabel("配對碼剩餘 \(left) 秒")
+                }
+            }
         }
         if !host.request.isEmpty {
             Text("「\(host.name)」要求配對").font(.headline)
@@ -280,5 +374,58 @@ struct PairingCodeView: View {
                 Button(WorkspaceUI.denyDevice) { host.decide(false) }
             }
         }
+    }
+}
+
+/// Standby on the home page: whether paired computers can connect in, and the request of one
+/// that is waiting for an answer.
+struct StandbyBanner: View {
+    @ObservedObject var app: AppState
+    @ObservedObject var host: ReceiverState
+    var body: some View {
+        if !host.standbyRequest.isEmpty {
+            DashboardCard {
+                Label("「\(requester)」要求控制", systemImage: "person.badge.key").font(.headline)
+                Hint("允許後，對方在 1 分鐘內重新連線即可控制這台 Mac。")
+                HStack {
+                    Button(WorkspaceUI.allowDevice) { host.answer(true) }.buttonStyle(.borderedProminent)
+                    Button(WorkspaceUI.denyDevice) { host.answer(false) }
+                }
+            }
+        } else if host.standby && host.phase == "waiting" {
+            Hint(app.standbyMode == .auto ? "待機中，已配對的電腦可直接連入" : "待機中，連入前會先詢問")
+        } else if app.standbyMode != .off && host.phase == "idle" && app.connectionState == .disconnected
+            && !host.peers.isEmpty
+        {
+            // A person stopped standby (or it could not start): it comes back only from here.
+            HStack {
+                Hint(host.message.isEmpty ? "待機已停止" : host.message)
+                Button(WorkspaceUI.resumeStandby) { app.resumeStandby() }
+            }
+        }
+    }
+    private var requester: String {
+        let id = host.standbyRequest.lowercased()
+        let name = id == app.expectedFingerprint ? app.peerDisplayName : app.deviceProfiles[id]?.name ?? ""
+        return name.isEmpty ? "裝置 " + String(id.prefix(8)) : name
+    }
+}
+
+/// How the six-digit code is shown: "481 207", valid for two minutes.
+enum PairingCode {
+    static let lifetime: Double = 120
+    static func grouped(_ code: String) -> String {
+        code.count == 6 ? String(code.prefix(3)) + " " + String(code.suffix(3)) : code
+    }
+    static func secondsLeft(shownAt: Date, now: Date) -> Int {
+        max(0, Int((lifetime - now.timeIntervalSince(shownAt)).rounded(.up)))
+    }
+}
+
+extension AppState {
+    /// A paired device's saved name, otherwise the start of its fingerprint.
+    func deviceLabel(_ fingerprint: String) -> String {
+        if let name = deviceProfiles[fingerprint]?.name, !name.isEmpty { return name }
+        return "裝置 " + String(fingerprint.prefix(8))
     }
 }

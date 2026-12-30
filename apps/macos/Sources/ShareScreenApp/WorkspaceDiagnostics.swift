@@ -62,10 +62,10 @@ struct DiagnosticOverview: View {
 
     var body: some View {
         let _ = tick
-        let connected = app.connectionState == "connected"
+        let connected = app.connectionState == .connected
         let snapshot = connected ? app.networkSnapshot : nil
         let fresh = (snapshot?.report_age_ms ?? 0) <= 15000
-        let active = connected && app.videoPhase == "active"
+        let active = connected && app.videoPhase == .active
         let receiver = snapshot?.receiver
         let matching = active && fresh && receiver?.stream_id == app.activeStreamID
         VStack(alignment: .leading, spacing: 14) {
@@ -108,22 +108,37 @@ struct DiagnosticOverview: View {
 }
 
 enum WorkspacePalette {
-    static func color(_ rgb: Int) -> Color {
-        Color(.sRGB, red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
+    static func color(_ rgb: Int) -> Color { Color(nsColor(rgb)) }
+    static func nsColor(_ rgb: Int) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255, blue: CGFloat(rgb & 255) / 255,
+            alpha: 1)
     }
-    static let accent = color(WorkspaceUI.colorAccent)
-    static let accentInk = color(WorkspaceUI.colorAccentInk)
-    static let window = color(WorkspaceUI.colorWindow)
-    static let card = color(WorkspaceUI.colorCard)
-    static let line = color(WorkspaceUI.colorLine)
+    /// The dark or light value, following the system appearance (0.15).
+    static func themed(_ dark: Int, _ light: Int) -> Color {
+        Color(
+            NSColor(name: nil) { appearance in
+                nsColor(isDark(appearance) ? dark : light)
+            })
+    }
+    static func isDark(_ appearance: NSAppearance) -> Bool {
+        appearance.bestMatch(from: [
+            .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
+        ])
+        .map { [.darkAqua, .accessibilityHighContrastDarkAqua].contains($0) } ?? false
+    }
+    static let accent = themed(WorkspaceUI.colorAccent, WorkspaceUI.colorAccentLight)
+    static let accentInk = themed(WorkspaceUI.colorAccentInk, WorkspaceUI.colorAccentInkLight)
+    static let window = themed(WorkspaceUI.colorWindow, WorkspaceUI.colorWindowLight)
+    static let card = themed(WorkspaceUI.colorCard, WorkspaceUI.colorCardLight)
+    static let line = themed(WorkspaceUI.colorLine, WorkspaceUI.colorLineLight)
 }
 
-/// The workspace is dark only, the same as the Windows app.
+/// The workspace follows the system appearance, the same as the Windows app (0.15).
 struct WorkspaceTheme: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(WorkspacePalette.window)
             .tint(WorkspacePalette.accent)
-            .preferredColorScheme(.dark)
     }
 }

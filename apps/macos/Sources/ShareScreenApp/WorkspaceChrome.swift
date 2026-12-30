@@ -19,7 +19,7 @@ struct ConnectionModel: Equatable {
 
     /// This Mac controls another computer.
     static func controller(
-        peerName: String, peerPlatform: String?, paired: Bool, pairing: Bool, connection: String,
+        peerName: String, peerPlatform: String?, paired: Bool, pairing: Bool, connection: ConnectionPhase,
         controlling: Bool, address: String, rtt: Double?, peerLocked: Bool = false
     ) -> ConnectionModel {
         let system = peerPlatform.map(PeerName.platformName) ?? ""
@@ -30,12 +30,12 @@ struct ConnectionModel: Equatable {
             return .init(
                 peer: name, peerSystem: system, link: .active, label: route + delay, hint: WorkspaceUI.linkActiveHint)
         }
-        if connection == "connected" && peerLocked {
+        if connection == .connected && peerLocked {
             return .init(
                 peer: name, peerSystem: system, link: .connected, label: "對方已鎖定",
                 hint: "解鎖後即可控制；剪貼簿照常同步。")
         }
-        if connection == "connected" {
+        if connection == .connected {
             return .init(
                 peer: name, peerSystem: system, link: .connected, label: route + delay,
                 hint: WorkspaceUI.linkConnectedHint)
@@ -45,15 +45,10 @@ struct ConnectionModel: Equatable {
                 peer: name, peerSystem: system, link: .waiting, label: WorkspaceUI.linkPairing,
                 hint: WorkspaceUI.linkPairingHint)
         }
-        if connection == "connecting" {
+        if connection == .connecting {
             return .init(
                 peer: name, peerSystem: system, link: .waiting, label: WorkspaceUI.linkConnecting,
                 hint: WorkspaceUI.linkConnectingHint)
-        }
-        if connection == "updating" {
-            return .init(
-                peer: name, peerSystem: system, link: .waiting, label: "正在更新 Windows",
-                hint: "這次連線只用來傳送更新；兩台版本相同後才能控制。")
         }
         return .init(
             peer: name, peerSystem: system, link: .none, label: WorkspaceUI.linkNone,
@@ -105,9 +100,7 @@ struct WorkspaceSidebar: View {
     @Binding var tab: WorkspaceTab
     static let items: [(WorkspaceTab, String, String)] = [
         (.workspace, WorkspaceUI.home, "house"), (.displays, WorkspaceUI.displays, "display"),
-        (.devices, WorkspaceUI.devices, "laptopcomputer.and.iphone"),
         (.settings, WorkspaceUI.settings, "slider.horizontal.3"),
-        (.advanced, WorkspaceUI.diagnostics, "checklist"),
     ]
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -127,7 +120,7 @@ struct WorkspaceSidebar: View {
                     .foregroundStyle(selected ? WorkspacePalette.accentInk : Color.primary)
                     .background(
                         RoundedRectangle(cornerRadius: WorkspaceUI.radiusControl)
-                            .fill(selected ? WorkspacePalette.color(WorkspaceUI.colorAccentTint) : .clear)
+                            .fill(selected ? WorkspacePalette.accentTint : .clear)
                     )
                     .contentShape(Rectangle())
                 }
@@ -192,31 +185,7 @@ struct WorkspaceToolbar: View {
     }
 }
 
-// MARK: - Role switch and stages
-
-struct WorkspaceRoleSwitch: View {
-    @ObservedObject var app: AppState
-    @ObservedObject var host: ReceiverState
-    var body: some View {
-        Picker("這台電腦要做什麼", selection: role) {
-            Text(WorkspaceUI.controller).tag(false)
-            Text(WorkspaceUI.receiver).tag(true)
-        }
-        .pickerStyle(.segmented).labelsHidden().fixedSize()
-        .disabled(host.phase != "idle" || app.controlling)
-        .help(app.receiverVisible ? WorkspaceUI.receiverHint : WorkspaceUI.controllerHint)
-    }
-    private var role: Binding<Bool> {
-        Binding(
-            get: { app.receiverVisible },
-            set: { receive in
-                guard receive != app.receiverVisible, host.phase == "idle" else { return }
-                app.disconnect()
-                if receive { host.prepare(app) }
-                app.receiverVisible = receive
-            })
-    }
-}
+// MARK: - Stages
 
 struct StageRow: View {
     let stages: [(String, StageProgress.Mark)]
@@ -256,6 +225,9 @@ struct StageRow: View {
 
 struct ConnectionDiagram: View {
     let model: ConnectionModel
+    /// Route, delay and stream while the extended desktop runs; a click opens the details.
+    var quality: String? = nil
+    var openDetails: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var phase: CGFloat = 0
 
@@ -267,7 +239,15 @@ struct ConnectionDiagram: View {
             )
             .frame(width: 180)
             VStack(spacing: 10) {
-                Text(model.label).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                if let quality {
+                    Button(action: { openDetails?() }) {
+                        Text(quality).font(.caption).monospacedDigit().padding(.horizontal, 8).padding(.vertical, 2)
+                            .background(Capsule().fill(WorkspacePalette.accentTint))
+                            .foregroundStyle(WorkspacePalette.accentInk)
+                    }.buttonStyle(.plain).help("開啟連線詳情")
+                } else {
+                    Text(model.label).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
                 link.frame(height: 24)
                 Text(model.hint).font(.caption).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity)
@@ -342,11 +322,12 @@ struct ConnectionDiagram: View {
 }
 
 extension WorkspacePalette {
-    static let sidebar = color(WorkspaceUI.colorSidebar)
-    static let hero = color(WorkspaceUI.colorHero)
-    static let well = color(WorkspaceUI.colorWell)
-    static let ok = color(WorkspaceUI.colorOk)
-    static let danger = color(WorkspaceUI.colorDanger)
+    static let sidebar = themed(WorkspaceUI.colorSidebar, WorkspaceUI.colorSidebarLight)
+    static let hero = themed(WorkspaceUI.colorHero, WorkspaceUI.colorHeroLight)
+    static let well = themed(WorkspaceUI.colorWell, WorkspaceUI.colorWellLight)
+    static let ok = themed(WorkspaceUI.colorOk, WorkspaceUI.colorOkLight)
+    static let danger = themed(WorkspaceUI.colorDanger, WorkspaceUI.colorDangerLight)
+    static let accentTint = themed(WorkspaceUI.colorAccentTint, WorkspaceUI.colorAccentTintLight)
 }
 
 /// Page title with an optional action on the right, the same on every tab.

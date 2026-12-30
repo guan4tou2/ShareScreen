@@ -62,7 +62,7 @@ static void shot(HWND h,const char* name){
  SelectObject(mem,old);DeleteObject(bmp);DeleteDC(mem);
 }
 int main(){
- action=fixture;free_result=[](char* p){free(p);};
+ rpc.action=fixture;rpc.release=[](char* p){free(p);};
  WNDCLASSW c{};c.hInstance=GetModuleHandleW(nullptr);c.lpfnWndProc=proc;c.lpszClassName=L"ShareScreenFixture";
  RegisterClassW(&c);
  HWND test=CreateWindowW(c.lpszClassName,L"Test",WS_OVERLAPPEDWINDOW,0,0,1024,840,nullptr,nullptr,c.hInstance,nullptr);
@@ -71,6 +71,7 @@ int main(){
  auto click=[&](int id){SendMessageW(GetDlgItem(test,id),BM_CLICK,0,0);inspect();};
  check(text(badge)==L"未連線","idle badge");
  check(shown(out_peer)&&!shown(out_code)&&!shown(btn_start),"paired");
+ check(SendMessageW(out_peer,LB_GETCOUNT,0,0)==1&&SendMessageW(out_peer,LB_GETCURSEL,0,0)==0&&chosenPeer()==L"已配對裝置 1（01234567）","paired cards");
  check(!shown(out_ip)&&shown(manualAddress),"automatic first");
  click(53);check(shown(out_ip),"manual");
  SetWindowTextW(out_ip,L"169.254.1.1");
@@ -129,13 +130,14 @@ int main(){
  click(41);
  check(shown(btn_stop)&&shown(GetDlgItem(test,37)),"active");
  shot(test,"displays");click(43);shot(test,"settings");click(44);shot(test,"diagnostics");
- // Dark only: the palette comes straight from the shared tokens unless high contrast is on.
+ // The palette follows Windows' app theme and comes straight from the shared tokens unless high contrast is on.
  {
    applyPalette(test);refresh();
    if(!systemContrast){
-     check(darkUI,"dark only");
-     check(canvasColor==rgb24(WorkspaceUI::colorWindow)&&panelColor==rgb24(WorkspaceUI::colorCard),"palette");
-     check(accentColor==rgb24(WorkspaceUI::colorAccent),"accent");
+     check(darkUI==!systemLight(),"follows the app theme");
+     check(palette==(systemLight()?&WorkspaceUI::lightPalette:&WorkspaceUI::darkPalette),"palette choice");
+     check(canvasColor==rgb24(palette->window)&&panelColor==rgb24(palette->card),"palette");
+     check(accentColor==rgb24(palette->accent),"accent");
    }
    for(int width:{1024,1150,1400}){
    SetWindowPos(test,nullptr,0,0,S(width),S(840),SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);

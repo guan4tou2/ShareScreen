@@ -5,8 +5,9 @@ Mac 與 Windows 共用鍵鼠與延伸桌面。Rust workspace（`crates/`）加 S
 ## 先讀哪一份
 
 - 需求與驗收狀態：`docs/SPEC.md`。架構：`docs/ARCHITECTURE.md`。協定：`docs/PROTOCOL.md`。
+- 安全威脅模型與 SSDLC：`docs/THREAT_MODEL.md`、`deny.toml`。0.15 執行規劃書：`docs/PLAN_0.15_ROADMAP.md`。
 - 改游標、排列或上游重用前，先讀 `docs/decisions/`，避免重做已撤回的設計。
-- 發版、版本號與簽章：`docs/RELEASE.md`。
+- 發版、版本號與無付費簽章原則：`docs/RELEASE.md`（不依賴付費商業憑證，以 `SHA256SUMS` 與本機自簽為主）。
 
 ## 不可違反
 

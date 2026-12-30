@@ -13,68 +13,95 @@ struct MenuBarView: View {
     }
     @Environment(\.openWindow) private var openWindow
 
+    /// A 300 pt popover (0.15): status and the one action that matters, mode, clipboard and
+    /// speed, a drop zone for files, then the windows.
     var body: some View {
         let presentation = app.workspacePresentation
         let readiness = app.setupReadiness
-        if let status = host.menuStatus {
-            Text(status)
-            Button("停止共享") { host.stop() }
-            Divider()
-        } else {
-            Text(presentation.headline)
-            if !app.reverseRequested && !app.textSession && app.workspaceIssue == nil, !app.controlling {
-                Text(readiness.explanation).font(.caption)
-            }
-            Divider()
-            if !app.reverseRequested && !app.textSession {
-                switch readiness.step {
-                case .ready:
-                    Button("開始鍵鼠控制") { app.startControl() }
-                case .controlling:
-                    Button("停止鍵鼠控制（Ctrl＋Option＋Escape）") { app.stopControl() }
-                    Text("鎖定游標所在電腦：Ctrl＋Option＋L")
-                case .connect:
-                    Button(readiness.button) { app.connect() }
-                default:
-                    Button(readiness.button) { show("connection") }.disabled(readiness.busy)
+        VStack(alignment: .leading, spacing: 12) {
+            if let status = host.menuStatus {
+                Label(status, systemImage: "display").font(.headline)
+                Button("停止共享") { host.stop() }
+            } else {
+                HStack(spacing: 8) {
+                    Circle().fill(presentation.tone.color).frame(width: 8, height: 8).accessibilityHidden(true)
+                    Text(app.peerDisplayName.isEmpty ? "ShareScreen" : app.peerDisplayName)
+                        .font(.headline).lineLimit(1)
+                    Spacer()
                 }
-            }
-            if app.connectionState != "disconnected" {
-                Button("中斷連線") { app.disconnect() }
-            }
-            Divider()
-            if !app.reverseRequested && !app.textSession {
-                // One choice, two options: a picker shows that they exclude each other.
-                Picker(
-                    "顯示模式",
-                    selection: Binding(
-                        get: { app.videoPhase == "active" ? DisplayChoice.extend : .separate },
-                        set: { choice in
-                            if choice == .extend { startMacMode() } else { app.chooseWindowsMode() }
-                        })
-                ) {
-                    Text(WorkspaceUI.windowsMode).tag(DisplayChoice.separate)
-                    Text(macModeReady ? WorkspaceUI.macMode : WorkspaceUI.macMode + "（需先完成設定）").tag(
-                        DisplayChoice.extend)
-                }
-                .pickerStyle(.inline)
-                .disabled(app.switchingMode || app.connectionState != "connected")
-                Menu("游標與捲動速度") {
-                    ForEach(SpeedPreset.allCases) { preset in
-                        Button(preset.rawValue) { app.applySpeedPreset(preset) }
+                Text(presentation.headline).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                if !app.peerClipboardOnly { primaryAction(readiness) }
+                if !app.peerClipboardOnly && app.connectionState == .connected {
+                    Picker(
+                        "顯示模式",
+                        selection: Binding(
+                            get: { app.videoPhase == .active ? DisplayChoice.extend : .separate },
+                            set: { choice in
+                                if choice == .extend { startMacMode() } else { app.chooseWindowsMode() }
+                            })
+                    ) {
+                        Text(WorkspaceUI.windowsMode).tag(DisplayChoice.separate)
+                        Text(WorkspaceUI.macMode).tag(DisplayChoice.extend)
                     }
+                    .pickerStyle(.segmented).labelsHidden()
+                    .disabled(app.switchingMode)
+                    .help(macModeReady ? WorkspaceUI.macHint : "延伸桌面需先完成設定")
                 }
-                Divider()
+                Toggle("共用剪貼簿", isOn: $app.clipboardSync)
+                    .onChange(of: app.clipboardSync) { _ in app.updateClipboardSync() }
+                if !app.peerClipboardOnly {
+                    Picker(
+                        "速度",
+                        selection: Binding(
+                            get: { SpeedPreset.matching(pointer: app.pointerGain, scroll: app.scrollGain) },
+                            set: { if let preset = $0 { app.applySpeedPreset(preset) } })
+                    ) {
+                        ForEach(SpeedPreset.allCases) { Text($0.rawValue).tag(Optional($0)) }
+                    }.pickerStyle(.segmented)
+                }
+            }
+            Divider()
+            HStack {
+                Button("開啟工作區") { show("connection") }
+                Button("排列螢幕") {
+                    app.requestedTab = .displays
+                    show("connection")
+                }
+                Spacer()
+                Menu {
+                    Button("連線詳情") { show("connection-status") }
+                    Button(WorkspaceUI.checkUpdates) { ReleasePage.open() }
+                    Divider()
+                    Button(WorkspaceUI.quitApp) {
+                        app.disconnect()
+                        NSApplication.shared.terminate(nil)
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("更多")
             }
         }
-        Button("開啟工作區") { show("connection") }
-        Button("排列螢幕") { show("arrange") }
-        Button("連線詳情") { show("connection-status") }
-        Divider()
-        Button(WorkspaceUI.checkUpdates) { ReleaseCheck.start() }
-        Button(WorkspaceUI.quitApp) {
-            app.disconnect()
-            NSApplication.shared.terminate(nil)
+        .padding(14)
+        .frame(width: 300)
+    }
+
+    @ViewBuilder private func primaryAction(_ readiness: SetupReadiness) -> some View {
+        HStack {
+            switch readiness.step {
+            case .ready:
+                Button("開始鍵鼠控制") { app.startControl() }.buttonStyle(.borderedProminent)
+            case .controlling:
+                Button("停止鍵鼠控制") { app.stopControl() }.buttonStyle(.borderedProminent)
+                    .help("Ctrl＋Option＋Escape 隨時停止；Ctrl＋Option＋L 鎖定游標所在電腦")
+            case .connect:
+                Button(readiness.button) { app.connectAndControl() }.buttonStyle(.borderedProminent)
+            default:
+                Button(readiness.button) { show("connection") }.disabled(readiness.busy)
+            }
+            Spacer()
+            if app.connectionState != .disconnected {
+                Button("中斷連線") { app.disconnect() }
+            }
         }
     }
 
@@ -87,7 +114,7 @@ struct MenuBarView: View {
     }
 
     private func startMacMode() {
-        if macModeReady && ["off", "error"].contains(app.videoPhase) { app.startMacMode() } else { show("connection") }
+        if macModeReady && app.videoPhase.isIdle { app.startMacMode() } else { show("connection") }
     }
 
     private func show(_ window: String) {
@@ -128,32 +155,9 @@ extension Notification.Name {
     static let shareScreenReopen = Notification.Name("ShareScreen.reopenConnection")
 }
 
-@MainActor
-enum ReleaseCheck {
-    static var running = false
-
-    static func start() {
-        guard !running else { return }
-        running = true
-        Task {
-            let result = await Task.detached {
-                guard let pointer = ss_check_updates() else { return "無法取得版本資訊。" }
-                defer { ss_session_string_free(pointer) }
-                return String(cString: pointer)
-            }.value
-            running = false
-            let alert = NSAlert()
-            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
-            alert.messageText = "ShareScreen " + version
-            alert.informativeText = result
-            alert.addButton(withTitle: "關閉")
-            alert.addButton(withTitle: "查看下載頁")
-            NSApp.activate(ignoringOtherApps: true)
-            if alert.runModal() == .alertSecondButtonReturn,
-                let url = URL(string: "https://github.com/guan4tou2/ShareScreen/releases")
-            {
-                NSWorkspace.shared.open(url)
-            }
-        }
+/// Opens the release page in the browser. Downloading and installing stay with the person.
+enum ReleasePage {
+    static func open() {
+        if let url = URL(string: "https://github.com/guan4tou2/ShareScreen/releases") { NSWorkspace.shared.open(url) }
     }
 }

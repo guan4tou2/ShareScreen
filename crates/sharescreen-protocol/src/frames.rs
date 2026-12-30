@@ -47,6 +47,20 @@ pub struct Envelope {
 
 /// A controller that handles `ControlMsg::AgentLocked` instead of a disconnect.
 pub const FEATURE_AGENT_LOCKED: &str = "agent-locked";
+/// The sender accepts files up to 256 MiB, streamed to disk (0.15). Without it a peer takes
+/// files up to 16 MiB. Both ends list it in their Hello.
+pub const FEATURE_LARGE_FILES: &str = "large-files";
+/// The sender copies and pastes files through the clipboard (0.15): a copy only announces
+/// names and sizes (`ClipboardFiles`), and the files move when someone pastes. Both ends list
+/// it in their Hello; otherwise files arrive only from an older peer's send button.
+pub const FEATURE_FILE_PASTE: &str = "file-paste";
+
+/// One copied file, as announced in `ControlMsg::ClipboardFiles`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasteFile {
+    pub name: String,
+    pub size: u64,
+}
 
 /// 控制訊息本體。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +108,10 @@ pub enum ControlMsg {
         /// before 0.14.11; the UI then names the peer without assuming its OS.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         platform: Option<String>,
+        /// The sender's computer name for the other side's device list. Absent from peers before
+        /// 0.15; receivers pass it through [`display_name`] before showing or saving it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        display_name: Option<String>,
         /// Optional messages the sender understands, such as `FEATURE_AGENT_LOCKED`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         features: Vec<String>,
@@ -157,6 +175,14 @@ pub enum ControlMsg {
         profile: Option<(u32, u32, u32, bool)>,
         stream_id: u64,
         monitor: String,
+        /// `full` when the picture uses 0–255 (0.15). Sent only to receivers that declared
+        /// `full` in their Capabilities; absent means 16–235.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color_range: Option<String>,
+        /// `444` for an HEVC 4:4:4 picture (0.15). Sent only to receivers that declared
+        /// `hevc_444`; absent means 4:2:0.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chroma: Option<String>,
     },
     StreamReady {
         inter: bool,
@@ -231,6 +257,28 @@ pub enum ControlMsg {
     },
     AttachmentMode {
         images: bool,
+    },
+    /// Either direction, only between ends whose Hello lists `FEATURE_FILE_PASTE` and while
+    /// sharing is on: the sender's clipboard now holds these files (none: it no longer does).
+    /// With `push` the files follow at once, in this order, for a paste on the receiver.
+    ClipboardFiles {
+        transfer: u64,
+        files: Vec<PasteFile>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        push: bool,
+    },
+    /// Someone pastes the announced `transfer`: send its files, in the announced order.
+    FilePasteRequest {
+        transfer: u64,
+    },
+    /// The receiver put every file of `transfer` on its clipboard.
+    FilePasteReady {
+        transfer: u64,
+    },
+    /// Either end gives up on `transfer`; nothing is pasted.
+    FilePasteFailed {
+        transfer: u64,
+        reason: String,
     },
     AttachmentChunk {
         transfer: u64,
@@ -383,6 +431,133 @@ pub struct Capabilities {
     /// The agent can hand its own mouse and keyboard to the controller (SharedPointer).
     #[serde(default)]
     pub shared_input: bool,
+    /// What this receiver decodes (0.15). Absent from older agents: the controller derives it
+    /// with `VideoCapabilities::legacy`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<VideoCapabilities>,
+}
+
+/// Video formats, named as in `VideoCapabilities::codecs`.
+pub const VIDEO_JPEG: &str = "jpeg";
+/// H.264 where every frame is a key frame (the compatibility format).
+pub const VIDEO_H264_INTRA: &str = "h264_intra";
+/// Ordered low-latency H.264 with predicted frames.
+pub const VIDEO_H264_INTER: &str = "h264_inter";
+/// Ordered low-latency HEVC 4:2:0.
+pub const VIDEO_HEVC_INTER: &str = "hevc_inter";
+/// Ordered low-latency HEVC 4:4:4 (sharp text over a wired link).
+pub const VIDEO_HEVC_444: &str = "hevc_444";
+/// Color ranges: 16–235 and 0–255.
+pub const RANGE_STUDIO: &str = "studio";
+pub const RANGE_FULL: &str = "full";
+/// `StreamPrepare.chroma` for a 4:4:4 picture.
+pub const CHROMA_444: &str = "444";
+
+/// What a video receiver can decode and show. A sender picks the best format both support
+/// instead of requiring the same release on both ends.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoCapabilities {
+    #[serde(default)]
+    pub codecs: Vec<String>,
+    #[serde(default)]
+    pub max_width: u32,
+    #[serde(default)]
+    pub max_height: u32,
+    #[serde(default)]
+    pub max_fps: u32,
+    #[serde(default)]
+    pub color_ranges: Vec<String>,
+    /// The receiver takes any size inside `max_width` × `max_height` (0.15), not only
+    /// 1920×1080, 2560×1440 and 3840×2160, so the picture can match a 16:10, ultrawide or
+    /// portrait screen. Sizes must still pass `free_size`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub any_aspect: bool,
+}
+
+/// The three 16:9 sizes every receiver takes.
+pub fn standard_size(width: u32, height: u32) -> bool {
+    matches!((width, height), (1920, 1080) | (2560, 1440) | (3840, 2160))
+}
+/// A size a receiver with `any_aspect` takes: width a multiple of 16 (decoders pad the width
+/// to 16 and a receiver checks it exactly), height a multiple of 8, both from 480 to 4096,
+/// and no more pixels than 3840 × 2160.
+pub fn free_size(width: u32, height: u32) -> bool {
+    (480..=4096).contains(&width)
+        && (480..=4096).contains(&height)
+        && width.is_multiple_of(16)
+        && height.is_multiple_of(8)
+        && u64::from(width) * u64::from(height) <= 3840 * 2160
+}
+
+impl VideoCapabilities {
+    pub fn new(codecs: &[&str], max: (u32, u32, u32), ranges: &[&str]) -> Self {
+        Self {
+            codecs: codecs.iter().map(|c| c.to_string()).collect(),
+            max_width: max.0,
+            max_height: max.1,
+            max_fps: max.2,
+            color_ranges: ranges.iter().map(|r| r.to_string()).collect(),
+            any_aspect: false,
+        }
+    }
+    /// The same list, also taking any size that passes `free_size`.
+    pub fn with_any_aspect(mut self) -> Self {
+        self.any_aspect = true;
+        self
+    }
+    pub fn supports(&self, codec: &str) -> bool {
+        self.codecs.iter().any(|c| c == codec)
+    }
+    /// The format at this size and rate fits what the receiver declared.
+    pub fn allows(&self, codec: &str, width: u32, height: u32, fps: u32) -> bool {
+        self.supports(codec)
+            && width <= self.max_width
+            && height <= self.max_height
+            && fps <= self.max_fps
+            && (standard_size(width, height) || self.any_aspect && free_size(width, height))
+    }
+    pub fn full_range(&self) -> bool {
+        self.color_ranges.iter().any(|r| r == RANGE_FULL)
+    }
+    /// What a receiver from before 0.15 accepts. Ordered (inter) streams needed the same release
+    /// on both ends, so a different release gets only the formats that never checked it.
+    pub fn legacy(same_release: bool, jpeg_viewer: bool) -> Self {
+        match (jpeg_viewer, same_release) {
+            (true, true) => Self::new(
+                &[VIDEO_JPEG, VIDEO_H264_INTER],
+                (1920, 1080, 30),
+                &[RANGE_STUDIO],
+            ),
+            (true, false) => Self::new(&[VIDEO_JPEG], (1920, 1080, 24), &[RANGE_STUDIO]),
+            (false, true) => Self::new(
+                &[VIDEO_H264_INTRA, VIDEO_H264_INTER, VIDEO_HEVC_INTER],
+                (3840, 2160, 60),
+                &[RANGE_STUDIO],
+            ),
+            (false, false) => Self::new(&[VIDEO_H264_INTRA], (3840, 2160, 60), &[RANGE_STUDIO]),
+        }
+    }
+    /// Formats both lists share, at the smaller limits of the two.
+    pub fn intersect(&self, other: &Self) -> Self {
+        Self {
+            codecs: self
+                .codecs
+                .iter()
+                .filter(|c| other.supports(c))
+                .cloned()
+                .collect(),
+            max_width: self.max_width.min(other.max_width),
+            max_height: self.max_height.min(other.max_height),
+            max_fps: self.max_fps.min(other.max_fps),
+            color_ranges: self
+                .color_ranges
+                .iter()
+                .filter(|r| other.color_ranges.contains(r))
+                .cloned()
+                .collect(),
+            any_aspect: self.any_aspect && other.any_aspect,
+        }
+    }
 }
 
 /// Operating system of this build, sent in Hello so each side can name its peer.
@@ -397,6 +572,27 @@ pub fn local_platform() -> &'static str {
 }
 
 /// Accepts only known platform names from a peer; anything else is unknown.
+/// Longest computer name kept, in characters.
+pub const MAX_DISPLAY_NAME: usize = 48;
+
+/// A computer name safe to show and save: control, zero-width and bidirectional-override
+/// characters removed, runs of whitespace collapsed to one space, at most
+/// [`MAX_DISPLAY_NAME`] characters. `None` when nothing printable remains.
+pub fn display_name(raw: &str) -> Option<String> {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
+    };
+    let words: Vec<String> = raw
+        .split(|c: char| c.is_whitespace())
+        .map(|w| w.chars().filter(|c| !hidden(*c)).collect::<String>())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let name: String = words.join(" ").chars().take(MAX_DISPLAY_NAME).collect();
+    let name = name.trim_end().to_string();
+    (!name.is_empty()).then_some(name)
+}
+
 pub fn known_platform(value: Option<&str>) -> Option<&'static str> {
     match value? {
         "macos" => Some("macos"),

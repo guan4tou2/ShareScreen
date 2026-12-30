@@ -230,44 +230,7 @@ pub unsafe extern "C" fn ss_session_connect_mode(
     clipboard_only: i32,
 ) -> *mut SessionInner {
     guard(std::ptr::null_mut, || unsafe {
-        connect_mode(directory, address, clipboard_only != 0, None)
-    })
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn ss_receive_input(
-    directory: *const c_char,
-    address: *const c_char,
-    peer: *const c_char,
-    width: u32,
-    height: u32,
-) -> *mut SessionInner {
-    guard(std::ptr::null_mut, || {
-        let Some(fp) = opt_str(peer).and_then(crate::trust::hex_to_32) else {
-            return std::ptr::null_mut();
-        };
-        unsafe { connect_mode(directory, address, false, Some((fp, width, height))) }
-    })
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn ss_receive_events(handle: *mut SessionInner) -> *mut c_char {
-    guard(std::ptr::null_mut, || {
-        if handle.is_null() {
-            return std::ptr::null_mut();
-        }
-        let inner = inner_of(handle);
-        if inner.is_breaking_down() {
-            return std::ptr::null_mut();
-        }
-        let Some(queue) = inner.reverse_queue.get() else {
-            return std::ptr::null_mut();
-        };
-        let events = queue.drain();
-        if events.is_empty() {
-            return std::ptr::null_mut();
-        }
-        to_c(serde_json::to_string(&events).unwrap())
+        connect_mode(directory, address, clipboard_only != 0)
     })
 }
 
@@ -325,7 +288,6 @@ unsafe fn connect_mode(
     directory: *const c_char,
     address: *const c_char,
     clipboard_only: bool,
-    target: Option<([u8; 32], u32, u32)>,
 ) -> *mut SessionInner {
     let Some(dir) = (unsafe { opt_str(directory) }) else {
         return std::ptr::null_mut();
@@ -347,37 +309,12 @@ unsafe fn connect_mode(
     if pins.is_empty() {
         return open_failed("not-paired".into());
     }
-    let mut limits = SessionLimits {
+    let limits = SessionLimits {
         clipboard_only,
-        // The Mac app offers the Windows installer it carries to an older Windows build.
-        update_source: if cfg!(target_os = "macos") {
-            crate::peer_update::UpdateSource::bundled().map(Arc::new)
-        } else {
-            None
-        },
         ..Default::default()
     };
-    let mut pins = pins;
-    let queue = Arc::new(crate::reverse::Queue::default());
-    if let Some((fp, w, h)) = target {
-        pins.retain(|p| p == &fp);
-        if pins.is_empty() {
-            return open_failed("peer-not-paired".into());
-        }
-        limits.receive_target = Some((w, h, queue.clone()));
-        let path = PathBuf::from(dir);
-        limits.environment_check = Some(Arc::new(move || {
-            let valid = TrustStore::open(&path)
-                .and_then(|s| s.pinned_leaf_fingerprints())
-                .is_ok_and(|p| p.contains(&fp));
-            (!valid).then(|| crate::session::EnvironmentIssue::Other("peer-revoked".into()))
-        }));
-    }
     match crate::client::connect(identity, pins, address, limits) {
         Ok(inner) => {
-            if target.is_some() {
-                let _ = inner.reverse_queue.set(queue);
-            }
             *inner.local_poll.lock().unwrap() = Some(std::time::Instant::now());
             Arc::into_raw(inner) as *mut SessionInner
         }
@@ -426,6 +363,126 @@ pub unsafe extern "C" fn ss_session_send(
             Err(_) => fail("invalid-input-json"),
         }
     })
+}
+
+// ─── 定型輸入（熱路徑）─────────────────────────────────────────────
+//
+// Pointer motion, scroll, buttons and keys arrive many times a second. These entry points take
+// plain values instead of JSON and return a status code instead of an allocated string, so the
+// event tap neither serializes, parses nor frees anything per event. Rarer messages, such as
+// release_all, still use `ss_session_send`.
+
+/// Queued.
+pub const SEND_OK: i32 = 0;
+/// NULL handle or an argument that is not valid UTF-8 / out of range.
+pub const SEND_INVALID: i32 = -1;
+/// The session is not connected.
+pub const SEND_NOT_CONNECTED: i32 = -2;
+/// Refused: input role off, no monitor chosen yet, out of bounds, or the queue is full.
+pub const SEND_REFUSED: i32 = -3;
+/// A Rust panic was caught.
+pub const SEND_PANIC: i32 = -4;
+
+/// Shared body of the typed senders; each caller runs it inside its own panic guard.
+fn send_typed(handle: *mut SessionInner, payload: impl FnOnce() -> Option<InputPayload>) -> i32 {
+    if handle.is_null() {
+        return SEND_INVALID;
+    }
+    let inner = inner_of(handle);
+    let Some(payload) = payload() else {
+        return SEND_INVALID;
+    };
+    if !matches!(inner.phase(), Phase::Connected { .. }) {
+        return SEND_NOT_CONNECTED;
+    }
+    match encode_client_send(&inner, &payload) {
+        Ok(()) => SEND_OK,
+        Err(crate::error::Error::State(token)) if token == "not-connected" => SEND_NOT_CONNECTED,
+        Err(_) => SEND_REFUSED,
+    }
+}
+
+/// Moves the remote pointer to (x, y) on `monitor`, in that monitor's pixels.
+///
+/// # Safety
+/// `handle` is a live session handle or NULL; `monitor` is a NUL-terminated string or NULL.
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_send_move(
+    handle: *mut SessionInner,
+    monitor: *const c_char,
+    x: i64,
+    y: i64,
+) -> i32 {
+    guard(
+        || SEND_PANIC,
+        || {
+            send_typed(handle, || {
+                let monitor = unsafe { opt_str(monitor) }?;
+                Some(InputPayload::Move {
+                    monitor: monitor.to_owned(),
+                    x,
+                    y,
+                })
+            })
+        },
+    )
+}
+
+/// Presses (down) or releases a mouse button: 0 left, 1 right.
+///
+/// # Safety
+/// `handle` is a live session handle or NULL.
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_send_button(
+    handle: *mut SessionInner,
+    button: i32,
+    down: bool,
+) -> i32 {
+    guard(
+        || SEND_PANIC,
+        || {
+            send_typed(handle, || {
+                let button = match button {
+                    0 => crate::input::ButtonName::Left,
+                    1 => crate::input::ButtonName::Right,
+                    _ => return None,
+                };
+                Some(InputPayload::Button { button, down })
+            })
+        },
+    )
+}
+
+/// Presses (down) or releases the Windows virtual key `vk`.
+///
+/// # Safety
+/// `handle` is a live session handle or NULL.
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_send_key(
+    handle: *mut SessionInner,
+    vk: u32,
+    down: bool,
+) -> i32 {
+    guard(
+        || SEND_PANIC,
+        || send_typed(handle, || Some(InputPayload::Key { vk, down })),
+    )
+}
+
+/// Scrolls by `delta` Windows wheel units, horizontally or vertically.
+///
+/// # Safety
+/// `handle` is a live session handle or NULL.
+#[no_mangle]
+pub unsafe extern "C" fn ss_session_send_scroll(
+    handle: *mut SessionInner,
+    horizontal: bool,
+    delta: i64,
+) -> i32 {
+    guard(
+        || SEND_PANIC,
+        || send_typed(handle, || Some(InputPayload::Scroll { horizontal, delta })),
+    )
 }
 
 /// 停止（idempotent）：斷線、server 端釋放輸入；handle 之後仍可
@@ -493,11 +550,15 @@ pub unsafe extern "C" fn ss_prepare_profile(
         let Some(id) = opt_str(monitor) else {
             return fail("null-monitor");
         };
-        match crate::video::prepare_mode(
+        // Bit 0: HEVC. Bit 1: ordered (inter) frames. Bit 2: 0–255 color range.
+        // Bit 3: 4:4:4 (ordered HEVC only).
+        match crate::video::prepare_picture(
             &inner_of(handle),
             id.into(),
             (width, height, fps, hevc & 1 != 0),
             hevc & 2 != 0,
+            hevc & 4 != 0,
+            hevc & 8 != 0,
         ) {
             Ok(id) => to_c(json!({"ok":true,"stream_id":id}).to_string()),
             Err(e) => fail(&e.to_string()),
@@ -856,6 +917,67 @@ pub unsafe extern "C" fn ss_discovery_probe_start(
     })
 }
 
+/// Sets the computer name this app sends in Hello (filtered, at most 48 characters). Returns 1
+/// when a name was kept, 0 when nothing printable remained.
+#[no_mangle]
+pub unsafe extern "C" fn ss_set_display_name(name: *const c_char) -> i32 {
+    guard(
+        || 0,
+        || {
+            crate::peer_names::set_local(opt_str(name).unwrap_or(""));
+            crate::peer_names::local().is_some() as i32
+        },
+    )
+}
+
+/// Races the paired computer's candidate addresses (`[{"address":"ip:port","wired":bool}]`) and
+/// reports the first that answers as that computer; read it with `ss_link_probe_status`, free it
+/// with `ss_link_probe_free`. The pin must already exist in local trust.
+#[no_mangle]
+pub unsafe extern "C" fn ss_link_race_start(
+    directory: *const c_char,
+    candidates: *const c_char,
+    fingerprint: *const c_char,
+) -> *mut std::ffi::c_void {
+    guard(std::ptr::null_mut, || {
+        let (Some(dir), Some(candidates), Some(expected)) = (
+            opt_str(directory),
+            opt_str(candidates)
+                .and_then(|s| serde_json::from_str::<Vec<serde_json::Value>>(s).ok()),
+            opt_str(fingerprint),
+        ) else {
+            return std::ptr::null_mut();
+        };
+        let candidates: Vec<(std::net::SocketAddr, bool)> = candidates
+            .iter()
+            .filter_map(|c| {
+                Some((
+                    c["address"].as_str()?.parse().ok()?,
+                    c["wired"].as_bool().unwrap_or(false),
+                ))
+            })
+            .collect();
+        let dir = PathBuf::from(dir);
+        let Ok(identity) = Identity::load(&dir, crate::store::default_store()) else {
+            return std::ptr::null_mut();
+        };
+        let Ok(pins) = TrustStore::open(&dir).and_then(|s| s.pinned_leaf_fingerprints()) else {
+            return std::ptr::null_mut();
+        };
+        let expected = expected.to_ascii_lowercase();
+        let result = Arc::new(std::sync::Mutex::new(None));
+        let output = result.clone();
+        let task = crate::session::runtime::shared().spawn(async move {
+            let reply = match crate::link_probe::race(identity, pins, candidates, expected).await {
+                Ok(v) => v,
+                Err(e) => json!({"ok":false,"state":"error","error":e}),
+            };
+            *output.lock().unwrap() = Some(reply);
+        });
+        Box::into_raw(Box::new(LinkProbeHandle { result, task })).cast()
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn ss_attachment_offer(
     handle: *mut SessionInner,
@@ -887,6 +1009,205 @@ pub unsafe extern "C" fn ss_attachment_take(handle: *mut SessionInner) -> *mut c
             .attachments
             .take()
             .map_or(std::ptr::null_mut(), to_c)
+    })
+}
+/// Queues the file at `path` under `name`. Returns null on success, or an error to free with
+/// `ss_string_free`.
+#[no_mangle]
+pub unsafe extern "C" fn ss_file_offer(
+    handle: *mut SessionInner,
+    path: *const c_char,
+    name: *const c_char,
+) -> *mut c_char {
+    guard(
+        || to_c("內部錯誤".into()),
+        || {
+            if handle.is_null() {
+                return to_c("未連線".into());
+            }
+            let (Some(path), Some(name)) = (opt_str(path), opt_str(name)) else {
+                return to_c("未選取檔案".into());
+            };
+            let inner = inner_of(handle);
+            if !inner.clipboard.active(false) || !crate::clipboard::modern(&inner) {
+                return to_c("請先連線並啟用共用剪貼簿".into());
+            }
+            let size = std::fs::symlink_metadata(path)
+                .map(|m| m.len())
+                .unwrap_or(0);
+            let limit = crate::clipboard::file_limit(&inner);
+            if size > limit {
+                return to_c(format!("對方只接受 {} MiB 內的檔案", limit >> 20));
+            }
+            match inner
+                .clipboard
+                .attachments
+                .offer_file(crate::files::Outgoing {
+                    path: path.into(),
+                    name: name.to_owned(),
+                }) {
+                Ok(()) => std::ptr::null_mut(),
+                Err(e) => to_c(e),
+            }
+        },
+    )
+}
+/// Received files, progress, the largest file the peer takes and the latest problem, as JSON
+/// `{"files":[{"id","name","size"}],"progress":{...},"limit":n,"notice":s|null}`.
+#[no_mangle]
+pub unsafe extern "C" fn ss_files_json(handle: *mut SessionInner) -> *mut c_char {
+    guard(std::ptr::null_mut, || {
+        if handle.is_null() {
+            return std::ptr::null_mut();
+        }
+        let inner = inner_of(handle);
+        let a = &inner.clipboard.attachments;
+        let files: Vec<_> = a
+            .files()
+            .into_iter()
+            .map(|f| serde_json::json!({"id": f.id, "name": f.display_name(), "size": f.size}))
+            .collect();
+        to_c(
+            serde_json::json!({
+                "files": files,
+                "progress": a.progress.json(),
+                "limit": crate::clipboard::file_limit(&inner),
+                "notice": a.take_notice(),
+            })
+            .to_string(),
+        )
+    })
+}
+/// Saves received file `id` to `path` (which must not exist), or discards it when `path` is
+/// null. Returns null on success, or an error to free with `ss_session_string_free`.
+#[no_mangle]
+pub unsafe extern "C" fn ss_file_take(
+    handle: *mut SessionInner,
+    id: u64,
+    path: *const c_char,
+) -> *mut c_char {
+    guard(
+        || to_c("內部錯誤".into()),
+        || {
+            if handle.is_null() {
+                return to_c("未連線".into());
+            }
+            let inner = inner_of(handle);
+            let Some(file) = inner.clipboard.attachments.take_file(id) else {
+                return to_c("檔案已不在佇列".into());
+            };
+            let Some(path) = opt_str(path) else {
+                file.discard();
+                return std::ptr::null_mut();
+            };
+            match file.save_to(std::path::Path::new(path)) {
+                Ok(()) => std::ptr::null_mut(),
+                Err(e) => {
+                    inner.clipboard.attachments.restore_file(file);
+                    to_c(e)
+                }
+            }
+        },
+    )
+}
+/// Announces the files the person just copied, as a JSON array of `{"path","name"}`; an empty
+/// array says the clipboard no longer holds files. Returns null, or an error to free with
+/// `ss_string_free`.
+#[no_mangle]
+pub unsafe extern "C" fn ss_paste_announce(
+    handle: *mut SessionInner,
+    files: *const c_char,
+) -> *mut c_char {
+    guard(
+        || to_c("內部錯誤".into()),
+        || {
+            if handle.is_null() {
+                return to_c("未連線".into());
+            }
+            let inner = inner_of(handle);
+            let list: Vec<serde_json::Value> = opt_str(files)
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_default();
+            if list.is_empty() {
+                crate::paste::withdraw(&inner, false);
+                return std::ptr::null_mut();
+            }
+            let files = list
+                .iter()
+                .filter_map(|f| {
+                    Some(crate::files::Outgoing {
+                        path: f["path"].as_str()?.into(),
+                        name: f["name"].as_str()?.to_owned(),
+                    })
+                })
+                .collect::<Vec<_>>();
+            if files.len() != list.len() {
+                return to_c("檔案清單無效".into());
+            }
+            match crate::paste::announce(&inner, false, files) {
+                Ok(_) => std::ptr::null_mut(),
+                Err(e) => to_c(e),
+            }
+        },
+    )
+}
+/// Asks for the peer's copied files to paste them here (`request` 1), or sends this Mac's
+/// copied files for a paste on the peer (`request` 0). Returns null, or an error to free with
+/// `ss_string_free`. Progress and the result are in `ss_paste_json`.
+#[no_mangle]
+pub unsafe extern "C" fn ss_paste_start(handle: *mut SessionInner, request: i32) -> *mut c_char {
+    guard(
+        || to_c("內部錯誤".into()),
+        || {
+            if handle.is_null() {
+                return to_c("未連線".into());
+            }
+            let inner = inner_of(handle);
+            let result = if request != 0 {
+                crate::paste::request(&inner)
+            } else {
+                crate::paste::push(&inner)
+            };
+            match result {
+                Ok(_) => std::ptr::null_mut(),
+                Err(e) => to_c(e),
+            }
+        },
+    )
+}
+/// Gives up on the paste in progress; nothing is pasted.
+#[no_mangle]
+pub unsafe extern "C" fn ss_paste_cancel(handle: *mut SessionInner) {
+    guard(
+        || (),
+        || {
+            if !handle.is_null() {
+                crate::paste::cancel(&inner_of(handle), crate::paste::CANCELLED);
+            }
+        },
+    )
+}
+/// The paste state as JSON: `{"available","local","remote":[{"name","size"}]|null,"remote_transfer",
+/// "status":{"phase","transfer","names","done","paths","error"},"progress":{...}}`.
+#[no_mangle]
+pub unsafe extern "C" fn ss_paste_json(handle: *mut SessionInner) -> *mut c_char {
+    guard(std::ptr::null_mut, || {
+        if handle.is_null() {
+            return std::ptr::null_mut();
+        }
+        let inner = inner_of(handle);
+        let paste = &inner.clipboard.attachments.paste;
+        to_c(
+            serde_json::json!({
+                "available": crate::paste::available(&inner, false),
+                "local": paste.has_local(),
+                "remote": paste.remote_files(),
+                "remote_transfer": paste.remote_transfer(),
+                "status": paste.status(),
+                "progress": inner.clipboard.attachments.progress.json(),
+            })
+            .to_string(),
+        )
     })
 }
 #[no_mangle]
@@ -926,40 +1247,4 @@ pub unsafe extern "C" fn ss_desk_command(
                 as i32
         },
     )
-}
-/// out must be a writable, exclusively borrowed buffer of at least 768 i32 words.
-#[no_mangle]
-pub unsafe extern "C" fn ss_desk_read(handle: *mut SessionInner, out: *mut i32, words: i32) -> i32 {
-    guard(
-        || -1,
-        || {
-            if handle.is_null() || out.is_null() || words < 768 {
-                return -1;
-            }
-            let s = inner_of(handle);
-            if s.is_breaking_down() {
-                return -1;
-            }
-            s.desk
-                .drain_into(unsafe { &mut *out.cast::<[[i32; 3]; 256]>() }) as i32
-        },
-    )
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn ss_desk_events(handle: *mut SessionInner) -> *mut c_char {
-    guard(std::ptr::null_mut, || {
-        if handle.is_null() {
-            return std::ptr::null_mut();
-        }
-        let inner = inner_of(handle);
-        if inner.is_breaking_down() {
-            return to_c("[[7,0,0]]".into());
-        }
-        let events = inner.desk.drain();
-        if events.is_empty() {
-            return std::ptr::null_mut();
-        }
-        to_c(serde_json::to_string(&events).unwrap())
-    })
 }

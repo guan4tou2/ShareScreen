@@ -36,7 +36,7 @@ struct ConnectionStatusView: View {
                 if section == 0 {
                     Section("目前連線") {
                         Text(
-                            app.connectionState == "connected"
+                            app.connectionState == .connected
                                 ? "已配對並建立加密連線"
                                 : (WorkspaceIssue.explain(app.connectionMessage)?.title ?? app.connectionMessage)
                         )
@@ -46,7 +46,7 @@ struct ConnectionStatusView: View {
                             Text(app.connectionMessage).textSelection(.enabled)
                             Text(app.videoMessage).textSelection(.enabled)
                         }
-                        if let snapshot = app.networkSnapshot, app.connectionState == "connected" {
+                        if let snapshot = app.networkSnapshot, app.connectionState == .connected {
                             Text(
                                 "本機 \(snapshot.local_endpoint ?? "未知")，\(app.peerName) \(snapshot.peer_endpoint ?? "未知")"
                             )
@@ -77,7 +77,7 @@ struct ConnectionStatusView: View {
                             .secondary)
                     }
                     Section(WorkspaceUI.macMode) {
-                        if app.videoPhase == "active" {
+                        if app.videoPhase == .active {
                             if let failure = app.lastCodecFailure {
                                 Text("上次啟動未成功：" + failure).foregroundStyle(.secondary)
                             }
@@ -155,7 +155,7 @@ struct ConnectionStatusView: View {
                                     "Windows → Mac 交接：平均 \(app.pointerRoutingStats.returnMeanMS,specifier:"%.1f") ms，最長 \(Double(app.pointerRoutingStats.returnMaxUS)/1000,specifier:"%.1f") ms"
                                 )
                             }
-                            if let input = app.networkSnapshot?.input, app.connectionState == "connected" {
+                            if let input = app.networkSnapshot?.input, app.connectionState == .connected {
                                 Text(
                                     "Windows 移動處理：平均 \(Double(input.mean_us)/1000,specifier:"%.2f") ms，最長 \(Double(input.max_us)/1000,specifier:"%.2f") ms（\(input.samples) 次）"
                                 )
@@ -193,10 +193,10 @@ struct ConnectionStatusView: View {
                     Section("Mac 網路介面") {
                         adapters(
                             app.localNetwork,
-                            endpoint: app.connectionState == "connected" ? app.networkSnapshot?.local_endpoint : nil)
+                            endpoint: app.connectionState == .connected ? app.networkSnapshot?.local_endpoint : nil)
                     }
                     Section("\(app.peerName)網路介面") {
-                        if let remote = app.networkSnapshot?.remote, app.connectionState == "connected" {
+                        if let remote = app.networkSnapshot?.remote, app.connectionState == .connected {
                             adapters(remote, endpoint: app.networkSnapshot?.peer_endpoint)
                             if let age = app.networkSnapshot?.report_age_ms, age > 15_000 {
                                 Text("資訊已過期，等待\(app.peerName)更新").foregroundStyle(.orange)
@@ -217,12 +217,12 @@ struct ConnectionStatusView: View {
                             }
                         } else {
                             Text(
-                                app.connectionState == "connected"
+                                app.connectionState == .connected
                                     ? "\(app.peerName)未提供介面資訊，請更新對方的 ShareScreen。" : "完成配對並連線後顯示，尚未連線時不掃描區網。"
                             ).foregroundStyle(.secondary)
                         }
                     }
-                    Section("線材與連接埠偵測") { HardwarePanel(app: app) }
+                    Section("連線路徑") { LinkPanel(app: app) }
                     Section("螢幕與連接埠") {
                         if app.remoteMonitors.isEmpty { Text("連線後顯示對方螢幕與連接資訊").foregroundStyle(.secondary) }
                         ForEach(app.remoteMonitors) { monitor in
@@ -243,10 +243,7 @@ struct ConnectionStatusView: View {
                     refreshID &+= 1
                 }
             }
-            .onAppear {
-                app.refreshNetwork()
-                app.refreshHardware()
-            }
+            .onAppear { app.refreshNetwork() }
     }
     private func candidateRow(_ candidate: LinkCandidate) -> some View {
         HStack {

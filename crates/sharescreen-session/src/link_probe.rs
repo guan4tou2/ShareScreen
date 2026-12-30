@@ -61,6 +61,78 @@ pub async fn discovery_probe(
     probe_config(Arc::new(config), address, expected).await
 }
 
+/// How long wired candidates lead before the others start (Happy Eyeballs, as in RFC 8305).
+pub const WIRED_HEAD_START: Duration = Duration::from_millis(100);
+/// The most candidates probed in one race.
+pub const RACE_LIMIT: usize = 8;
+
+/// Probes the paired computer's candidate addresses at once and returns the first that proves to
+/// be that computer. Wired candidates start first and the rest `WIRED_HEAD_START` later; when one
+/// answers, the other probes are cancelled. Each probe pins the same leaf fingerprint, so only the
+/// paired computer can win. Never opens an input session.
+pub async fn race(
+    identity: crate::identity::Identity,
+    pins: std::collections::HashSet<[u8; 32]>,
+    candidates: Vec<(SocketAddr, bool)>,
+    expected: String,
+) -> Result<serde_json::Value, String> {
+    let wanted = crate::trust::hex_to_32(&expected).ok_or("invalid peer fingerprint")?;
+    if !pins.contains(&wanted) {
+        return Err("peer has not been paired".into());
+    }
+    let config = crate::tls_config::client_config([wanted].into_iter().collect(), &identity)
+        .map_err(|e| e.to_string())?;
+    race_config(Arc::new(config), candidates, expected, WIRED_HEAD_START).await
+}
+
+/// `race` with a ready TLS configuration and head start.
+pub async fn race_config(
+    config: Arc<rustls::ClientConfig>,
+    candidates: Vec<(SocketAddr, bool)>,
+    expected: String,
+    head_start: Duration,
+) -> Result<serde_json::Value, String> {
+    let mut seen = std::collections::HashSet::new();
+    let candidates: Vec<_> = candidates
+        .into_iter()
+        .filter(|(address, _)| {
+            let ip = address.ip();
+            !ip.is_unspecified()
+                && !ip.is_multicast()
+                && ip != std::net::IpAddr::V4(std::net::Ipv4Addr::BROADCAST)
+                && seen.insert(*address)
+        })
+        .take(RACE_LIMIT)
+        .collect();
+    if candidates.is_empty() {
+        return Err("no usable candidate".into());
+    }
+    let lead = candidates.iter().any(|(_, wired)| *wired);
+    // Dropping the set aborts the probes still running.
+    let mut probes = tokio::task::JoinSet::new();
+    for (address, wired) in candidates {
+        let (config, expected) = (config.clone(), expected.clone());
+        let wait = if lead && !wired {
+            head_start
+        } else {
+            Duration::ZERO
+        };
+        probes.spawn(async move {
+            tokio::time::sleep(wait).await;
+            probe_config(config, address, expected).await
+        });
+    }
+    let mut last = String::from("no candidate answered");
+    while let Some(done) = probes.join_next().await {
+        match done {
+            Ok(Ok(reply)) => return Ok(reply),
+            Ok(Err(error)) => last = error,
+            Err(_) => {}
+        }
+    }
+    Err(last)
+}
+
 async fn probe_config(
     config: Arc<rustls::ClientConfig>,
     address: SocketAddr,

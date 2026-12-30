@@ -155,7 +155,8 @@ Mac 端：
 Windows 端：
 
 - 接收器在專用執行緒執行 Media Foundation H.264 解碼、NV12→BGRA 轉換與 GDI 繪製。
-- 接收視窗在所選螢幕全螢幕。`aspect_fit` 計算保持 16:9 的置中矩形；WM_PAINT 在離屏畫布合成黑邊與影像後單次 BitBlt。
+- 接收視窗在所選螢幕全螢幕。`aspect_fit` 依畫面本身的比例（0.15 起不一定是 16:9）計算置中矩形；軟體路徑的 WM_PAINT 在離屏畫布合成黑邊與影像後單次 BitBlt。
+- GPU 路徑（0.15）在接收視窗內建立滿版子視窗，只給 swap chain 使用：兩個緩衝、`FLIP_DISCARD`，系統支援時允許 tearing，呈現不再經過 DWM 額外複製。子視窗對滑鼠回傳 `HTTRANSPARENT`，輸入、隱藏游標與 GDI 仍屬於父視窗。GPU 呈現失敗或裝置遺失時，程式刪除 presenter 並銷毀子視窗，父視窗的 GDI 繪製重新可見。游標圖片以原尺寸繪製時用最近鄰，縮放時用線性內插。
 - 首幀確認只在實際 WM_PAINT 成功後發送。
 - 接收目標可以是內建、外接或角色未知的螢幕，由使用者明確選擇；兩端共用目標幾何驗證。
 
@@ -171,6 +172,7 @@ Windows 端：
 - LinkProbe 走獨立的 mutual TLS，驗證相同葉憑證指紋，不建立輸入 session，不影響活動中的輸入。
 - 自動路徑選擇預設關閉。開啟後只使用已配對對端回報的 IPv4 啟用介面；probe 的來源與目標都由 OS 分類為有線（含有效的 Bridge link-local）時才優先。每 30 秒最多檢查一次；失敗的候選冷卻 30 秒。
 - 切換路徑前先停止輸入、虛擬顯示器與串流，再以新的 nonce 重連，只接受相同指紋。復原最多 8 個候選、30 秒。
+- 0.15 起復原改為平行探測（Happy Eyeballs）：每輪對所有不同位址同時做唯讀的 LinkProbe（釘選同一葉憑證指紋），有線或 link-local 候選先行，其餘晚 100 ms 開始；最先通過驗證者勝出，其餘探測立即取消，只有勝出的位址才建立 session。整輪無人回應時等 1 秒再跑下一輪。沒有已知指紋時仍逐一嘗試。
 - DNS-SD（`_sharescreen._tcp`）只提供未驗證的位址提示，不建立信任。程式不掃描區網，不修改防火牆或 IP 設定。
 - GUI Agent 在介面或 IP 變更時撤銷 session 並重建 listener。
 
@@ -182,7 +184,7 @@ Mac：
 
 - `SetupReadiness` 由配對、連線、已套用且符合目前 inventory 的排列、輔助使用權限、控制租約與影像狀態算出下一步，不儲存「已完成」旗標。缺少螢幕錄製權限不阻擋基本鍵鼠。
 - 工作區分為電腦、模式、排列三區。對應的純邏輯（`WorkspaceIssue`、`RecoveryPolicy`、`DisplayPassage`、`LinkOverview`）可單獨測試。
-- `HardwareReader` 在背景有界讀取 OS 硬體資訊；介面只接收允許清單內的欄位。
+- 連線路徑（`LinkOverview`）只依兩端回報的網路介面類型判斷；0.15 移除 USB／Thunderbolt 連接埠掃描（`HardwareReader`）。
 - 睡眠恢復只處理原已配對的連線，受自動連線偏好控制；手動中斷會清除恢復意圖。身分、協定與環境錯誤不重試。
 
 Windows：
@@ -243,6 +245,8 @@ Mac 延伸模式的游標原本由 ScreenCaptureKit 錄進影像，所以游標�
 
 Mac 仍為網路發起端。一次性確認後關閉既有連線，綁定所選憑證指紋並建立只接收輸入的新工作階段。Windows 只有在一般共享程序下才會開啟前景控制視窗。視窗第一次點擊只啟用控制及定位，失焦或 Esc 時先釋放所有按鍵。移動座標映射至 Mac 主螢幕邏輯點，視窗不含影像預覽。
 
+Windows 分享畫面給 Mac 時以 DXGI Desktop Duplication 擷取，GPU 的 video processor 縮放並轉成 NV12，硬體 H.264 編碼器（High Profile）優先，軟體編碼器（Baseline）為備援；Desktop Duplication 不可用時改用 GDI。0.15 起桌面沒有新畫面時不再編碼，每秒仍補編一次，讓無法要求關鍵影格的 Mac 端在解碼失敗後能恢復。
+
 Mac 端由 Rust 校驗工作階段及座標，再交由 Swift 主執行緒套用。連續游標移動可以合併，按鍵和點擊保序，釋放會清空待處理事件。佇列上限 256 筆，滿載中止連線。睡眠、斷線、螢幕尺寸改變、撤銷信任或權限時停止。反向連線不自動重啟。
 
 待開發部分包括 Windows 自動建立獨立延伸顯示器、同平台探索和接收。這些功能尚未宣告為可用能力。
@@ -257,13 +261,13 @@ Windows manager 的 Outgoing 管理主動配對、信任指紋選取與連線，
 
 Mac 以配對指紋索引 DeviceProfile，保留舊版頂層設定。選取裝置不會建立信任。已連線後斷線時優先嘗試其他可用路徑，暫時排除近期失敗的替代位址，最後重試原位址。重新連線仍要驗證對方身分。
 
-StreamProfile 固定單次串流的大小、編碼和幀率。RateControl 每秒取樣，送出加捨棄不足五幀時重置計數。連續三次丟幀逾 12% 或 RTT 超過 80 ms 就降低目標至目前值的 75%，最低為初始值的 25%。連續八次丟幀低於 2.5% 且未觀察到 40 ms 以上延遲時增加初始值的 10%，最高回到初始值。這是編碼目標，無法保證網路峰值。
+StreamProfile 固定單次串流的大小、編碼和幀率。RateControl 每 0.5 秒取樣（0.15 起；原為每秒），送出加捨棄不足五幀時重置計數。連續兩次（1 秒）丟幀逾 12%、RTT 超過 80 ms、寫入阻塞超過半幀或排隊延遲超過 30 ms，就降低目標至目前值的 75%，最低為初始值的 25%。排隊延遲連續三次各上升 3 ms 以上且超過 12 ms 時，先降至 80%，之後 2 秒內不再因趨勢降速。連續八次（4 秒）良好時增加初始值的 10%，最高回到初始值。編碼器的峰值碼率跟著平均碼率更新。送出端寫出大於 128 KiB 且超過平均影格四倍的影格（多為關鍵影格）時，分成 64 KiB 區塊，在約一個影格時間內送完，每段間隔最多 4 ms；格式不變。這是編碼目標，無法保證網路峰值。
 
 ## 0.14.1 控制與傳送
 
 Windows 主控按 F8 時，前景控制視窗收合為 4 像素邊條。進入後由同一視窗接收前景事件，以游標相對中心的位移更新 EdgeRoute。於本機接縫不啟用，按住按鈕時不跨邊界。失焦、停止或退出釋放按鍵。未安裝全域鍵盤鉤子。
 
-附件與文字分開排程，寫入每塊前先處理心跳和控制事件。Windows 管理視窗經子程序標準輸入提交本機選檔要求，子程序以當次共享識別碼和暫存檔識別碼確認要求。檔案僅暫存記憶體，需手動另存。PNG 另行取得兩端同意。
+附件與文字分開排程，寫入每塊前先處理心跳和控制事件。檔案以複製貼上移動（見下方「複製貼上檔案」）。PNG 另行取得兩端同意。
 
 本機建置前以 archive_release.py 驗證上版兩個安裝檔並保存於 dist/rollback/版本。這是開發環境的重裝備份，不提供網路更新。更新失敗時可手動用同一版的兩個安裝檔復原。
 
@@ -277,12 +281,43 @@ Mac 的 event tap 繼續使用主執行緒。網路列舉和定期權限檢查�
 
 ## 雙向工作區（0.14.6）
 
-- WorkspaceAccess 由 Mac 依本次使用者設定送出。Windows 管理視窗透過既有子程序管道傳送要求，核對當次連線識別及時效後送出 WorkspaceRequest。Mac 只處理最新一筆，重新檢查授權、角色、配對及切換狀態。Windows 模式、Mac 延伸、請求雙向鍵鼠分別為 1、2、3。第 3 項只顯示請求。
-- DeskGrant 只描述本次授權代次與可見 Windows 螢幕的相接區段。Windows 確認並取得前景焦點後才送 DeskEvent。事件包含釋放、位移、按鈕、鍵盤、捲動、進入、接受或結束。Mac 主執行緒從有上限的佇列取用。DeskPause 讓 Windows 端放回本機游標，選用的落點只能在可見螢幕內。雙向控制沿用原本的雙向 TLS 連線，不改變原來的輸入角色。
+- WorkspaceAccess 由 Mac 依本次使用者設定送出。Windows 管理視窗透過既有子程序管道傳送要求，核對當次連線識別及時效後送出 WorkspaceRequest。Mac 只處理最新一筆，重新檢查授權、角色、配對及切換狀態。Windows 模式與 Mac 延伸分別為 1、2。0.14 的 3（請求雙向鍵鼠）仍被接受以免斷線，但直接丟棄。
+- 0.15 移除 DeskGrant／DeskEvent／DeskPause 的雙向鍵鼠（藍邊邀請）；連線期間的雙向鍵鼠只用共用游標。協定型別保留：0.14 主控端送 DeskGrant 時，接收端立即回 DeskEvent 結束（7），連線不中斷；DeskPause 與 DeskEvent 直接忽略。
 - ModePointer 保存切換前的設備、排列、螢幕識別與邏輯座標。新路由就緒後才還原。虛擬畫面用原生桌面座標，Windows 以螢幕內像素定位。失敗或中斷時丟棄。雙向控制區在模式切換後重建，需在 Windows 再確認。
 
 ### 0.14.8 螢幕操作
 
-WorkspaceLayout 僅在授權後送出，包含本次修訂號與替代 ID。Windows 沿用 ArrangeEdit 做吸附，WorkspaceEdit 只回傳修訂號與座標。Mac 依原始排列重建，核對授權、版本與本機草稿後才能手動套用。
+WorkspaceLayout 僅在授權後送出，包含本次修訂號與替代 ID；Windows 只用它畫「螢幕」頁的唯讀預覽。0.15 起排列只在主控端編輯：0.14 接收端送來的 WorkspaceEdit 仍被接受（連線不中斷），但直接丟棄。
 
 Windows 主控在 Mac 同意後以 GDI 擷取所選螢幕，前後重新核對來源與桌面可用性。優先使用 Media Foundation H.264 1080p30，編碼器不可用時使用 WIC JPEG 1080p24。Mac 分別以 VideoToolbox 和 ImageIO 解碼。
+
+## 對端待機（0.15）
+
+兩端都不再選角色。已配對、未在連線中時，接收端自動待機：Mac 由 `ss_host_action` 的 `standby` 動作綁定所有可用私人位址（最多 8 個），Windows 開啟時已配對就啟動共享程序。
+
+- 核准：Mac 預設「每次詢問」。未核准的已配對裝置先被拒絕並記為待確認要求（30 秒有效），使用者允許後 60 秒內同一台再連入即放行。「已配對直接允許」略過詢問。未配對的裝置一律在信任清單檢查時拒絕。
+- 生命週期：工作階段結束後 Mac 回到等待；使用者按停止或中斷後，Mac 只在中斷連線時自動恢復待機，明確停止待機要按「恢復待機」。Windows 主動連線前先停止待機並等待程序結束（最多 4 秒），連線結束後恢復；已有人連入時拒絕主動連線。
+- 影像：待機只接收鍵鼠。「連入時也接收畫面」開啟時才開檢視視窗。
+- 新裝置的 Windows 修飾鍵預設為共用模式（⌘ 與 Control 都可複製貼上），已儲存的裝置沿用原設定。
+- 「連線並控制」只在使用者按下後 15 秒內、排列與權限已就緒時開始控制；自動重連不會觸發。
+
+## 檔案傳輸（0.15）
+
+`sharescreen-session::files` 負責檔案。送出端只在傳送時從磁碟每次讀 6 KiB，編成與 0.14 相同的 `ShareScreen-File/1` 線路格式；接收端逐塊解碼，寫入程序專屬暫存資料夾（0700）內的 0600 檔案。完成的檔案排入 `Attachments` 佇列（最多 8 筆），Windows 由 `WindowsClipboard::receive_file` 接手並以 receipt 確認另存或略過，Mac 透過 `ss_files_json`、`ss_file_take` 操作。關閉共用剪貼簿、斷線或工作階段結束時刪除未另存的檔案。256 MiB 上限只在雙方 Hello 都列出 `large-files` 時使用，否則 16 MiB。
+
+### 複製貼上檔案
+
+`sharescreen-session::paste` 在雙方 Hello 都列出 `file-paste` 且共用剪貼簿開啟時運作，檔案走上面的串流格式，不進待收佇列。
+
+- 複製：Windows agent 在剪貼簿輪詢時讀 CF_HDROP，Mac 讀 NSPasteboard 的 file URL，只送 `ClipboardFiles`（檔名與大小）。對方之後複製了文字、PNG 或檔案，雙方都忘掉較舊的宣告。
+- Windows 複製、Mac 貼上：Mac 的事件攔截器在控制期間攔下本機 ⌘V，條件是最後一次複製在 Windows，且 Mac 剪貼簿的 changeCount 從那之後沒變。Mac 送 `FilePasteRequest`，Windows 依序送出檔案，Mac 放進 `paste-<transfer>` 暫存資料夾、寫上剪貼簿，再自己送一次 ⌘V。
+- Mac 複製、Windows 貼上：游標在 Windows 時，Mac 攔下送往 Windows 的 Ctrl+V，先推送檔案（`ClipboardFiles` 帶 `push`）。Windows 寫入 CF_HDROP 與 Preferred DropEffect（複製）後回 `FilePasteReady`，Mac 這時才把 Ctrl+V 送出。
+- 取消、對方回 `FilePasteFailed`、停止控制或斷線時不送貼上鍵。傳送端在檔案中途停下，接收端丟掉傳到一半的檔案。
+- 每次貼上完成，刪除上一次貼上的暫存資料夾；最後一次的保留到下次貼上，因為剪貼簿還指向它；程式結束後留下的暫存資料夾，在之後第一次收檔時，超過一天的就清除。
+- Windows 管理視窗依 agent 狀態輸出裡的 `paste_phase`、`paste_title`、`paste_detail`、`paste_fraction`、`paste_transfer` 顯示 `paste_panel.hpp`：主螢幕工作區右下角、置頂、`WS_EX_NOACTIVATE` 且 `MA_NOACTIVATE`，貼上目標不會失去鍵盤。「取消」經 `paste_cancel`（附 transfer，`manager.rs` 先核對最新狀態）送到 agent；失敗時改為「關閉」，只隱藏這次的失敗。
+- 取消在 `FilePasteFailed` 帶 `paste::CANCELLED` 為原因，兩端都顯示為 `cancelled`，不顯示為失敗。Windows 依 Mac 要求送出的檔案在最後一個送出後轉為 `delivered`；Mac 推送的檔案等 `FilePasteReady`。
+- Windows 本機鍵盤貼上（Windows 主控時）與選單或右鍵貼上尚未提供；選單貼上需要先把檔案放上剪貼簿，與「貼上時才傳送」衝突（2026-12-30 決定先不做）。
+
+## 狀態提示與落點漣漪（0.15）
+
+`StatusHUD` 與 `CursorRipple` 使用 `PassThroughPanel`：無邊框 `nonactivatingPanel`，`canBecomeKey`／`canBecomeMain` 為 false，`ignoresMouseEvents` 為 true，以 `orderFrontRegardless` 顯示，不啟用 App，也不改變事件攔截器收到的事件。漣漪在事件攔截器回呼結束後才排到主執行緒繪製。開啟減少動態效果時不做淡入淡出，也不播放漣漪。

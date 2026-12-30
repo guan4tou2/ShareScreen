@@ -14,7 +14,7 @@ final class RemoteLayoutTests: XCTestCase {
     }
     func testVerifiedInventoryReplacesDemoAndConvertsDPI() {
         let app = makeState()
-        app.connectionState = "connected"
+        app.connectionState = .connected
         app.remoteMonitors = [
             RemoteMonitor(id: "win-laptop", name: "Latitude", x: 0, y: 0, width: 1920, height: 1080, scale: 150),
             RemoteMonitor(id: "win-dell", name: "Dell", x: 1920, y: 0, width: 1920, height: 1080, scale: 100),
@@ -36,7 +36,7 @@ final class RemoteLayoutTests: XCTestCase {
         ]
         app.loadRemoteLayout()
         XCTAssertEqual(app.layout.working, original)
-        app.connectionState = "connected"
+        app.connectionState = .connected
         app.remoteMonitors.append(app.remoteMonitors[0])
         app.loadRemoteLayout()
         XCTAssertEqual(app.layout.working, original)
@@ -44,7 +44,7 @@ final class RemoteLayoutTests: XCTestCase {
     func testInvalidRemoteSizesCannotOverflowConversion() {
         let app = makeState()
         let original = app.layout.working
-        app.connectionState = "connected"
+        app.connectionState = .connected
         app.remoteMonitors = [
             RemoteMonitor(id: "bad", name: "Bad", x: 0, y: 0, width: Int64.max, height: 1080, scale: 100)
         ]

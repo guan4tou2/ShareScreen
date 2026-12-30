@@ -155,13 +155,7 @@ impl AgentServer {
         let Some(client_fp) = peer_fingerprint_hex(&tls) else {
             return Ok(());
         };
-        if self
-            .limits
-            .receiver_grant
-            .as_ref()
-            .is_some_and(|g| g.peer != client_fp)
-            || !self.trust.is_trusted_hex(&client_fp)?
-        {
+        if !self.trust.is_trusted_hex(&client_fp)? {
             return Ok(());
         }
         let mut frames = Accum::default();
@@ -181,6 +175,18 @@ impl AgentServer {
             },
             _ => return Ok(()),
         };
+        // A video link belongs to a session the person already allowed; accept_video binds it to
+        // that session's peer, nonce and single-use grant. Asking again would refuse a share
+        // started after the approval window and raise a new request on screen.
+        if !matches!(first.payload, ControlMsg::VideoOpen { .. })
+            && self
+                .limits
+                .receiver_grant
+                .as_ref()
+                .is_some_and(|g| !g.admits(&client_fp))
+        {
+            return Ok(());
+        }
         if matches!(first.payload, ControlMsg::LinkProbe) {
             if self.limits.network_inventory.is_some()
                 && first.seq == 1
@@ -296,6 +302,7 @@ async fn handshake(
         network_diagnostics,
         app_version,
         platform,
+        display_name,
         features,
     } = env.payload
     else {
@@ -317,12 +324,27 @@ async fn handshake(
     *inner.peer_app_version.write().unwrap() = Some(app_version.chars().take(40).collect());
     *inner.peer_platform.write().unwrap() =
         sharescreen_protocol::frames::known_platform(platform.as_deref());
+    *inner.peer_display_name.write().unwrap() = display_name
+        .as_deref()
+        .and_then(sharescreen_protocol::frames::display_name);
     *inner.nonce.write().unwrap() = env.session_id;
     inner.session_locked.store(true, Ordering::SeqCst);
     inner.peer_lock_aware.store(
         features
             .iter()
             .any(|f| f == sharescreen_protocol::frames::FEATURE_AGENT_LOCKED),
+        Ordering::SeqCst,
+    );
+    inner.peer_large_files.store(
+        features
+            .iter()
+            .any(|f| f == sharescreen_protocol::frames::FEATURE_LARGE_FILES),
+        Ordering::SeqCst,
+    );
+    inner.peer_file_paste.store(
+        features
+            .iter()
+            .any(|f| f == sharescreen_protocol::frames::FEATURE_FILE_PASTE),
         Ordering::SeqCst,
     );
     inner.hello_seen.store(true, Ordering::SeqCst);
@@ -388,6 +410,12 @@ async fn handshake(
             vec![]
         },
         fullscreen_receiver: resolved.receive_video,
+        video: inner
+            .video
+            .backend
+            .as_ref()
+            .filter(|_| resolved.receive_video)
+            .map(|backend| backend.capabilities()),
         virtual_display: false,
         accessibility_granted: false,
         screen_recording_granted: false,
@@ -397,13 +425,9 @@ async fn handshake(
             Vec::new()
         },
         clipboard_text: resolved.text,
-        build: inner
-            .limits
-            .update_sink
-            .as_ref()
-            .map(|s| s.build.clone())
-            .unwrap_or_else(|| crate::peer_update::BUILD.into()),
-        update_receiver: inner.limits.update_sink.is_some(),
+        build: crate::build_info::BUILD.into(),
+        // 0.15 takes no installer from the controller.
+        update_receiver: false,
         shared_input: inner.limits.shared_input,
     };
     for msg in [
@@ -414,7 +438,11 @@ async fn handshake(
             public_id: inner.fingerprint_hex.clone(),
             app_version: env!("SHARESCREEN_APP_VERSION").into(),
             platform: Some(sharescreen_protocol::frames::local_platform().into()),
-            features: Vec::new(),
+            display_name: crate::peer_names::local(),
+            features: vec![
+                sharescreen_protocol::frames::FEATURE_LARGE_FILES.into(),
+                sharescreen_protocol::frames::FEATURE_FILE_PASTE.into(),
+            ],
         },
         ControlMsg::Capabilities(caps),
     ] {

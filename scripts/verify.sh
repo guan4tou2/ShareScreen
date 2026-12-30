@@ -16,6 +16,13 @@ cargo clippy --workspace --all-targets -- -D warnings
 echo "== cargo test =="
 cargo test --workspace
 
+if command -v cargo-deny >/dev/null 2>&1; then
+  echo "== cargo deny (advisories & sources) =="
+  cargo deny check advisories sources bans
+else
+  echo "== cargo deny：略過（可執行 cargo install cargo-deny 啟用本機安全掃描）=="
+fi
+
 if [[ "$(uname)" == "Darwin" ]]; then
   echo "== cargo build --release (core, macos) =="
   cargo build --release -p sharescreen-core -p sharescreen-macos -p sharescreen-session
@@ -25,6 +32,16 @@ if [[ "$(uname)" == "Darwin" ]]; then
 
   echo "== swift build (apps/macos) =="
   (cd apps/macos && swift test)
+
+  echo "== C++ native unit tests (ASan + UBSan) =="
+  cpp_test_dir="$(mktemp -d "${TMPDIR:-/private/tmp}/ShareScreen-cpp.XXXXXX")"
+  for t in aspect_fit covered_window cursor_overlay edge_route; do
+    clang++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra \
+      -I crates/sharescreen-windows/native "crates/sharescreen-windows/native/tests/$t.cpp" \
+      -o "$cpp_test_dir/$t"
+    "$cpp_test_dir/$t"
+  done
+  rm -rf "$cpp_test_dir"
 fi
 
 # The Windows workspace UI test runs only on a Windows host, so a renamed control

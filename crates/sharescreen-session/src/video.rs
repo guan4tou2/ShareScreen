@@ -48,19 +48,52 @@ fn check_frame(bytes: &[u8], p: Profile) -> Result<(), String> {
     }
     Ok(())
 }
+/// A size and rate some receiver can take. Whether this receiver takes a size other than the
+/// three 16:9 ones depends on its declared `any_aspect`, checked with the codec.
 pub fn valid_profile((w, h, fps, hevc): Profile) -> bool {
-    (w, h, fps, hevc) == JPEG
-        || matches!((w, h), (1920, 1080) | (2560, 1440) | (3840, 2160)) && matches!(fps, 30 | 60)
+    use sharescreen_protocol::frames::{free_size, standard_size};
+    (w, h, fps, hevc) == JPEG || (standard_size(w, h) || free_size(w, h)) && matches!(fps, 30 | 60)
 }
 pub trait VideoBackend: Send + Sync + 'static {
     fn jpeg(&self) -> bool {
         false
+    }
+    /// What this receiver decodes, declared to the sender in Capabilities.
+    fn capabilities(&self) -> sharescreen_protocol::VideoCapabilities {
+        sharescreen_protocol::VideoCapabilities::legacy(true, self.jpeg())
     }
     fn prepare_profile(&self, monitor: &MonitorInfo, profile: Profile) -> Result<(), String> {
         if profile != STANDARD {
             return Err("unsupported video profile".into());
         }
         self.prepare(monitor)
+    }
+    /// Like `prepare_profile`, for a picture in 0–255 when `full_range` (0.15). Only a receiver
+    /// that declares `full` in its capabilities is asked for it.
+    fn prepare_stream(
+        &self,
+        monitor: &MonitorInfo,
+        profile: Profile,
+        full_range: bool,
+    ) -> Result<(), String> {
+        if full_range {
+            return Err("full color range unsupported".into());
+        }
+        self.prepare_profile(monitor, profile)
+    }
+    /// Like `prepare_stream`, for an HEVC 4:4:4 picture when `chroma444` (0.15). Only a
+    /// receiver that declares `hevc_444` is asked for it.
+    fn prepare_picture(
+        &self,
+        monitor: &MonitorInfo,
+        profile: Profile,
+        full_range: bool,
+        chroma444: bool,
+    ) -> Result<(), String> {
+        if chroma444 {
+            return Err("4:4:4 video unsupported".into());
+        }
+        self.prepare_stream(monitor, profile, full_range)
     }
     fn prepare(&self, monitor: &MonitorInfo) -> Result<(), String>;
     fn accepts_next(&self) -> bool {
@@ -460,6 +493,33 @@ pub fn prepare_profile(
 ) -> Result<u64, Error> {
     prepare_mode(inner, monitor, profile, false)
 }
+/// The `VideoCapabilities` name of a stream; 4:4:4 is an ordered HEVC stream.
+pub fn picture_codec(profile: Profile, inter: bool, chroma444: bool) -> &'static str {
+    if chroma444 && inter && profile.3 {
+        sharescreen_protocol::frames::VIDEO_HEVC_444
+    } else {
+        codec_name(profile, inter)
+    }
+}
+/// The `VideoCapabilities` name of a stream with this profile and frame mode.
+pub fn codec_name(profile: Profile, inter: bool) -> &'static str {
+    use sharescreen_protocol::frames::*;
+    match (profile == JPEG && !inter, inter, profile.3) {
+        (true, ..) => VIDEO_JPEG,
+        (_, true, true) => VIDEO_HEVC_INTER,
+        (_, true, false) => VIDEO_H264_INTER,
+        _ => VIDEO_H264_INTRA,
+    }
+}
+/// The peer declared (or, before 0.15, implied) that it receives this format at this size.
+pub fn peer_allows(inner: &SessionInner, profile: Profile, inter: bool) -> bool {
+    inner
+        .peer_video_caps
+        .read()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|c| c.allows(codec_name(profile, inter), profile.0, profile.1, profile.2))
+}
 pub fn same_release(inner: &SessionInner) -> bool {
     inner
         .peer_app_version
@@ -474,8 +534,46 @@ pub fn prepare_mode(
     profile: Profile,
     inter: bool,
 ) -> Result<u64, Error> {
-    if inter && !same_release(inner) {
-        return Err(Error::State("stream version mismatch".into()));
+    prepare_stream(inner, monitor, profile, inter, false)
+}
+/// `full_range` asks for a 0–255 picture; only a peer that declared `full` gets it.
+pub fn prepare_stream(
+    inner: &Arc<SessionInner>,
+    monitor: String,
+    profile: Profile,
+    inter: bool,
+    full_range: bool,
+) -> Result<u64, Error> {
+    prepare_picture(inner, monitor, profile, inter, full_range, false)
+}
+/// Also `chroma444`: an ordered HEVC 4:4:4 picture, only for a peer that declared `hevc_444`.
+pub fn prepare_picture(
+    inner: &Arc<SessionInner>,
+    monitor: String,
+    profile: Profile,
+    inter: bool,
+    full_range: bool,
+    chroma444: bool,
+) -> Result<u64, Error> {
+    if chroma444 && !(inter && profile.3) {
+        return Err(Error::State("4:4:4 requires ordered HEVC".into()));
+    }
+    if chroma444
+        && !inner
+            .peer_video_caps
+            .read()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|c| {
+                c.allows(
+                    sharescreen_protocol::frames::VIDEO_HEVC_444,
+                    profile.0,
+                    profile.1,
+                    profile.2,
+                )
+            })
+    {
+        return Err(Error::State("peer cannot receive 4:4:4 video".into()));
     }
     if inter && profile == JPEG {
         return Err(Error::State("JPEG requires independent frames".into()));
@@ -484,11 +582,25 @@ pub fn prepare_mode(
         return Err(Error::State("not connected".into()));
     }
     let viewer = inner.peer_jpeg.load(Ordering::SeqCst);
-    if (profile == JPEG) != viewer && !(viewer && inter && profile == STANDARD) {
+    // A JPEG viewer also takes ordered H.264 at the sizes and rates it declared.
+    if (profile == JPEG) != viewer && !(viewer && inter && !profile.3 && profile != JPEG) {
         return Err(Error::State("codec mismatch".into()));
     }
     if !inner.peer_video.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(Error::State("peer has no video receiver".into()));
+    }
+    if !peer_allows(inner, profile, inter) {
+        return Err(Error::State("peer cannot receive this video format".into()));
+    }
+    if full_range
+        && !inner
+            .peer_video_caps
+            .read()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|c| c.full_range())
+    {
+        return Err(Error::State("peer cannot receive full color range".into()));
     }
     let info = inner
         .monitors()
@@ -509,6 +621,8 @@ pub fn prepare_mode(
         profile: (profile != STANDARD).then_some(profile),
         stream_id: id,
         monitor,
+        color_range: full_range.then(|| sharescreen_protocol::frames::RANGE_FULL.to_string()),
+        chroma: chroma444.then(|| sharescreen_protocol::frames::CHROMA_444.to_string()),
     })?;
     Ok(id)
 }
@@ -520,6 +634,8 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
             stream_id,
             monitor,
             profile,
+            color_range,
+            chroma,
         } if !client => {
             let Some(backend) = &inner.video.backend else {
                 return Err("video receiver unsupported".into());
@@ -532,18 +648,39 @@ pub fn control(inner: &Arc<SessionInner>, msg: ControlMsg, client: bool) -> Resu
             if !valid_target(&info) {
                 return Err("unsupported stream target geometry".into());
             }
-            if inter && !same_release(inner) {
-                return Err("stream version mismatch".into());
-            }
             let spec = profile.unwrap_or(STANDARD);
+            let full_range = match color_range.as_deref() {
+                None | Some(sharescreen_protocol::frames::RANGE_STUDIO) => false,
+                Some(sharescreen_protocol::frames::RANGE_FULL)
+                    if backend.capabilities().full_range() =>
+                {
+                    true
+                }
+                Some(_) => return Err("stream color range unsupported".into()),
+            };
+            let chroma444 = match chroma.as_deref() {
+                None => false,
+                Some(sharescreen_protocol::frames::CHROMA_444) => true,
+                Some(_) => return Err("stream chroma unsupported".into()),
+            };
+            // This receiver judges by what it decodes, not by the sender's release.
+            if !backend.capabilities().allows(
+                picture_codec(spec, inter, chroma444),
+                spec.0,
+                spec.1,
+                spec.2,
+            ) || chroma444 && !(inter && spec.3)
+            {
+                return Err("stream format unsupported".into());
+            }
             if (inter && spec == JPEG)
                 || ((spec == JPEG) != backend.jpeg()
-                    && !(backend.jpeg() && inter && spec == STANDARD))
+                    && !(backend.jpeg() && inter && !spec.3 && spec != JPEG))
             {
                 return Err("codec mismatch".into());
             }
             inner.video.begin_profile(monitor, stream_id, spec)?;
-            if let Err(e) = backend.prepare_profile(&info, spec) {
+            if let Err(e) = backend.prepare_picture(&info, spec, full_range, chroma444) {
                 return stream_error(inner, stream_id, e);
             }
             let token = grant();
@@ -924,12 +1061,15 @@ async fn send_video(inner: Arc<SessionInner>, id: u64, token: String) -> Result<
         st.ordered.as_mut().and_then(|(_, rx)| rx.take())
     };
     if let Some(mut rx) = ordered {
+        let fps = inner.video.state.lock().unwrap().profile.2;
+        let mut pacer = Pacer::default();
         loop {
             match tokio::time::timeout(Duration::from_secs(1), rx.recv()).await {
                 Ok(Some(packet)) => {
                     inner.diagnostics.record_send(id, packet.id);
                     let started = std::time::Instant::now();
-                    write_packet(&mut tls, id, Some(&packet)).await?;
+                    let pace = pacer.plan(packet.data.len(), fps);
+                    write_paced(&mut tls, id, Some(&packet), pace).await?;
                     inner.diagnostics.record_video(packet.data.len());
                     inner.diagnostics.record_video_write(started.elapsed());
                 }
@@ -1068,10 +1208,51 @@ pub async fn accept_video(
 /// Bytes the kernel may hold for the video socket: about 250 ms at the 1080p60 H.264 bitrate.
 pub const VIDEO_SEND_BUFFER: u32 = 512 * 1024;
 
+/// Spreads a frame much larger than usual (a key frame, a full-screen change) over about one
+/// frame time instead of handing it to the socket at once, so it does not arrive at a Wi-Fi
+/// access point as one burst. Ordinary frames go out whole and add no delay.
+#[derive(Debug, Default)]
+pub struct Pacer {
+    /// Moving average of frame sizes in bytes (1/8 weight for each new frame).
+    average: f64,
+}
+impl Pacer {
+    pub const CHUNK: usize = 64 * 1024;
+    /// Frames up to this size always go out whole.
+    pub const SMALL: usize = 128 * 1024;
+    /// Longest pause between two chunks.
+    pub const MAX_GAP: Duration = Duration::from_millis(4);
+    /// Chunk size and pause between chunks for a frame of `len` bytes at `fps`.
+    pub fn plan(&mut self, len: usize, fps: u32) -> (usize, Duration) {
+        let typical = self.average;
+        self.average = if typical == 0.0 {
+            len as f64
+        } else {
+            typical + (len as f64 - typical) / 8.0
+        };
+        if len <= Self::SMALL || typical == 0.0 || (len as f64) <= typical * 4.0 {
+            return (len.max(1), Duration::ZERO);
+        }
+        let chunks = len.div_ceil(Self::CHUNK) as u32;
+        let frame = Duration::from_secs(1) / fps.clamp(1, 240);
+        (Self::CHUNK, (frame / chunks).min(Self::MAX_GAP))
+    }
+}
+
 async fn write_packet<W: tokio::io::AsyncWrite + Unpin>(
     writer: &mut W,
     stream: u64,
     packet: Option<&Packet>,
+) -> Result<(), String> {
+    write_paced(writer, stream, packet, (usize::MAX, Duration::ZERO)).await
+}
+/// Writes one packet; the payload after the first TLS record goes out in `pace.0`-byte chunks
+/// with `pace.1` between them (see `Pacer`). The wire format does not change.
+async fn write_paced<W: tokio::io::AsyncWrite + Unpin>(
+    writer: &mut W,
+    stream: u64,
+    packet: Option<&Packet>,
+    pace: (usize, Duration),
 ) -> Result<(), String> {
     let id = packet.map_or(0, |p| p.id);
     let data = packet.map_or(&[][..], |p| p.data.as_slice());
@@ -1086,7 +1267,16 @@ async fn write_packet<W: tokio::io::AsyncWrite + Unpin>(
     header.extend_from_slice(&data[..prefix]);
     tokio::time::timeout(Duration::from_secs(2), async {
         writer.write_all(&header).await?;
-        writer.write_all(&data[prefix..]).await?;
+        let mut rest = &data[prefix..];
+        while !rest.is_empty() {
+            let (chunk, tail) = rest.split_at(rest.len().min(pace.0.max(1)));
+            writer.write_all(chunk).await?;
+            rest = tail;
+            if !rest.is_empty() && !pace.1.is_zero() {
+                writer.flush().await?;
+                tokio::time::sleep(pace.1).await;
+            }
+        }
         writer.flush().await
     })
     .await
@@ -1275,6 +1465,30 @@ mod tests {
         }
     }
     #[tokio::test]
+    async fn paced_writes_keep_the_wire_format() {
+        let mut data = idr();
+        data.resize(200_000, 7);
+        let packet = Packet { id: 1, data };
+        let mut whole = Vec::new();
+        write_packet(&mut whole, 1, Some(&packet)).await.unwrap();
+        let mut paced = Vec::new();
+        write_paced(
+            &mut paced,
+            1,
+            Some(&packet),
+            (Pacer::CHUNK, Duration::from_millis(1)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(paced, whole);
+        let mut input = &paced[..];
+        let received = read_packet(&mut input, 1, 0, STANDARD, false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(received.data, packet.data);
+    }
+    #[tokio::test]
     async fn binary_framing_rejects_replay_binding_and_oversize() {
         for variant in ["valid", "replay", "binding", "oversize"] {
             let (mut tx, mut rx) = tokio::io::duplex(256);
@@ -1312,7 +1526,26 @@ mod profile_tests {
     fn profiles_and_hevc_access_units() {
         assert!(valid_profile(STANDARD));
         assert!(valid_profile((3840, 2160, 60, true)));
-        assert!(!valid_profile((3840, 1080, 60, true)));
+        assert!(valid_profile((3840, 1080, 60, true)));
+        // Pacing: ordinary frames whole; a frame 4x the usual size spread over one frame time.
+        let mut pacer = Pacer::default();
+        assert_eq!(pacer.plan(300_000, 60), (300_000, Duration::ZERO));
+        for _ in 0..20 {
+            assert_eq!(pacer.plan(40_000, 60).1, Duration::ZERO);
+        }
+        let (chunk, gap) = pacer.plan(1_000_000, 60);
+        assert_eq!(chunk, Pacer::CHUNK);
+        assert!(gap > Duration::ZERO && gap <= Pacer::MAX_GAP);
+        assert!(gap * 1_000_000usize.div_ceil(Pacer::CHUNK) as u32 <= Duration::from_millis(17));
+        assert_eq!(
+            pacer.plan(100_000, 60).1,
+            Duration::ZERO,
+            "under 128 KiB stays whole"
+        );
+        assert_eq!(Pacer::default().plan(5_000_000, 0).1, Duration::ZERO);
+        assert!(valid_profile((1920, 1200, 60, false)));
+        assert!(!valid_profile((5120, 1440, 60, true)));
+        assert!(!valid_profile((1918, 1080, 60, true)));
         assert!(!valid_profile((1920, 1080, 120, false)));
         let packet = |kind| {
             [32u8, 33, 34, kind]
@@ -1323,5 +1556,132 @@ mod profile_tests {
         assert!(validate_packet(&packet(19), true).is_ok());
         assert!(validate_packet(&packet(1), true).is_err());
         assert!(validate_packet(&packet(19)[6..], true).is_err());
+    }
+}
+
+/// Task 6.1: malformed video packets and SSVIDEO1 headers are refused without a panic and
+/// without allocating from an unchecked length.
+#[cfg(test)]
+mod malformed_tests {
+    use super::*;
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n.max(1) as u64) as usize
+        }
+    }
+    fn avc_idr() -> Vec<u8> {
+        let mut v = Vec::new();
+        for nal in [0x67u8, 0x68, 0x65] {
+            v.extend_from_slice(&[0, 0, 0, 1, nal, 1, 2, 3]);
+        }
+        v
+    }
+    fn hevc_idr() -> Vec<u8> {
+        let mut v = Vec::new();
+        for kind in [32u8, 33, 34, 19] {
+            v.extend_from_slice(&[0, 0, 0, 1, kind << 1, 1, 2, 3]);
+        }
+        v
+    }
+    fn header(stream: u64, id: u64, len: u32) -> Vec<u8> {
+        let mut h = MAGIC.to_vec();
+        h.extend_from_slice(&stream.to_le_bytes());
+        h.extend_from_slice(&id.to_le_bytes());
+        h.extend_from_slice(&len.to_le_bytes());
+        h
+    }
+
+    #[test]
+    fn truncated_and_mutated_access_units_never_panic() {
+        assert!(validate_packet(&avc_idr(), false).is_ok());
+        assert!(validate_packet(&hevc_idr(), true).is_ok());
+        let profiles = [STANDARD, (1920, 1080, 60, true), JPEG];
+        let mut rng = Rng(0x0015_51DE);
+        for round in 0..30_000 {
+            let mut data = if round % 2 == 0 {
+                avc_idr()
+            } else {
+                hevc_idr()
+            };
+            match round % 3 {
+                0 => data.truncate(rng.below(data.len())),
+                1 => {
+                    for _ in 0..1 + rng.below(3) {
+                        let at = rng.below(data.len());
+                        data[at] = rng.next() as u8;
+                    }
+                }
+                _ => {
+                    let n = rng.below(48);
+                    data = (0..n).map(|_| [0u8, 1, 0x65, 0x26][rng.below(4)]).collect();
+                }
+            }
+            let profile = profiles[rng.below(profiles.len())];
+            let _ = validate_packet(&data, profile.3);
+            let _ = validate_idr(&data);
+            let _ = check_frame(&data, profile);
+            let last = [0, 1, 41, u64::MAX - 1, u64::MAX][rng.below(5)];
+            let id = last.wrapping_add([0, 1, 2][rng.below(3)]);
+            let _ = check_sequence(&data, profile, rng.below(2) == 0, last, id);
+        }
+        // A start code with no NAL header after it.
+        assert!(check_sequence(&[0, 0, 0, 1], STANDARD, true, 1, 2).is_err());
+        assert!(check_sequence(&[0, 0, 0, 1, 0x40], (1920, 1080, 60, true), true, 1, 2).is_err());
+        // Forbidden-zero bit set.
+        assert!(check_sequence(&[0, 0, 0, 1, 0xE5, 1, 2], STANDARD, true, 0, 1).is_err());
+    }
+
+    #[test]
+    fn ordered_streams_refuse_gaps_replays_and_overflow() {
+        let predicted = [0, 0, 0, 1, 0x41, 1, 2, 3];
+        assert!(check_sequence(&avc_idr(), STANDARD, true, 0, 1).is_ok());
+        assert!(check_sequence(&predicted, STANDARD, true, 1, 2).is_ok());
+        for (last, id) in [(1, 1), (1, 3), (5, 4), (u64::MAX, 0), (u64::MAX, u64::MAX)] {
+            assert!(
+                check_sequence(&predicted, STANDARD, true, last, id).is_err(),
+                "{last} {id}"
+            );
+        }
+        // A predicted frame before any refresh, and a refresh missing its parameter sets.
+        assert!(check_sequence(&predicted, STANDARD, true, 0, 1).is_err());
+        assert!(check_sequence(&[0, 0, 0, 1, 0x65, 1, 2, 3], STANDARD, true, 0, 1).is_err());
+        // Oversized units are refused before they are walked.
+        let mut huge = vec![0u8; MAX_VIDEO + 1];
+        huge[..4].copy_from_slice(&[0, 0, 0, 1]);
+        assert!(check_sequence(&huge, STANDARD, true, 1, 2).is_err());
+        assert!(validate_packet(&huge, false).is_err() && validate_packet(&huge, true).is_err());
+    }
+
+    #[tokio::test]
+    async fn stream_headers_are_checked_before_the_body_is_allocated() {
+        let read = |bytes: Vec<u8>, last: u64| async move {
+            let mut reader = bytes.as_slice();
+            read_packet(&mut reader, 7, last, STANDARD, false).await
+        };
+        let body = avc_idr();
+        let mut ok = header(7, 1, body.len() as u32);
+        ok.extend_from_slice(&body);
+        assert_eq!(read(ok.clone(), 0).await.unwrap().unwrap().id, 1);
+        // End of stream marker.
+        assert!(read(header(7, 0, 0), 0).await.unwrap().is_none());
+        // Wrong magic, wrong stream, replayed or out-of-range ids, oversized lengths: no body read.
+        let mut wrong = ok.clone();
+        wrong[7] = b'2';
+        assert!(read(wrong, 0).await.is_err());
+        assert!(read(header(8, 1, 10), 0).await.is_err());
+        assert!(read(header(7, 1, 10), 1).await.is_err());
+        assert!(read(header(7, MAX_FRAME_ID + 1, 10), 0).await.is_err());
+        assert!(read(header(7, 2, u32::MAX), 1).await.is_err());
+        assert!(read(header(7, 2, MAX_VIDEO as u32 + 1), 1).await.is_err());
+        // A body shorter than its declared length, and a cut header.
+        assert!(read(ok[..ok.len() - 1].to_vec(), 0).await.is_err());
+        assert!(read(ok[..20].to_vec(), 0).await.is_err());
     }
 }

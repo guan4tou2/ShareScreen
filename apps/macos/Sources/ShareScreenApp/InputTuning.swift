@@ -7,6 +7,12 @@ struct InputTuning: Equatable {
         self.pointer = Self.valid(pointer, range: 0.5...3, fallback: 1.5)
         self.scroll = Self.valid(scroll, range: 0.1...1.5, fallback: 0.5)
     }
+    /// Windows's raw mouse counts grow with the mouse's DPI, so they get their own speed.
+    static let sharedRecommended = 0.5
+    static let sharedRange = 0.1...2.0
+    static func sharedGain(_ value: Double?) -> Double {
+        valid(value, range: sharedRange, fallback: sharedRecommended)
+    }
     private static func valid(_ value: Double?, range: ClosedRange<Double>, fallback: Double) -> Double {
         guard let value, value.isFinite else { return fallback }
         return min(range.upperBound, max(range.lowerBound, value))

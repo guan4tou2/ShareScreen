@@ -151,9 +151,16 @@ fn main() {
         }
     }
     println!("cargo:rerun-if-changed=native/workspace_ui.hpp");
+    println!("cargo:rerun-if-changed=native/manager_layout.hpp");
+    println!("cargo:rerun-if-changed=native/manager_rpc.hpp");
+    println!("cargo:rerun-if-changed=native/manager_theme.hpp");
+    println!("cargo:rerun-if-changed=native/paste_panel.hpp");
+    println!("cargo:rerun-if-changed=native/status_hud.hpp");
     println!("cargo:rerun-if-changed=native/input_options.hpp");
     println!("cargo:rerun-if-changed=native/controller.cpp");
     println!("cargo:rerun-if-changed=native/capture.cpp");
+    println!("cargo:rerun-if-changed=native/desktop_capture.hpp");
+    println!("cargo:rerun-if-changed=native/share_policy.hpp");
     println!("cargo:rerun-if-changed=native/edge_route.hpp");
     println!("cargo:rerun-if-changed=native/role_switch.hpp");
     println!("cargo:rerun-if-changed=native/receiver.cpp");
@@ -163,7 +170,6 @@ fn main() {
     println!("cargo:rerun-if-changed=native/cursor_overlay.hpp");
     println!("cargo:rerun-if-changed=native/manager.cpp");
     println!("cargo:rerun-if-changed=native/image_codec.cpp");
-    println!("cargo:rerun-if-changed=native/layout_editor.hpp");
     println!("cargo:rerun-if-changed=native/covered_window.hpp");
     println!("cargo:rerun-if-changed=native/app.rc");
     println!("cargo:rerun-if-changed=native/app.ico");

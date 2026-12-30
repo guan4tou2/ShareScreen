@@ -37,6 +37,7 @@
 
 #ifndef SHARESCREEN_SESSION_H
 #define SHARESCREEN_SESSION_H
+#include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
 
@@ -64,12 +65,7 @@ char* ss_session_revoke(const char* directory, const char* fingerprint);
 /* 開始 mutual TLS 1.3 連線（非阻塞）。回 handle 或 NULL。 */
 int64_t ss_host_frame(uint8_t* dst, size_t capacity, uint64_t ack);
 char* ss_host_action(const char* directory, const char* request);
-ss_session_handle_t* ss_receive_input(const char* directory, const char* address, const char* fingerprint, unsigned int width, unsigned int height);
 int32_t ss_desk_command(ss_session_handle_t* handle, int32_t action, const char* json);
-/* Caller provides 256 triplets. Returns event count, or -1 on disconnect or invalid arguments. */
-int32_t ss_desk_read(ss_session_handle_t* handle, int32_t* out, int32_t words);
-char* ss_desk_events(ss_session_handle_t* handle);
-char* ss_receive_events(ss_session_handle_t* handle);
 /* Shared pointer: the agent's own mouse and keyboard drive this Mac's pointer. */
 int32_t ss_session_shared_pointer(ss_session_handle_t* handle, int32_t active, int32_t on_peer);
 char* ss_session_shared_events(ss_session_handle_t* handle);
@@ -82,6 +78,11 @@ ss_session_handle_t* ss_session_connect(const char* directory, const char* addre
 /* Nonblocking authenticated read-only probe of a recently advertised endpoint.
    Probe handle is independent; free exactly once, on the same controller thread. */
 void* ss_discovery_probe_start(const char* directory, const char* address, const char* fingerprint);
+/* 平行探測已配對電腦的候選位址（JSON [{"address","wired"}]），有線先行 100 ms，最快通過指紋驗證者勝出。
+ * 以 ss_link_probe_status 讀取、ss_link_probe_free 釋放。 */
+/* 設定 Hello 送出的本機電腦名稱（過濾控制與雙向覆寫字元，最多 48 字）。保留名稱時回傳 1。 */
+int32_t ss_set_display_name(const char* name);
+void* ss_link_race_start(const char* directory, const char* candidates, const char* fingerprint);
 void* ss_link_probe_start(ss_session_handle_t* handle, const char* address);
 char* ss_link_probe_status(void* probe);
 void ss_link_probe_free(void* probe);
@@ -92,6 +93,17 @@ char* ss_session_status(ss_session_handle_t* handle);
 /* 送出輸入（非阻塞）。隊列滿載/未連線/斷線 → {"ok":false,"error":...}。 */
 char* ss_session_send(ss_session_handle_t* handle, const char* input_json);
 
+/* 定型輸入（熱路徑）：不經 JSON、不配置字串。回傳 0 已排入；-1 NULL handle 或參數無效；
+ * -2 未連線；-3 被拒（未開啟送出輸入、尚未選螢幕、越界或隊列滿載）；-4 內部錯誤（已攔截 panic）。
+ * 低頻訊息（release_all）仍用 ss_session_send。 */
+int32_t ss_session_send_move(ss_session_handle_t* handle, const char* monitor, int64_t x, int64_t y);
+/* button：0 左鍵、1 右鍵。 */
+int32_t ss_session_send_button(ss_session_handle_t* handle, int32_t button, bool down);
+/* vk：Windows virtual-key code。 */
+int32_t ss_session_send_key(ss_session_handle_t* handle, uint32_t vk, bool down);
+/* delta：Windows wheel 單位。 */
+int32_t ss_session_send_scroll(ss_session_handle_t* handle, bool horizontal, int64_t delta);
+
 /* 停止（idempotent；斷線並釋放輸入）。NULL 安全。 */
 void ss_session_stop(ss_session_handle_t* handle);
 
@@ -99,7 +111,6 @@ void ss_session_stop(ss_session_handle_t* handle);
 void ss_session_free(ss_session_handle_t* handle);
 
 /* 釋放本 crate 回傳之字串。NULL 安全。 */
-char* ss_check_updates(void);
 void ss_session_string_free(char* pointer);
 
 #ifdef __cplusplus
@@ -112,7 +123,7 @@ void ss_session_string_free(char* pointer);
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* codec flags: bit 0 HEVC, bit 1 negotiated ordered IP. */
+/* codec flags: bit 0 HEVC, bit 1 negotiated ordered IP, bit 2 0-255 color range (peer declared "full"). */
 char *ss_prepare_profile(ss_session_handle_t *handle,const char *monitor,unsigned width,unsigned height,unsigned fps,int hevc);
 char *ss_stream_prepare(ss_session_handle_t *handle, const char *monitor);
 char *ss_stream_stop(ss_session_handle_t *handle);
@@ -131,6 +142,20 @@ void ss_cursor_sender_free(void *sender);
    free it with ss_session_string_free. Main-loop only. */
 int32_t ss_attachment_offer(ss_session_handle_t *handle,const char *wire);
 char *ss_attachment_take(ss_session_handle_t *handle);
+/* Files (0.15): sent from disk, received into a private temporary folder until saved.
+ * ss_file_offer and ss_file_take return NULL on success or an error message; free it with
+ * ss_session_string_free. ss_file_take discards the file when path is NULL. */
+char *ss_file_offer(ss_session_handle_t *handle,const char *path,const char *name);
+char *ss_files_json(ss_session_handle_t *handle);
+char *ss_file_take(ss_session_handle_t *handle,uint64_t id,const char *path);
+/* Copy and paste of files (0.15). ss_paste_announce takes a JSON array of {"path","name"}
+ * (empty: the clipboard no longer holds files). ss_paste_start asks for the peer's copied files
+ * (request 1) or sends this Mac's (request 0). Both return NULL or an error message to free with
+ * ss_session_string_free. ss_paste_json reports the state. */
+char *ss_paste_announce(ss_session_handle_t *handle,const char *files);
+char *ss_paste_start(ss_session_handle_t *handle,int32_t request);
+void ss_paste_cancel(ss_session_handle_t *handle);
+char *ss_paste_json(ss_session_handle_t *handle);
 int32_t ss_image_sync(ss_session_handle_t *handle,int32_t enabled);
 int32_t ss_clipboard_enable(ss_session_handle_t *handle,int32_t enabled);
 int32_t ss_clipboard_offer(ss_session_handle_t *handle,const char *text);

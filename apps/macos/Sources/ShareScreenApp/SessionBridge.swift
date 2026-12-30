@@ -36,39 +36,7 @@ struct SessionRoles: Decodable, Equatable {
     }
 }
 
-struct LayoutProposal: Decodable {
-    let revision: UInt32
-    let positions: [[Int64]]
-}
-/// An update of the Windows app with the installer this Mac carries (peer_update.rs).
-struct PeerUpdate: Decodable, Equatable {
-    let phase: String
-    let version: String
-    let build: String
-    let size: Int
-    let done: Int
-    var error: String? = nil
-
-    /// What the Mac says about it, or nil once there is nothing to say.
-    var message: String? {
-        let short = build.split(separator: "-").dropFirst().first.map { String($0.prefix(7)) } ?? build
-        switch phase {
-        case "offered":
-            return "Windows 的 ShareScreen 比這台 Mac 舊（可更新到 \(version)，\(short)）。在 Windows 首頁按「立即更新」，或在 Windows「設定」開啟自動更新。"
-        case "sending":
-            return "正在把更新傳到 Windows：\(done * 100 / max(size, 1))%"
-        case "sent":
-            return "更新已傳到 Windows。Windows 安裝後會自動重新開啟，這台 Mac 會自動重新連線。"
-        case "failed":
-            return "Windows 更新未完成：\(error ?? "原因不明")"
-        default:
-            return nil
-        }
-    }
-}
-
 struct SessionSnapshot: Decodable {
-    var workspace_edit: LayoutProposal? = nil
     var workspace_request: Int? = nil
     var roles: SessionRoles? = nil
     let state: String
@@ -79,14 +47,53 @@ struct SessionSnapshot: Decodable {
     var video: VideoSnapshot? = nil
     var video_supported: Bool? = nil
     var peer_app_version: String? = nil
-    var update: PeerUpdate? = nil
+    /// What the peer's video receiver decodes; nil until connected or without a receiver.
+    var peer_video_caps: PeerVideoCapabilities? = nil
     /// Windows is locked: control and screens pause, the connection stays.
     var peer_locked: Bool? = nil
     /// "macos" or "windows" from 0.14.11 peers; nil for older peers.
     var peer_platform: String? = nil
+    /// The peer's computer name from its Hello (0.15 and later), already filtered by the session.
+    var peer_display_name: String? = nil
     /// The agent can share plain-text clipboard content. Absent from older session libraries.
     var images_enabled: Bool? = nil
     var clipboard_supported: Bool? = nil
+}
+
+/// An input event in the shape of the session's typed entry points. Built from the same
+/// dictionary the JSON entry takes; nil when the event is of another kind or a field is
+/// missing or out of range, so it goes through the JSON entry and fails or succeeds there.
+enum TypedInput: Equatable {
+    case move(monitor: String, x: Int64, y: Int64)
+    case button(right: Bool, down: Bool)
+    case key(vk: UInt32, down: Bool)
+    case scroll(horizontal: Bool, delta: Int64)
+
+    init?(_ event: [String: Any]) {
+        func int(_ key: String) -> Int64? { (event[key] as? NSNumber)?.int64Value }
+        switch event["kind"] as? String {
+        case "move":
+            guard let monitor = event["monitor"] as? String, let x = int("x"), let y = int("y") else { return nil }
+            self = .move(monitor: monitor, x: x, y: y)
+        case "button":
+            guard let down = event["down"] as? Bool else { return nil }
+            switch event["button"] as? String {
+            case "left": self = .button(right: false, down: down)
+            case "right": self = .button(right: true, down: down)
+            default: return nil
+            }
+        case "key":
+            guard let down = event["down"] as? Bool, let vk = int("vk"), let code = UInt32(exactly: vk) else {
+                return nil
+            }
+            self = .key(vk: code, down: down)
+        case "scroll":
+            guard let horizontal = event["horizontal"] as? Bool, let delta = int("delta") else { return nil }
+            self = .scroll(horizontal: horizontal, delta: delta)
+        default:
+            return nil
+        }
+    }
 }
 
 /// All handle operations run on the main run loop. FFI send must only try_send.
@@ -102,16 +109,6 @@ final class SessionBridge {
     func identity() -> [String: Any] {
         object(directory.withCString { string(ss_session_init_identity($0)) })
     }
-    func trust(certificate: String, fingerprint: String) -> [String: Any] {
-        object(
-            directory.withCString { dir in
-                certificate.withCString { cert in
-                    fingerprint.withCString { fp in
-                        string(ss_session_trust(dir, cert, fp))
-                    }
-                }
-            })
-    }
     func revoke(fingerprint: String) -> [String: Any] {
         object(directory.withCString { dir in fingerprint.withCString { string(ss_session_revoke(dir, $0)) } })
     }
@@ -123,20 +120,6 @@ final class SessionBridge {
         }
         return parsed
     }
-    func receive(address: String, peer: String, bounds: CGRect) -> Bool {
-        disconnect()
-        guard let width = UInt32(exactly: bounds.width), let height = UInt32(exactly: bounds.height) else {
-            return false
-        }
-        handle = directory.withCString { dir in
-            address.withCString { addr in
-                peer.withCString { fp in
-                    ss_receive_input(dir, addr, fp, width, height)
-                }
-            }
-        }
-        return handle != nil
-    }
     @discardableResult
     func deskCommand(_ action: Int32, _ payload: [Any]? = nil) -> Bool {
         guard let handle else { return false }
@@ -146,13 +129,6 @@ final class SessionBridge {
             json = String(decoding: data, as: UTF8.self)
         }
         return json.withCString { ss_desk_command(handle, action, $0) == 1 }
-    }
-    func readDesk(into buffer: inout [Int32]) -> Int {
-        guard let handle else { return -1 }
-        return buffer.withUnsafeMutableBufferPointer { words in
-            guard let base = words.baseAddress else { return -1 }
-            return Int(ss_desk_read(handle, base, Int32(words.count)))
-        }
     }
     /// Tells Windows whether its own mouse and keyboard drive this Mac's pointer; false when it cannot.
     func sharedPointer(active: Bool, onPeer: Bool) -> Bool {
@@ -169,10 +145,6 @@ final class SessionBridge {
         guard let handle, let pointer = ss_session_shared_events(handle) else { return [] }
         return (try? JSONDecoder().decode([[Int]].self, from: Data(string(pointer).utf8))) ?? []
     }
-    func receivedEvents() -> [[Int]] {
-        guard let handle, let pointer = ss_receive_events(handle) else { return [] }
-        return (try? JSONDecoder().decode([[Int]].self, from: Data(string(pointer).utf8))) ?? []
-    }
     /// Bumped by every connect and disconnect, so a late connect result is dropped.
     private var generation = 0
     /// True while `connect` loads the identity and opens the session on a background queue.
@@ -183,7 +155,7 @@ final class SessionBridge {
     private(set) var openError: String?
     /// Opening loads the identity from the keychain, which can wait on a system prompt, so it
     /// runs off the main thread. The handle is installed on the main thread when it is ready.
-    func connect(address: String, clipboardOnly: Bool) {
+    func connect(address: String) {
         disconnect()
         generation += 1
         let ticket = generation
@@ -193,7 +165,7 @@ final class SessionBridge {
         openError = nil
         DispatchQueue.global(qos: .userInitiated).async {
             let opened = directory.withCString { dir in
-                address.withCString { ss_session_connect_mode(dir, $0, clipboardOnly ? 1 : 0) }
+                address.withCString { ss_session_connect_mode(dir, $0, 0) }
             }
             // Read on the opening thread: the reason is kept per thread.
             var reason: String?
@@ -226,6 +198,16 @@ final class SessionBridge {
         else { return nil }
         return LinkProbeBridge(handle: handle)
     }
+    /// Races the paired computer's addresses; the first that proves to be it wins.
+    func linkRace(_ round: [LinkCandidate], fingerprint: String) -> LinkProbeBridge? {
+        let json = LinkCandidate.raceJSON(round)
+        guard
+            let handle = directory.withCString({ dir in
+                json.withCString { list in fingerprint.withCString { ss_link_race_start(dir, list, $0) } }
+            })
+        else { return nil }
+        return LinkProbeBridge(handle: handle)
+    }
     func probe(address: String) -> LinkProbeBridge? {
         guard let handle, let probe = address.withCString({ ss_link_probe_start(handle, $0) }) else { return nil }
         return LinkProbeBridge(handle: probe)
@@ -235,9 +217,21 @@ final class SessionBridge {
         let json = string(ss_session_status(handle))
         return json.data(using: .utf8).flatMap { try? JSONDecoder().decode(SessionSnapshot.self, from: $0) }
     }
+    /// Moves, buttons, keys and scrolls go through the typed entry points (no JSON per event);
+    /// anything else, such as release_all, through the JSON entry.
     @discardableResult
     func send(_ event: [String: Any]) -> Bool {
-        guard let handle, let data = try? JSONSerialization.data(withJSONObject: event),
+        guard let handle else { return false }
+        if let typed = TypedInput(event) {
+            switch typed {
+            case .move(let monitor, let x, let y):
+                return monitor.withCString { ss_session_send_move(handle, $0, x, y) } == 0
+            case .button(let right, let down): return ss_session_send_button(handle, right ? 1 : 0, down) == 0
+            case .key(let vk, let down): return ss_session_send_key(handle, vk, down) == 0
+            case .scroll(let horizontal, let delta): return ss_session_send_scroll(handle, horizontal, delta) == 0
+            }
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: event),
             let json = String(data: data, encoding: .utf8)
         else { return false }
         return object(json.withCString { string(ss_session_send(handle, $0)) })["ok"] as? Bool == true
@@ -248,8 +242,9 @@ final class SessionBridge {
             monitor.withCString {
                 string(
                     ss_prepare_profile(
-                        handle, $0, UInt32(profile.width), UInt32(profile.height), UInt32(profile.fps),
-                        (profile.hevc ? 1 : 0) | (profile.inter == true ? 2 : 0)))
+                        handle, $0, UInt32(profile.width), UInt32(profile.pixelHeight), UInt32(profile.fps),
+                        (profile.hevc ? 1 : 0) | (profile.inter == true ? 2 : 0) | (profile.fullRange == true ? 4 : 0)
+                            | (profile.chroma444 == true ? 8 : 0)))
             })
         return reply["ok"] as? Bool == true ? (reply["stream_id"] as? NSNumber)?.uint64Value : nil
     }
@@ -264,6 +259,50 @@ final class SessionBridge {
     func sendAttachment(_ wire: String) -> Bool {
         guard let handle else { return false }
         return wire.withCString { ss_attachment_offer(handle, $0) == 1 }
+    }
+    /// Announces files copied on this Mac; an empty list withdraws them. Nil on success.
+    func announcePaste(_ urls: [URL]) -> String? {
+        guard let handle else { return "未連線" }
+        let list = urls.map { ["path": $0.path, "name": $0.lastPathComponent] }
+        guard let data = try? JSONSerialization.data(withJSONObject: list),
+            let json = String(data: data, encoding: .utf8)
+        else { return "檔案清單無效" }
+        return json.withCString { message(ss_paste_announce(handle, $0)) }
+    }
+    /// Fetches Windows's copied files (`fetch`) or sends this Mac's. Nil on success.
+    func startPaste(fetch: Bool) -> String? {
+        guard let handle else { return "未連線" }
+        return message(ss_paste_start(handle, fetch ? 1 : 0))
+    }
+    func cancelPaste() { if let handle { ss_paste_cancel(handle) } }
+    func pasteState() -> PasteState? {
+        guard let handle, let pointer = ss_paste_json(handle) else { return nil }
+        defer { ss_session_string_free(pointer) }
+        return try? JSONDecoder().decode(PasteState.self, from: Data(String(cString: pointer).utf8))
+    }
+    private func message(_ error: UnsafeMutablePointer<CChar>?) -> String? {
+        guard let error else { return nil }
+        defer { ss_session_string_free(error) }
+        return String(cString: error)
+    }
+    /// Received files, progress and the latest problem.
+    func files() -> FileQueue? {
+        guard let handle, let pointer = ss_files_json(handle) else { return nil }
+        defer { ss_session_string_free(pointer) }
+        return try? JSONDecoder().decode(FileQueue.self, from: Data(String(cString: pointer).utf8))
+    }
+    /// Saves received file `id` to `url`, or discards it when `url` is nil. Nil on success.
+    func takeFile(_ id: UInt64, to url: URL?) -> String? {
+        guard let handle else { return "未連線" }
+        let error =
+            if let url {
+                url.path.withCString { ss_file_take(handle, id, $0) }
+            } else {
+                ss_file_take(handle, id, nil)
+            }
+        guard let error else { return nil }
+        defer { ss_session_string_free(error) }
+        return String(cString: error)
     }
     func takeAttachment() -> String? {
         guard let handle, let ptr = ss_attachment_take(handle) else { return nil }

@@ -1,7 +1,7 @@
 //! Native Windows controller. Worker IO is supervised independently from the UI thread.
 use crate::state::State as Live;
 use serde_json::{json, Value};
-use sharescreen_session::{identity::Identity, trust::TrustStore};
+use sharescreen_session::{identity::Identity, peer_names::PeerNames, trust::TrustStore};
 use std::os::windows::process::CommandExt;
 use std::{
     ffi::{c_char, CStr, CString},
@@ -19,6 +19,7 @@ unsafe extern "C" {
         hidden: i32,
     ) -> i32;
     fn ss_manager_focus() -> i32;
+    fn ss_manager_notify();
     pub fn ss_startup(exe: *const u16, mode: i32) -> i32;
     pub fn ss_install_registration(dir: *const u16, remove: i32) -> i32;
 }
@@ -46,8 +47,9 @@ struct State {
     pairing: Mutex<Option<PairHost>>,
     outgoing: Mutex<crate::controller::Outgoing>,
     restarts: Mutex<crate::restart::RestartBudget>,
-    /// The update build already asked for, and the one whose installer was started.
-    update_steps: Mutex<(String, String)>,
+    /// Standby (sharing with nobody connected) was stopped for an outgoing connection and
+    /// starts again when that connection ends (0.15).
+    standby_paused: Mutex<bool>,
 }
 struct PairHost {
     server: sharescreen_session::pairing::PairingServer,
@@ -62,18 +64,25 @@ impl Drop for PairHost {
     }
 }
 static STATE: OnceLock<State> = OnceLock::new();
+/// Tells the window that the status changed, so it refreshes now instead of at its next
+/// fallback tick (Task 5.2). Safe from any thread: the window only receives a posted message.
+fn notify() {
+    unsafe { ss_manager_notify() }
+}
+/// Stores a new worker report and tells the window when it differs from the last one.
+fn store_report(report: &Mutex<(Value, Instant)>, value: Value) {
+    let changed = {
+        let mut current = report.lock().unwrap();
+        let changed = current.0 != value;
+        *current = (value, Instant::now());
+        changed
+    };
+    if changed {
+        notify();
+    }
+}
 fn report() -> Value {
     STATE.get().unwrap().report.lock().unwrap().0.clone()
-}
-/// Sends one JSON command line to the sharing worker.
-fn send_worker(line: &Value) -> Result<(), String> {
-    let state = STATE.get().unwrap();
-    let worker = state.worker.lock().map_err(|_| "controller lock failed")?;
-    let worker = worker.as_ref().ok_or("請先開始共享並連上 Mac")?;
-    let mut child = worker.process.lock().map_err(|_| "process lock failed")?;
-    let pipe = child.stdin.as_mut().ok_or("共享程序無法接收指令")?;
-    pipe.write_all(format!("{line}\n").as_bytes())
-        .map_err(|e| e.to_string())
 }
 /// "，建置 9116e4f" for a build_all build; empty for a build without an identifier.
 fn build_label(build: &str) -> String {
@@ -88,81 +97,6 @@ fn build_label(build: &str) -> String {
             format!("，建置 {}{dirty}", &commit[..7])
         }
         _ => String::new(),
-    }
-}
-fn auto_update(directory: &std::path::Path) -> bool {
-    std::fs::read(directory.join("auto-update")).is_ok_and(|v| v == b"1")
-}
-/// What the home page says about an update from the Mac, and whether it offers the button.
-fn update_view(update: &Value, automatic: bool) -> (String, bool) {
-    let version = update["version"].as_str().unwrap_or("");
-    let build = update["build"].as_str().unwrap_or("");
-    let short = build
-        .split('-')
-        .nth(1)
-        .map(|h| &h[..h.len().min(7)])
-        .unwrap_or("");
-    match update["phase"].as_str() {
-        Some("offered") if automatic => (format!("正在準備自動更新到 {version}（{short}）。"), false),
-        Some("offered") => (
-            format!("已配對的 Mac 有較新的 ShareScreen（{version}，{short}）。更新時連線會中斷約十幾秒，之後自動恢復。"),
-            true,
-        ),
-        Some("fetching") => {
-            let size = update["size"].as_u64().unwrap_or(0).max(1);
-            let done = update["done"].as_u64().unwrap_or(0);
-            (format!("正在從 Mac 下載更新：{}%", done * 100 / size), false)
-        }
-        Some("ready") => (
-            "更新已下載並核對，正在安裝；ShareScreen 會自動重新開啟並恢復共享。".into(),
-            false,
-        ),
-        Some("failed") => (
-            format!("更新未完成：{}", update["error"].as_str().unwrap_or("原因不明")),
-            true,
-        ),
-        _ => (String::new(), false),
-    }
-}
-/// Runs the update steps nobody has to click: asking for an offered build when automatic
-/// updates are on, and starting a downloaded, verified installer. Each happens once per build.
-fn update_step(update: &Value) {
-    let Some(state) = STATE.get() else { return };
-    let build = update["build"].as_str().unwrap_or("").to_owned();
-    if build.is_empty() {
-        return;
-    }
-    match update["phase"].as_str() {
-        Some("offered") if auto_update(&state.directory) => {
-            let mut steps = state.update_steps.lock().unwrap();
-            if steps.0 != build && send_worker(&json!({"op":"update_fetch"})).is_ok() {
-                steps.0 = build;
-            }
-        }
-        Some("ready") => {
-            let mut steps = state.update_steps.lock().unwrap();
-            if steps.1 == build {
-                return;
-            }
-            // Only a file the worker saved in this app's update folder is run.
-            let folder = state.directory.join("updates");
-            let Some(path) = update["path"].as_str().map(PathBuf::from) else {
-                return;
-            };
-            let named = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("ShareScreenSetup-") && n.ends_with(".exe"));
-            if !named || path.parent() != Some(folder.as_path()) || !path.is_file() {
-                return;
-            }
-            steps.1 = build;
-            let _ = Command::new(&path)
-                .arg("--update")
-                .current_dir(&folder)
-                .spawn();
-        }
-        _ => {}
     }
 }
 fn stop() -> Result<(), String> {
@@ -181,16 +115,30 @@ fn stop() -> Result<(), String> {
     }
     Ok(())
 }
+fn worker_running(state: &State) -> bool {
+    state
+        .worker
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|w| !matches!(w.process.lock().unwrap().try_wait(), Ok(Some(_))))
+}
+/// The worker's report says a paired computer is connected (it holds a workspace token).
+fn standby_session(report: &Value) -> bool {
+    report["workspace_token"]
+        .as_str()
+        .is_some_and(|t| !t.is_empty())
+}
 /// Sharing always allows clipboard images: the controller's one clipboard switch decides.
 /// A start by a person (or at login) gives back the automatic restarts.
-fn start(clipboard_only: bool) -> Result<(), String> {
+fn start() -> Result<(), String> {
     STATE.get().unwrap().restarts.lock().unwrap().reset();
-    launch(clipboard_only)
+    launch()
 }
 /// The worker stopped without being asked to: its input guardian ended it after a stall of over
 /// 3 seconds, it crashed, or it stopped answering. Start it again a few times; then a person
 /// decides. Nothing restarts after a stop request or a fatal error.
-fn restart_after_failure(clipboard_only: bool, stop: Arc<Mutex<Option<Instant>>>, why: &str) {
+fn restart_after_failure(stop: Arc<Mutex<Option<Instant>>>, why: &str) {
     let state = STATE.get().unwrap();
     let attempt = state.restarts.lock().unwrap().take(Instant::now());
     let Some(attempt) = attempt else {
@@ -210,15 +158,16 @@ fn restart_after_failure(clipboard_only: bool, stop: Arc<Mutex<Option<Instant>>>
         if stop.lock().unwrap().is_some() {
             return;
         }
-        if let Err(e) = launch(clipboard_only) {
+        if let Err(e) = launch() {
             *STATE.get().unwrap().report.lock().unwrap() = (
                 json!({"state_label":"接收程序已停止","details":format!("自動重新啟動失敗：{e}")}),
                 Instant::now(),
             );
         }
+        notify();
     });
 }
-fn launch(clipboard_only: bool) -> Result<(), String> {
+fn launch() -> Result<(), String> {
     if STATE.get().unwrap().outgoing.lock().unwrap().busy() {
         return Err("請先停止主控連線".into());
     }
@@ -244,17 +193,13 @@ fn launch(clipboard_only: bool) -> Result<(), String> {
             return Err("接收程序正在執行或停止，請等待狀態更新。".into());
         }
     }
-    // Background startup must never widen the last local sharing choice.
-    sharescreen_session::fsutil::write_atomic(
-        &state.directory.join("sharing-mode"),
-        if clipboard_only { b"text" } else { b"auto" },
-    )
-    .map_err(|e| format!("無法儲存共享用途：{e}"))?;
+    // Recorded so a background start knows sharing was chosen (see run()).
+    sharescreen_session::fsutil::write_atomic(&state.directory.join("sharing-mode"), b"auto")
+        .map_err(|e| format!("無法儲存共享用途：{e}"))?;
     let mut child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
         .args(["--identity-dir"])
         .arg(&state.directory)
         .args(["serve-auto", "--supervised"])
-        .args(clipboard_only.then_some("--clipboard-only"))
         .arg("--images")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -267,7 +212,7 @@ fn launch(clipboard_only: bool) -> Result<(), String> {
     let stopped = Arc::new(Mutex::new(None::<Instant>));
     let progress = state.report.clone();
     *progress.lock().unwrap() = (
-        json!({"state":Live::Starting.code(),"state_label":Live::Starting.label(false),"details":"正在啟動輸入監視程序並偵測可用的私人網路。"}),
+        json!({"state":Live::Starting.code(),"state_label":Live::Starting.label(),"details":"正在啟動輸入監視程序並偵測可用的私人網路。"}),
         Instant::now(),
     );
     let reader_report = progress.clone();
@@ -285,14 +230,13 @@ fn launch(clipboard_only: bool) -> Result<(), String> {
                 break;
             }
             if let Ok(mut value) = serde_json::from_slice::<Value>(&line) {
-                update_step(&value["update"]);
                 if value["file_notice"].is_string() {
                     notice = value["file_notice"].clone();
                     continue;
                 }
                 value["file_notice"] = notice.clone();
                 if value["state_label"].is_string() && reader_stop.lock().unwrap().is_none() {
-                    *reader_report.lock().unwrap() = (value, Instant::now());
+                    store_report(&reader_report, value);
                 }
             }
         }
@@ -338,8 +282,9 @@ fn launch(clipboard_only: bool) -> Result<(), String> {
             }
         }
         if let Some(why) = failure {
-            restart_after_failure(clipboard_only, deadline, why);
+            restart_after_failure(deadline, why);
         }
+        notify();
     });
     *slot = Some(Worker {
         process,
@@ -347,60 +292,29 @@ fn launch(clipboard_only: bool) -> Result<(), String> {
     });
     Ok(())
 }
-fn edit_layout(status: &Value, v: &Value) -> Result<Value, String> {
-    use sharescreen_core::{ArrangeEdit, ArrangeLayout};
-    let revision = status["layout"][0]
-        .as_u64()
-        .ok_or("請在主控端開啟排列授權")?
-        .to_string();
-    let mut layout: ArrangeLayout =
-        serde_json::from_str(status["layout"][1].as_str().ok_or("無法讀取排列")?)
-            .map_err(|_| "排列格式錯誤")?;
-    if !(2..=8).contains(&layout.blocks.len())
-        || status["mode_access"] != true
-        || status["changing"] == true
-    {
-        return Err("無法編輯目前排列".into());
+/// The arrangement the controller shared, as `rect{i}`/`name{i}` fields for the read-only preview
+/// on the screen page. Editing happens only on the controller.
+fn layout_preview(output: &mut Value) {
+    let Some(layout) = output["layout"][1]
+        .as_str()
+        .and_then(|text| serde_json::from_str::<sharescreen_core::ArrangeLayout>(text).ok())
+    else {
+        return;
+    };
+    // The C++ preview adds these in 32-bit ints.
+    let sane = |b: &sharescreen_core::ArrangeBlock| {
+        b.x.abs() <= 1_000_000
+            && b.y.abs() <= 1_000_000
+            && (1..=100_000).contains(&b.width)
+            && (1..=100_000).contains(&b.height)
+    };
+    if !(1..=8).contains(&layout.blocks.len()) || !layout.blocks.iter().all(sane) {
+        return;
     }
-    ArrangeEdit::validate_blocks(&layout.blocks).map_err(|e| e.to_string())?;
-    if v["op"] != "layout_read" {
-        if v["revision"] != revision || v["token"] != status["workspace_token"] {
-            return Err("排列已變更，請重新開啟".into());
-        }
-        let p: Vec<[i32; 2]> =
-            serde_json::from_value(v["positions"].clone()).map_err(|_| "無效座標")?;
-        if p.len() != layout.blocks.len()
-            || p.iter().flatten().any(|x| x.unsigned_abs() > 1_000_000)
-        {
-            return Err("無效排列".into());
-        }
-        for (b, [x, y]) in layout.blocks.iter_mut().zip(p) {
-            b.x = x.into();
-            b.y = y.into()
-        }
-        if v["op"] == "layout_drag" {
-            let n = v["index"].as_u64().ok_or("未選擇螢幕")? as usize;
-            let id = layout.blocks.get(n).ok_or("無效螢幕")?.id.clone();
-            let mut edit = ArrangeEdit::from_layouts(layout.clone(), layout);
-            edit.magnetic_drag(
-                &id,
-                v["dx"].as_i64().ok_or("dx")?,
-                v["dy"].as_i64().ok_or("dy")?,
-                v["radius"].as_i64().unwrap_or(24),
-                true,
-            )
-            .map_err(|e| e.to_string())?;
-            layout = edit.working().clone()
-        } else {
-            ArrangeEdit::validate_blocks(&layout.blocks).map_err(|e| e.to_string())?
-        }
-    }
-    let mut result = json!({"revision":revision,"token":status["workspace_token"]});
     for (i, b) in layout.blocks.iter().enumerate() {
-        result[format!("name{i}")] = json!(b.name);
-        result[format!("rect{i}")] = json!(format!("{} {} {} {}", b.x, b.y, b.width, b.height));
+        output[format!("name{i}")] = json!(b.name);
+        output[format!("rect{i}")] = json!(format!("{} {} {} {}", b.x, b.y, b.width, b.height));
     }
-    Ok(result)
 }
 fn action(value: Value) -> Result<Value, String> {
     let state = STATE
@@ -411,22 +325,12 @@ fn action(value: Value) -> Result<Value, String> {
             .as_str()
             .ok_or_else(|| format!("介面內部錯誤（缺少 {key}），請關閉並重新開啟 ShareScreen。"))
     };
-    static UPDATE: Mutex<Option<String>> = Mutex::new(None);
     match text("op")? {
-        "check_update" => {
-            std::thread::spawn(|| {
-                let result = sharescreen_session::updates::check();
-                *UPDATE.lock().unwrap() = Some(result);
-            });
-            Ok(json!({}))
-        }
-        "update_result" => Ok(json!({"message":UPDATE.lock().unwrap().take()})),
-        "layout_read" | "layout_drag" => edit_layout(&report(), &value),
         "workspace" => {
             let token = text("token")?;
             let action = value["action"]
                 .as_u64()
-                .filter(|v| (1..=5).contains(v))
+                .filter(|v| matches!(v, 1 | 2))
                 .ok_or("未知操作")?;
             let worker = state.worker.lock().map_err(|_| "無法確認共享狀態")?;
             let mut child = worker
@@ -438,27 +342,41 @@ fn action(value: Value) -> Result<Value, String> {
             let status = state.report.lock().map_err(|_| "無法確認連線")?;
             if token.is_empty()
                 || status.0["workspace_token"] != token
-                || (action != 4 && status.0["changing"] == true)
+                || status.0["changing"] == true
                 || (action <= 2 && status.0["mode_access"] != true)
-                || (action == 3 && status.0["can_request"] != true)
-                || (action == 4
-                    && (text("epoch")?.is_empty() || status.0["desk_epoch"] != value["epoch"]))
                 || status.1.elapsed() > Duration::from_secs(5)
             {
                 return Err("請在 Mac 允許本次操作".into());
             }
-            if action == 5 {
-                edit_layout(&status.0, &value)?;
-            }
             drop(status);
-            let command = json!({"op":"workspace","action":action,"positions":value["positions"],"revision":value["revision"],"token":token,"epoch":value["epoch"]});
+            let command = json!({"op":"workspace","action":action,"token":token});
             writeln!(child.stdin.as_mut().ok_or("未開始共享")?, "{command}")
                 .map_err(|_| "無法送出要求")?;
-            Ok(
-                json!({"message":if action==5{"已送出建議，請在 Mac 確認。"}else if action==4{"正在結束雙向鍵鼠，保留顯示模式。"}else if action==3{"請在 Mac 確認雙向鍵鼠。"}else{"已要求切換，請查看上方連線狀態。"}}),
-            )
+            Ok(json!({"message":"已要求切換，請查看上方連線狀態。"}))
         }
-        "file_send" | "file_save" => {
+        "paste_cancel" => {
+            let transfer = text("transfer")?;
+            let worker = state.worker.lock().map_err(|_| "無法確認共享狀態")?;
+            let mut child = worker
+                .as_ref()
+                .ok_or("請先開始共享")?
+                .process
+                .lock()
+                .map_err(|_| "無法取得共享程序")?;
+            let status = state.report.lock().map_err(|_| "無法確認連線")?;
+            if transfer.is_empty()
+                || status.0["paste_transfer"] != transfer
+                || status.1.elapsed() > Duration::from_secs(5)
+            {
+                return Err("貼上已結束".into());
+            }
+            drop(status);
+            let command = json!({"op":"paste_cancel","transfer":transfer});
+            writeln!(child.stdin.as_mut().ok_or("未開始共享")?, "{command}")
+                .map_err(|_| "無法送出要求")?;
+            Ok(json!({"message":"已取消貼上檔案"}))
+        }
+        "file_send" | "file_save" | "file_skip" => {
             let worker = state.worker.lock().map_err(|_| "無法確認共享狀態")?;
             let mut child = worker
                 .as_ref()
@@ -468,17 +386,22 @@ fn action(value: Value) -> Result<Value, String> {
                 .map_err(|_| "無法取得共享程序")?;
             let status = state.report.lock().map_err(|_| "無法確認連線")?;
             if status.0["transfer"] != true || status.1.elapsed() > Duration::from_secs(5) {
-                return Err("請確認兩端使用 0.14 並開啟共用剪貼簿".into());
+                return Err("請確認兩端使用 0.14 以後的版本並開啟共用剪貼簿".into());
             }
             if Some(text("expected_session")?.parse::<u64>().unwrap_or_default())
                 != status.0["session"].as_u64()
-                || (text("op")? == "file_save"
+                || (text("op")? != "file_send"
                     && Some(text("expected_receipt")?.parse::<u64>().unwrap_or_default())
                         != status.0["receipt"].as_u64())
             {
                 return Err("連線或收到的檔案已變更，請重新確認".into());
             }
-            let command = json!({"op":text("op")?,"path":text("path")?,"session":status.0["session"],"receipt":status.0["receipt"]});
+            let path = if text("op")? == "file_skip" {
+                String::new()
+            } else {
+                text("path")?.to_owned()
+            };
+            let command = json!({"op":text("op")?,"path":path,"session":status.0["session"],"receipt":status.0["receipt"]});
             drop(status);
             writeln!(child.stdin.as_mut().ok_or("未開始共享")?, "{command}")
                 .map_err(|_| "無法送出要求")?;
@@ -553,7 +476,7 @@ fn action(value: Value) -> Result<Value, String> {
         }
         "status" => {
             let mut output = report();
-            output["editable"] = json!(output["layout"].is_array());
+            layout_preview(&mut output);
             {
                 let mut out = state.outgoing.lock().unwrap();
                 output["out_message"] = json!(out.poll());
@@ -563,16 +486,18 @@ fn action(value: Value) -> Result<Value, String> {
                 output["sending"] = json!(out.sending());
                 output["send_error"] = json!(out.video_error());
                 output["out_peer"] = json!(out.selected);
+                // The outgoing connection ended: back to standby.
+                let mut paused = state.standby_paused.lock().unwrap();
+                if *paused && !out.busy() && !worker_running(state) {
+                    *paused = false;
+                    drop(paused);
+                    let _ = start();
+                }
             }
-            let automatic = auto_update(&state.directory);
-            let (update_text, update_button) = update_view(&output["update"], automatic);
-            output["auto_update"] = json!(automatic);
-            output["update_text"] = json!(update_text);
-            output["update_button"] = json!(update_button);
             output["details"] = json!(format!(
                 "版本：{}{}\n{}",
                 env!("SHARESCREEN_APP_VERSION"),
-                build_label(sharescreen_session::peer_update::BUILD),
+                build_label(sharescreen_session::build_info::BUILD),
                 output["details"].as_str().unwrap_or("")
             ));
             if let Some(host) = state.pairing.lock().unwrap().as_ref() {
@@ -602,13 +527,25 @@ fn action(value: Value) -> Result<Value, String> {
                 output["pair_status"] = json!("先顯示配對碼，再到另一台電腦輸入");
                 output["pair_detail"] = json!("只需配對一次；之後不用交換憑證或輸入指紋。");
             }
-            output["fingerprint"] = json!(state.identity.fingerprint_hex);
-            output["certificate"] =
-                json!(sharescreen_session::identity::cert_path(&state.directory).to_string_lossy());
             let trusted = TrustStore::open(&state.directory)
                 .map_err(|e| e.to_string())?
                 .list()
                 .map_err(|e| e.to_string())?;
+            // Names paired computers reported in Hello (0.15); empty lines for the rest.
+            let mut names = PeerNames::open(&state.directory);
+            if let (Some(fp), Some(name)) = (
+                output["peer_fingerprint"].as_str(),
+                output["peer_display_name"].as_str(),
+            ) {
+                if trusted.iter().any(|t| t.eq_ignore_ascii_case(fp)) {
+                    let _ = names.set(fp, name);
+                }
+            }
+            output["trusted_names"] = json!(trusted
+                .iter()
+                .map(|fp| names.get(fp).unwrap_or(""))
+                .collect::<Vec<_>>()
+                .join("\n"));
             output["trusted"] = json!(trusted.join("\n"));
             output["paired"] = json!(!trusted.is_empty());
             let worker = state.worker.lock().map_err(|_| "controller lock failed")?;
@@ -649,10 +586,6 @@ fn action(value: Value) -> Result<Value, String> {
                 "接收端發生錯誤，請停止共享並確認連線後重試。"
             } else if running && output["changing"] == true {
                 "正在切換，完成後可繼續操作。"
-            } else if running && output["dual"] == true {
-                "雙向鍵鼠已就緒。移到藍邊或點一下進入 Mac，按 Esc 結束。"
-            } else if running && output["desk_epoch"].as_str().is_some_and(|s| !s.is_empty()) {
-                "請點一下雙向鍵鼠邀請視窗確認，或取消邀請。"
             } else if running && output["mode_access"] == true {
                 "可從首頁或螢幕頁切換顯示模式。"
             } else if running
@@ -664,9 +597,7 @@ fn action(value: Value) -> Result<Value, String> {
             } else if running && live_state == Some(Live::Reverse) {
                 "控制視窗取得焦點並按一下後才能操作 Mac，按 Esc 暫停，關閉控制視窗結束。"
             } else if running && live_state == Some(Live::TextOnly) {
-                "已啟用剪貼簿模式。若要使用鍵鼠與畫面，請停止後改為開始共享，並確認 Mac 設為自動協商。"
-            } else if running && live_state == Some(Live::ClipboardWaiting) {
-                "請在主控端開啟 ShareScreen 並連線。"
+                "對方 Mac 只開放剪貼簿。要用鍵鼠與畫面，請在 Mac 關閉「下次只連線共用剪貼簿」或更新 Mac。"
             } else if running {
                 "在主控端連線；完成排列與權限後開始控制。"
             } else if trusted.is_empty() {
@@ -729,14 +660,22 @@ fn action(value: Value) -> Result<Value, String> {
             Ok(json!({"message":"已停止分享"}))
         }
         "out_pair" | "out_connect" => {
-            if state
-                .worker
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_some_and(|w| !matches!(w.process.lock().unwrap().try_wait(), Ok(Some(_))))
-            {
-                return Err("請先停止本機共享".into());
+            if worker_running(state) {
+                // Standby gives way to an outgoing connection; a session in progress does not.
+                if standby_session(&state.report.lock().unwrap().0) {
+                    return Err("另一台電腦正在控制這台 Windows，請先停止".into());
+                }
+                stop()?;
+                *state.standby_paused.lock().unwrap() = true;
+                for _ in 0..40 {
+                    if !worker_running(state) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                if worker_running(state) {
+                    return Err("待機尚未停止，請稍候再試".into());
+                }
             }
             if state.pairing.lock().unwrap().as_ref().is_some_and(|p| {
                 matches!(
@@ -759,8 +698,8 @@ fn action(value: Value) -> Result<Value, String> {
             }
             Ok(json!({"message":"正在聯絡對方…"}))
         }
-        "start" | "start_text" => {
-            start(text("op")? == "start_text")?;
+        "start" => {
+            start()?;
             Ok(json!({"message":"正在啟動，請等待狀態更新。"}))
         }
         "update_exit" => {
@@ -878,61 +817,14 @@ fn action(value: Value) -> Result<Value, String> {
             host.server.decide(text("request_id")?, allow)?;
             Ok(json!({"message":if allow {"正在完成配對…"} else {"已拒絕此配對要求。"}}))
         }
-        "export" => {
-            let target = PathBuf::from(text("path")?);
-            if target.extension().and_then(|s| s.to_str()) != Some("pem") {
-                return Err("請以 .pem 保存公開憑證。".into());
-            }
-            let source = sharescreen_session::identity::cert_path(&state.directory);
-            if source != target {
-                std::fs::copy(source, target).map_err(|e| e.to_string())?;
-            }
-            Ok(json!({"message":"公開憑證已匯出；請交給 Mac 並在主控端 核對 Windows 指紋。"}))
-        }
-        "trust" => {
-            let path = PathBuf::from(text("path")?);
-            if std::fs::metadata(&path).map_err(|e| e.to_string())?.len() > 20 * 1024 {
-                return Err("公開憑證檔過大。".into());
-            }
-            let pem = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-            TrustStore::open(&state.directory)
-                .map_err(|e| e.to_string())?
-                .add_with_expected_sha256(&pem, text("fingerprint")?)
-                .map_err(|e| format!("指紋與憑證不符或無法保存：{e}"))?;
-            Ok(json!({"message":"已信任 Mac。請在主控端信任此 Windows，再開始共享。"}))
-        }
         "revoke" => {
             state.outgoing.lock().unwrap().stop();
             TrustStore::open(&state.directory)
                 .map_err(|e| e.to_string())?
                 .revoke(text("fingerprint")?)
                 .map_err(|e| e.to_string())?;
+            let _ = PeerNames::open(&state.directory).remove(text("fingerprint")?);
             Ok(json!({"message":"已撤銷信任；既有連線會停止。"}))
-        }
-        "update_now" => {
-            send_worker(&json!({"op":"update_fetch"}))?;
-            Ok(json!({"message":"正在從 Mac 下載更新。"}))
-        }
-        "auto_update" => {
-            let enabled = value["enabled"]
-                .as_bool()
-                .ok_or("介面內部錯誤（缺少 enabled），請關閉並重新開啟 ShareScreen。")?;
-            let file = state.directory.join("auto-update");
-            if enabled {
-                std::fs::write(&file, b"1")
-            } else {
-                std::fs::remove_file(&file).or_else(|e| {
-                    if e.kind() == std::io::ErrorKind::NotFound {
-                        Ok(())
-                    } else {
-                        Err(e)
-                    }
-                })
-            }
-            .map_err(|e| format!("無法儲存自動更新設定：{e}"))?;
-            Ok(
-                json!({"message":if enabled{"已開啟自動更新：連上有較新版本的已配對 Mac 時會自動下載並安裝。"}else{"已關閉自動更新；有新版本時會在首頁顯示「立即更新」。"}}),
-            )
         }
         "startup" => {
             let enabled = value["enabled"]
@@ -971,6 +863,14 @@ extern "C" fn callback(pointer: *const c_char) -> *mut c_char {
 }
 pub fn run(directory: PathBuf, background: bool) -> Result<(), String> {
     use windows_sys::Win32::{Foundation::*, System::Threading::CreateMutexW};
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        crate::stall::log_only(
+            PathBuf::from(local)
+                .join("ShareScreen")
+                .join("logs")
+                .join("manager.log"),
+        );
+    }
     let singleton = unsafe {
         CreateMutexW(
             std::ptr::null(),
@@ -1000,20 +900,29 @@ pub fn run(directory: PathBuf, background: bool) -> Result<(), String> {
         .cloned()
         .collect::<Vec<_>>()
         .join("、");
-    STATE.set(State{outgoing:Mutex::default(),restarts:Mutex::default(),update_steps:Mutex::default(),worker:Mutex::new(None),pairing:Mutex::new(None),report:Arc::new(Mutex::new((json!({"state_label":"尚未開始共享","details":format!("本機位址：{addresses}\n首次請顯示一次性配對碼，在另一台電腦輸入後於此視窗允許。啟動後自動使用可用的 Wi-Fi／有線私人網路。")}),Instant::now()))),directory,identity}).map_err(|_|"controller already initialized")?;
+    STATE.set(State{outgoing:Mutex::default(),restarts:Mutex::default(),standby_paused:Mutex::new(false),worker:Mutex::new(None),pairing:Mutex::new(None),report:Arc::new(Mutex::new((json!({"state_label":"尚未開始共享","details":format!("本機位址：{addresses}\n首次請顯示一次性配對碼，在另一台電腦輸入後於此視窗允許。啟動後自動使用可用的 Wi-Fi／有線私人網路。")}),Instant::now()))),directory,identity}).map_err(|_|"controller already initialized")?;
     // Installers from earlier in-app updates have done their work.
     if let Ok(entries) = std::fs::read_dir(STATE.get().unwrap().directory.join("updates")) {
         for entry in entries.flatten() {
             let _ = std::fs::remove_file(entry.path());
         }
     }
-    if background {
+    // Standby (0.15): sharing starts with the app, in the background or not, once paired.
+    let paired = TrustStore::open(&STATE.get().unwrap().directory)
+        .ok()
+        .and_then(|t| t.list().ok())
+        .is_some_and(|list| !list.is_empty());
+    if background || paired {
         let mode = std::fs::read(STATE.get().unwrap().directory.join("sharing-mode"));
-        let clipboard_only = match mode {
-            Ok(value) => value != b"auto",
-            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        // Background startup must never widen the last local sharing choice: a "text" choice
+        // from before clipboard-only sharing was removed waits for a person to press start.
+        let automatic = match mode {
+            Ok(value) => value == b"auto",
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
         };
-        let _ = start(clipboard_only);
+        if automatic {
+            let _ = start();
+        }
     }
     unsafe {
         ss_manager_show(callback, free, 0, background as i32);

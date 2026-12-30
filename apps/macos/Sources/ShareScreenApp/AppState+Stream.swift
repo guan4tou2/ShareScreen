@@ -6,16 +6,16 @@ struct StreamStartupRetry {
     let monitor: RemoteMonitor
     let profile: StreamProfile
     func permits(
-        _ snapshot: VideoSnapshot, phase: String, peer: String?, monitor: RemoteMonitor?, profile: StreamProfile
+        _ snapshot: VideoSnapshot, phase: VideoPhase, peer: String?, monitor: RemoteMonitor?, profile: StreamProfile
     ) -> Bool {
-        let startup = snapshot.error == "first-frame-timeout" && ["preparing", "ready"].contains(phase)
+        let startup = snapshot.error == "first-frame-timeout" && phase.isStarting
         let interrupted =
-            phase == "active"
+            phase == .active
             && [
                 "Broken pipe (os error 32)", "video write timeout",
                 "video idle timeout", "video body timeout", "Connection reset by peer (os error 54)",
             ].contains(snapshot.error ?? "")
-        return snapshot.phase == "error" && (startup || interrupted) && self.peer.count == 64 && self.peer == peer
+        return snapshot.videoPhase == .error && (startup || interrupted) && self.peer.count == 64 && self.peer == peer
             && snapshot.monitor == self.monitor.id && self.monitor == monitor && self.profile == profile
     }
 }
@@ -23,18 +23,27 @@ struct StreamStartupRetry {
 /// 延伸桌面：接收螢幕選擇、串流交易與停止。
 extension AppState {
     func selectReceiver(_ id: String) {
-        guard ["off", "error"].contains(videoPhase) else { return }
+        guard videoPhase.isSettled, id != receiverMonitor || videoPhase.isIdle else { return }
         receiverMonitor = id
         let stable = remoteMonitors.first(where: { $0.id == id })?.stable_id
         receiverStableID = stable.flatMap { value in
             remoteMonitors.filter { $0.stable_id == value }.count == 1 ? value : nil
         }
         saveConnectionSettings()
+        restartStreamIfLive()
+    }
+    /// A setting of the running extended desktop changed: stop it the usual way (input is
+    /// released first), then start it again with the new setting once it has stopped.
+    func restartStreamIfLive() {
+        guard videoPhase == .active, preferredMode == "mac" else { return }
+        restartStreamAfterStop = true
+        stopMacMode(resumeControl: true)
+        videoMessage = "正在套用新設定，延伸桌面即將重新開始…"
     }
     func startMacMode() { beginMacMode(retrying: false) }
 
     private func beginMacMode(retrying: Bool) {
-        guard !clipboardOnly, sessionRoles?.send_video != false else { return }
+        guard sessionRoles?.send_video != false else { return }
         preferredMode = "mac"
         saveConnectionSettings()
         resumeAvailable = false
@@ -48,7 +57,7 @@ extension AppState {
         }
         guard macModeTargetReady,
             layout.baseline == layout.working, AppState.validationError(layout.baseline) == nil,
-            remoteMonitors.contains(where: { $0.id == receiverMonitor }), videoPhase == "off" || videoPhase == "error"
+            remoteMonitors.contains(where: { $0.id == receiverMonitor }), videoPhase.isIdle
         else {
             videoMessage = "請先連線、載入並套用排列，再選擇接收螢幕"
             return
@@ -60,12 +69,18 @@ extension AppState {
         if !retrying {
             lastCodecFailure = nil
             codecFallbacks = streamProfile.normalized.limited(wireless: wirelessRoute)
-                .candidates(peer: peerAppVersion, platform: peerPlatform)
+                .candidates(
+                    receiver: peerVideoCaps,
+                    screen: remoteMonitors.first(where: { $0.id == receiverMonitor }).map {
+                        CGSize(width: Double($0.width), height: Double($0.height))
+                    },
+                    // Sharp text needs a link known to be wired: 4:4:4 needs a quarter more bit rate.
+                    wired: networkSnapshot != nil && !wirelessRoute)
             retryLocalEncoder = false
         }
         let profile = codecFallbacks.isEmpty ? displayStream.profile : codecFallbacks.removeFirst()
-        guard profile.compatible(peerAppVersion) else {
-            videoMessage = "請將兩端更新到相同版本再分享畫面"
+        guard peerVideoCaps?.allows(profile) == true else {
+            videoMessage = "\(peerName)不支援這種畫面格式。請更新\(peerName)的 ShareScreen，或改用較低的畫質"
             return
         }
         if !retrying {
@@ -74,6 +89,7 @@ extension AppState {
         }
         startupRetried = retrying
         displayStream.profile = profile
+        displayStream.receiverAsksForKeyFrames = peerPlatform == "windows"
         if !retrying { rememberModePointer() }
         stopControl(preservingMode: true)
         // Ask macOS to put the virtual display where the applied arrangement has
@@ -86,7 +102,7 @@ extension AppState {
                         VirtualDisplayPlacement.MacDisplay(block: $0, native: native.bounds)
                     }
                 },
-                size: CGSize(width: profile.width, height: profile.height))
+                size: profile.points)
         }
         do {
             if displayStream.displayID == 0 { try displayStream.create() }
@@ -100,16 +116,16 @@ extension AppState {
             {
                 startupRetry = StreamStartupRetry(peer: peer, monitor: target, profile: streamProfile.normalized)
             }
-            videoPhase = "preparing"
+            videoPhase = .preparing
             videoMessage = retrying ? "正在重試 \(profile.label)…" : "正在準備延伸桌面…"
             displayStream.onError = { [weak self] message in
                 guard self?.streamRequest == request else { return }
-                if let self, !self.codecFallbacks.isEmpty, self.videoPhase != "active",
+                if let self, !self.codecFallbacks.isEmpty, self.videoPhase != .active,
                     message.contains("編碼") || message.contains("影像傳輸")
                 {
                     self.retryLocalEncoder = true
                     self.session.stopStream()
-                    self.videoPhase = "stopping"
+                    self.videoPhase = .stopping
                     return
                 }
                 self?.stopMacMode(resumeControl: false)
@@ -119,7 +135,7 @@ extension AppState {
             setWorkspaceAccess(false)
             displayStream.stop()
             videoMessage = error.localizedDescription
-            videoPhase = "error"
+            videoPhase = .error
         }
     }
     /// Whether macOS accepted the native position that matches the arrangement.
@@ -134,8 +150,8 @@ extension AppState {
         guard let snapshot else { return }
         guard let request = streamRequest else { return }
         guard request == snapshot.stream_id else { return }
-        if videoPhase == "stopping" && !["off", "error"].contains(snapshot.phase) { return }
-        if snapshot.phase == "ready" && !streamStarting {
+        if videoPhase == .stopping && !snapshot.videoPhase.isIdle { return }
+        if snapshot.videoPhase == .ready && !streamStarting {
             streamStarting = true
             guard let sender = session.videoSender(stream: request) else {
                 stopMacMode(resumeControl: false)
@@ -155,7 +171,7 @@ extension AppState {
                         if !self.codecFallbacks.isEmpty && error.localizedDescription.contains("編碼") {
                             self.retryLocalEncoder = true
                             self.session.stopStream()
-                            self.videoPhase = "stopping"
+                            self.videoPhase = .stopping
                             return
                         }
                         self.stopMacMode(resumeControl: false)
@@ -164,13 +180,14 @@ extension AppState {
                 }
             }
         }
-        if snapshot.phase == "active" && videoPhase != "active" {
+        if snapshot.videoPhase == .active && videoPhase != .active {
             // Keep the original identity, monitor and profile for one video-only recovery.
             codecFallbacks = []
             if let began = startupBegan {
                 startupElapsedMS = (DispatchTime.now().uptimeNanoseconds - began) / 1_000_000
             }
-            videoPhase = "active"
+            videoPhase = .active
+            notify(.extendedDesktop(on: true))
             videoMessage = "所選螢幕已顯示延伸桌面"
             startCursorOverlay(enabled: snapshot.cursor_overlay == true)
             startControl(activate: false)
@@ -179,10 +196,10 @@ extension AppState {
                 stopMacMode(resumeControl: false)
                 videoMessage = "輸入路由無法啟用，已恢復\(WorkspaceUI.windowsMode)：" + connectionMessage
             }
-        } else if snapshot.phase == "error" || snapshot.phase == "off" {
+        } else if snapshot.videoPhase.isIdle {
             let fallback =
                 !codecFallbacks.isEmpty
-                && (retryLocalEncoder || (snapshot.phase == "error" && ["preparing", "ready"].contains(videoPhase)))
+                && (retryLocalEncoder || (snapshot.videoPhase == .error && videoPhase.isStarting))
                 && startupRetry?.peer == routeFingerprint
                 && startupRetry?.monitor == remoteMonitors.first(where: { $0.id == receiverMonitor })
                 && startupRetry?.profile == streamProfile.normalized
@@ -196,7 +213,7 @@ extension AppState {
                             monitor: remoteMonitors.first { $0.id == receiverMonitor },
                             profile: streamProfile.normalized)
                             == true))
-            if retry && videoPhase == "active" {
+            if retry && videoPhase == .active {
                 startupBegan = DispatchTime.now().uptimeNanoseconds
                 rememberModePointer()
             }
@@ -207,11 +224,11 @@ extension AppState {
             // otherwise reports the old virtual screen as physical until teardown finishes.
             displayStream.stop(keepDisplay: retry)
             displayStream.onFrame = nil
-            videoPhase = snapshot.phase
+            videoPhase = snapshot.videoPhase
             videoMessage = snapshot.error ?? WorkspaceUI.windowsMode
             streamRequest = nil
             streamStarting = false
-            let resume = resumeWindowsControl && snapshot.phase == "off" && connectionState == "connected"
+            let resume = resumeWindowsControl && snapshot.videoPhase == .off && connectionState == .connected
             resumeWindowsControl = false
             if retry {
                 lastCodecFailure = displayStream.profile.label + "，" + (snapshot.error ?? "無法啟動編碼器")
@@ -226,8 +243,12 @@ extension AppState {
             } else {
                 clearWorkspaceAccess()
             }
-        } else if videoPhase != "active" && videoPhase != snapshot.phase {
-            videoPhase = snapshot.phase
+            if restartStreamAfterStop && !retry {
+                restartStreamAfterStop = false
+                if snapshot.videoPhase == .off && connectionState == .connected { startMacMode() }
+            }
+        } else if videoPhase != .active && videoPhase != snapshot.videoPhase {
+            videoPhase = snapshot.videoPhase
         }
     }
     func startCursorOverlay(enabled: Bool) {
@@ -258,14 +279,15 @@ extension AppState {
         cancelStreamStartup()
         guard streamRequest != nil || displayStream.displayID != 0 else { return }
         stopCursorOverlay()
-        resumeWindowsControl = resumeControl && controlling && videoPhase == "active"
+        if videoPhase == .active { notify(.extendedDesktop(on: false)) }
+        resumeWindowsControl = resumeControl && controlling && videoPhase == .active
         if resumeWindowsControl { rememberModePointer() }
         stopControl(preservingMode: resumeWindowsControl)
         session.stopStream()
         displayStream.stop()
         displayStream.onFrame = nil
         streamStarting = false
-        videoPhase = "stopping"
+        videoPhase = .stopping
         videoMessage = "正在恢復 Windows 桌面…"
     }
 }

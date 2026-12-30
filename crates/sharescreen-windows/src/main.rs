@@ -120,7 +120,6 @@ mod runtime {
     async fn auto_service(
         dir: PathBuf,
         supervised: bool,
-        clipboard_only: bool,
         images: bool,
     ) -> Result<(), Box<dyn std::error::Error>> {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -152,17 +151,24 @@ mod runtime {
                         break;
                     }
                     if let Ok(request) = serde_json::from_str::<serde_json::Value>(&line) {
-                        if request["op"] == "update_fetch" {
-                            // The manager asks for the installer the Mac offered; progress and
-                            // errors show in the update status of the next report.
+                        if request["op"] == "paste_cancel" {
+                            // The paste window's 取消: only the paste it showed.
                             if let Some(s) = control.lock().unwrap().upgrade() {
-                                let _ = s.update.request(&s);
+                                let paste = &s.clipboard.attachments.paste;
+                                if request["transfer"].as_str()
+                                    == Some(&paste.status().transfer.to_string())
+                                {
+                                    sharescreen_session::paste::cancel(
+                                        &s,
+                                        sharescreen_session::paste::CANCELLED,
+                                    );
+                                }
                             }
                             continue;
                         }
                         if request["op"] == "workspace" {
                             let active = control.lock().unwrap().upgrade();
-                            if let (Some(s), Some(action @ 1..=5)) =
+                            if let (Some(s), Some(action @ (1 | 2))) =
                                 (active, request["action"].as_u64())
                             {
                                 if request["token"].as_str() != Some(&s.nonce_get().to_string())
@@ -170,41 +176,7 @@ mod runtime {
                                 {
                                     continue;
                                 }
-                                if action == 5 {
-                                    if s.workspace_access.load(Ordering::SeqCst) {
-                                        if let (Some((revision, _)), Ok(positions)) = (
-                                            s.workspace_layout.lock().unwrap().clone(),
-                                            serde_json::from_value::<Vec<[i32; 2]>>(
-                                                request["positions"].clone(),
-                                            ),
-                                        ) {
-                                            if request["revision"]
-                                                .as_str()
-                                                .and_then(|v| v.parse::<u64>().ok())
-                                                == Some(revision)
-                                                && (2..=8).contains(&positions.len())
-                                            {
-                                                let _=s.try_enqueue(sharescreen_protocol::ControlMsg::WorkspaceEdit{revision,positions});
-                                            }
-                                        }
-                                    }
-                                } else if action == 4 {
-                                    if let Some(epoch) = request["epoch"]
-                                        .as_str()
-                                        .and_then(|v| v.parse::<u64>().ok())
-                                    {
-                                        s.desk.close(epoch);
-                                    }
-                                } else if s.workspace_access.load(Ordering::SeqCst)
-                                    || (action == 3
-                                        && s.peer_app_version
-                                            .read()
-                                            .unwrap()
-                                            .as_deref()
-                                            .is_some_and(
-                                            sharescreen_session::updates::independent_desk_request,
-                                        ))
-                                {
+                                if s.workspace_access.load(Ordering::SeqCst) {
                                     let _ = s.try_enqueue(
                                         sharescreen_protocol::ControlMsg::WorkspaceRequest {
                                             action: action as u8,
@@ -268,9 +240,7 @@ mod runtime {
             let connected = Arc::new(std::sync::Mutex::new(None::<String>));
             let observed = connected.clone();
             let limits = SessionLimits {
-                clipboard_only,
                 workspace: Some(workspace.clone()),
-                open_desk: Some(Arc::new(sharescreen_windows::controller::open_desk)),
                 open_controller: Some(Arc::new(sharescreen_windows::controller::open)),
                 status_observer: Some(Arc::new(move |status| {
                     *observed.lock().unwrap() = Some(status);
@@ -280,10 +250,6 @@ mod runtime {
                 })),
                 environment_check: Some(Arc::new(move || environment_inventory(&watched))),
                 clipboard: Some(board.clone()),
-                update_sink: sharescreen_session::peer_update::UpdateSink::current(
-                    dir.join("updates"),
-                )
-                .map(Arc::new),
                 shared_input: true,
                 ..Default::default()
             };
@@ -408,7 +374,43 @@ mod runtime {
                         .unwrap()
                         .clone()
                         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
-                    let (session, receipt, png) = mailbox.status();
+                    let files = mailbox.file_status();
+                    let (session, receipt, png) = (files.session, files.receipt, files.images);
+                    let paste_panel = modes
+                        .lock()
+                        .unwrap()
+                        .upgrade()
+                        .map(|s| {
+                            sharescreen_windows::clipboard::paste_panel(
+                                &s.clipboard.attachments.paste.status(),
+                                &s.clipboard.attachments.progress,
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            sharescreen_windows::clipboard::paste_panel(
+                                &Default::default(),
+                                &Default::default(),
+                            )
+                        });
+                    let file_progress = modes
+                        .lock()
+                        .unwrap()
+                        .upgrade()
+                        .map(|s| {
+                            let paste = sharescreen_windows::clipboard::paste_label(
+                                &s.clipboard.attachments.paste.status(),
+                                &s.clipboard.attachments.progress,
+                            );
+                            if paste.is_empty() {
+                                sharescreen_windows::clipboard::progress_label(
+                                    &s.clipboard.attachments.progress,
+                                )
+                            } else {
+                                paste
+                            }
+                        })
+                        .unwrap_or_default();
+                    let file_label = sharescreen_windows::clipboard::received_label(&files);
                     let paired = status.as_ref().is_some_and(|s| s["state"] == "connected");
                     let reverse = status
                         .as_ref()
@@ -429,16 +431,6 @@ mod runtime {
                     let access = current
                         .as_ref()
                         .is_some_and(|s| s.workspace_access.load(Ordering::SeqCst));
-                    let can_request =
-                        access
-                            || current.as_ref().is_some_and(|s| {
-                                s.peer_app_version.read().unwrap().as_deref().is_some_and(
-                                    sharescreen_session::updates::independent_desk_request,
-                                )
-                            });
-                    let grant = current.as_ref().and_then(|s| s.desk.invitation());
-                    let desk = grant.is_some_and(|(_, accepted)| accepted);
-                    let epoch = grant.map(|(e, _)| e.to_string()).unwrap_or_default();
                     let phase = status
                         .as_ref()
                         .and_then(|v| v["video"]["phase"].as_str())
@@ -448,16 +440,19 @@ mod runtime {
                     let mac_mode = status
                         .as_ref()
                         .is_some_and(|s| s["video"]["phase"] == "active");
-                    println!(
-                        "{}",
-                        serde_json::json!({"live_rtt":status.as_ref().and_then(|s|s["network"]["rtt_ms"].as_f64()),"live_metrics":current.as_ref().filter(|_|mac_mode).and_then(|s|s.video.receiver_stats()).map(|v|
+                    let mut report = serde_json::json!({"live_rtt":status.as_ref().and_then(|s|s["network"]["rtt_ms"].as_f64()),"live_metrics":current.as_ref().filter(|_|mac_mode).and_then(|s|s.video.receiver_stats()).map(|v|
                             serde_json::json!({"received":format!("{:.1}",v.received_fps_milli as f64 / 1000.),
                             "painted":format!("{:.1}",v.painted_fps_milli as f64 / 1000.),"details":
                             format!("接收畫面  {:.1} fps     提交呈現  {:.1} fps     解碼  {:.1} ms     {}×{}",
                             v.received_fps_milli as f64 / 1000., v.painted_fps_milli as f64 / 1000.,
                             v.decode_us as f64 / 1000., v.width, v.height)})),
-                            "update":status.as_ref().map(|s|s["update"].clone()),"layout":current.as_ref().and_then(|s|s.workspace_layout.lock().unwrap().clone()),"workspace_token":token,"mode_access":access,"can_request":can_request,"changing":changing,"input_active":status.as_ref().is_some_and(|s|s["input_active"]==true),"desk_epoch":epoch,"mac_mode":mac_mode,"dual":desk,"session":session,"receipt":receipt,"png":png,"transfer":paired && status.as_ref().is_some_and(|s|s["clipboard_active"]==true && s["peer_app_version"].as_str().is_some_and(|v|v.starts_with("0.14."))),"state":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode,clipboard_only).code(),"state_label":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode,clipboard_only).label(desk),"details":format!("可用位址：{}\nWindows 螢幕：{}\n{}",next.iter().map(ToString::to_string).collect::<Vec<_>>().join("、"),monitor_snapshot.iter().map(|m|format!("{} {}×{}，{}",m.name,m.width,m.height,m.connector.as_deref().unwrap_or("連接類型未確認"))).collect::<Vec<_>>().join("、"),if paired && reverse{"請在控制視窗按一下開始，Esc 暫停，關閉視窗結束。"}else if paired && text_only{"本次僅啟用剪貼簿模式，鍵鼠和畫面接收已停用。"}else if desk{"雙向鍵鼠已啟用。移到藍邊或點一下進入 Mac，Esc 結束。"}else if paired && access{"可從這裡切換顯示模式。雙向鍵鼠需要在 Mac 確認。"}else if paired{"請在主控端允許本次切換模式。"}else{"在主控端尋找本機，或使用上面的位址連線。"})})
-                    );
+                            "peer_fingerprint":status.as_ref().map(|s|s["peer_fingerprint"].clone()),"peer_display_name":status.as_ref().map(|s|s["peer_display_name"].clone()),"layout":current.as_ref().and_then(|s|s.workspace_layout.lock().unwrap().clone()),"workspace_token":token,"mode_access":access,"changing":changing,"input_active":status.as_ref().is_some_and(|s|s["input_active"]==true),"mac_mode":mac_mode,"session":session,"receipt":receipt,"png":png,"file_label":file_label,"file_progress":file_progress,"file_notice":files.notice,"transfer":paired && status.as_ref().is_some_and(|s|s["clipboard_active"]==true && s["peer_app_version"].as_str().is_some_and(sharescreen_session::clipboard::supports_attachments)),"state":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode).code(),"state_label":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode).label(),"details":format!("可用位址：{}\nWindows 螢幕：{}\n{}",next.iter().map(ToString::to_string).collect::<Vec<_>>().join("、"),monitor_snapshot.iter().map(|m|format!("{} {}×{}，{}",m.name,m.width,m.height,m.connector.as_deref().unwrap_or("連接類型未確認"))).collect::<Vec<_>>().join("、"),if paired && reverse{"請在控制視窗按一下開始，Esc 暫停，關閉視窗結束。"}else if paired && text_only{"本次僅啟用剪貼簿模式，鍵鼠和畫面接收已停用。"}else if paired && access{"可從這裡切換顯示模式。"}else if paired{"請在主控端允許本次切換模式。"}else{"在主控端尋找本機，或使用上面的位址連線。"})});
+                    if let (Some(report), Some(panel)) =
+                        (report.as_object_mut(), paste_panel.as_object())
+                    {
+                        report.extend(panel.clone());
+                    }
+                    println!("{report}");
                 }
             });
             let result = server.run_with_listeners(listeners, rx).await;
@@ -514,7 +509,7 @@ mod runtime {
         let command = args.first().map(String::as_str).unwrap_or("gui");
         match command {
             "gui" | "--background" => {sharescreen_windows::manager::run(dir,command=="--background")?;}
-            "serve-auto" => {auto_service(dir,args.iter().any(|v|v=="--supervised"),args.iter().any(|v|v=="--clipboard-only"),args.iter().any(|v|v=="--images")).await?;}
+            "serve-auto" => {auto_service(dir,args.iter().any(|v|v=="--supervised"),args.iter().any(|v|v=="--images")).await?;}
 
             "init" => {
                 if args.len()!=1 {return Err("usage: ShareScreenAgent init".into());}
@@ -532,6 +527,10 @@ mod runtime {
                 println!("Revoked: {}",TrustStore::open(&dir)?.revoke(&args[1])?);
             }
             "connections" => { println!("{}",serde_json::to_string_pretty(&sharescreen_windows::network::inventory(&[]))?); }
+            "probe-share" => {
+                let seconds=args.get(1).and_then(|v|v.parse().ok()).unwrap_or(5u64).clamp(1,60);
+                println!("{}",serde_json::to_string_pretty(&sharescreen_windows::controller::probe_share(seconds).map_err(std::io::Error::other)?)?);
+            }
             "displays" => { println!("{}",serde_json::to_string_pretty(&inventory().map_err(std::io::Error::other)?)?); }
             "serve" => {
                 if args.len()<2 || args.len()>9 {return Err("usage: ShareScreenAgent serve <local-IP:53001> [<other-local-IP:53001> ...]".into());}
@@ -576,6 +575,10 @@ async fn main() {
         }
         return;
     }
+    // The name paired computers show for this one; sent in Hello.
+    sharescreen_session::peer_names::set_local(
+        &std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".into()),
+    );
     if let Err(e) = runtime::run().await {
         let message = format!("ShareScreen：{e}");
         println!(
