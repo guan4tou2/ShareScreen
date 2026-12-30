@@ -87,13 +87,19 @@ struct PasteProgressView: View {
     private var status: PasteState.Status { app.paste.status }
     private var fraction: Double? {
         let p = app.paste.progress
-        let (done, total) =
-            status.phase == "receiving" ? (p.received, p.receive_total) : (p.sent, p.send_total)
+        let done: UInt32
+        let total: UInt32
+        switch status.phase {
+        case "receiving": (done, total) = (p.received, p.receive_total)
+        case "sending": (done, total) = (p.sent, p.send_total)
+        // The bytes are here and only the paste itself is left.
+        default: return 1
+        }
         return total == 0 ? nil : min(1, Double(done) / Double(total))
     }
     private var title: String {
         let count = max(status.names.count, 1)
-        let what = count == 1 ? "「\(status.names.first ?? "檔案")」" : "\(count) 個檔案"
+        let what = count == 1 ? "「\(status.names.first ?? "檔案")」" : " \(count) 個檔案"
         switch status.phase {
         case "receiving": return "正在從 Windows 取得\(what)"
         case "sending": return "正在把\(what)傳到 Windows"

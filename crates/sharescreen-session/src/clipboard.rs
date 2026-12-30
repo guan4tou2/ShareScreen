@@ -71,6 +71,8 @@ struct Incoming {
     file: bool,
     /// A file that cannot be kept (full queue, no temporary folder): chunks are read and dropped.
     skip: bool,
+    /// A file of the paste that was receiving when it started.
+    paste: bool,
 }
 
 /// Per-session clipboard state, the same on both ends.
@@ -510,6 +512,15 @@ impl Attachments {
         self.paste.clear();
         self.sending_paste.store(false, Ordering::SeqCst);
     }
+    /// A paste ended before its files arrived: the file arriving for it is dropped now, and
+    /// its remaining chunks are read and ignored.
+    pub(crate) fn drop_paste_file(&self) {
+        let mut state = self.incoming.lock().unwrap();
+        if state.paste && !state.skip {
+            state.skip = true;
+            self.file_in.lock().unwrap().take();
+        }
+    }
     pub fn offer(&self, wire: String) -> bool {
         if !valid_wire(&wire) {
             return false;
@@ -582,7 +593,8 @@ impl Attachments {
             self.sending_paste.store(true, Ordering::SeqCst);
             let transfer = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
             return match crate::files::chunks(&file, limit, transfer, self.progress.clone()) {
-                Ok(chunks) => Some(chunks),
+                // A cancelled paste stops in the middle of its file.
+                Ok(chunks) => Some(self.paste.until_stopped(chunks)),
                 Err(e) => {
                     self.sending_paste.store(false, Ordering::SeqCst);
                     self.paste.send_failed(e);
@@ -659,9 +671,8 @@ impl Attachments {
             file_in.take();
             if data.starts_with(crate::files::PREFIX.as_bytes()) {
                 state.file = true;
-                if !self.paste.receiving()
-                    && self.files.lock().unwrap().len() >= crate::files::QUEUE_LIMIT
-                {
+                state.paste = self.paste.receiving();
+                if !state.paste && self.files.lock().unwrap().len() >= crate::files::QUEUE_LIMIT {
                     state.skip = true;
                     self.note("待收檔案已滿，請先另存或略過");
                 } else {
@@ -713,6 +724,7 @@ impl Attachments {
             if !done {
                 return Ok(None);
             }
+            let of_paste = state.paste;
             *state = Incoming::default();
             let id = self.received_ids.fetch_add(1, Ordering::Relaxed) + 1;
             let received = file_in.take().ok_or("attachment closed")?.finish(id);
@@ -726,6 +738,11 @@ impl Attachments {
             };
             let file = match self.paste.receive(file) {
                 Ok(()) => return Ok(None),
+                Err(file) if of_paste => {
+                    // The rest of a paste that ended while this file arrived.
+                    file.discard();
+                    return Ok(None);
+                }
                 Err(file) => file,
             };
             let file = match backend {

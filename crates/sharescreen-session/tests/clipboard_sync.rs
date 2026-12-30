@@ -452,3 +452,58 @@ async fn a_paste_of_files_that_are_gone_fails() {
     stop.send(true).unwrap();
     let _ = task.await;
 }
+
+/// A paste cancelled while a file arrives: Windows stops sending, the half file never joins
+/// the save queue, and the next paste works. Each paste removes the files of the one before.
+#[tokio::test]
+async fn a_cancelled_paste_stops_its_file_and_leaves_nothing_to_save() {
+    use sharescreen_session::paste;
+    let agent = Arc::new(AgentClipboard::default());
+    let (session, stop, task) = connect("paste-cancel", false, false, Some(agent.clone())).await;
+    assert!(set_enabled(&session, true));
+    let dir = std::env::temp_dir().join(format!("ss-paste-cancel-{}", std::process::id()));
+    let big = sample(64 << 20, 7);
+    *agent.copied_files.lock().unwrap() = Some(vec![
+        copied(&dir, "one.bin", &big),
+        copied(&dir, "two.bin", &big),
+    ]);
+    let attachments = &session.clipboard.attachments;
+    eventually(|| attachments.paste.remote_files().is_some()).await;
+    paste::request(&session).unwrap();
+    let progress = || {
+        let p = attachments.progress.json();
+        (
+            p["received"].as_u64().unwrap(),
+            p["receive_total"].as_u64().unwrap(),
+        )
+    };
+    eventually_for(20, || progress().0 > 0).await;
+    paste::cancel(&session, "已取消");
+    let (at_cancel, total) = progress();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let (later, _) = progress();
+    assert_eq!(attachments.paste.status().phase, "failed");
+    assert!(attachments.files().is_empty(), "nothing waits to be saved");
+    assert!(
+        at_cancel == total || later < total,
+        "the file stops: {at_cancel} then {later} of {total} chunks"
+    );
+
+    let mut paths = Vec::new();
+    for name in ["a.txt", "b.txt"] {
+        let before = attachments.paste.remote_transfer();
+        *agent.copied_files.lock().unwrap() = Some(vec![copied(&dir, name, name.as_bytes())]);
+        eventually_for(10, || attachments.paste.remote_transfer() != before).await;
+        paste::request(&session).unwrap();
+        eventually_for(10, || attachments.paste.status().phase == "ready").await;
+        let path = std::path::PathBuf::from(&attachments.paste.status().paths[0]);
+        assert_eq!(std::fs::read(&path).unwrap(), name.as_bytes());
+        paths.push(path);
+    }
+    assert!(!paths[0].exists(), "the earlier paste's files are removed");
+    assert!(paths[1].exists());
+    assert!(attachments.files().is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+    stop.send(true).unwrap();
+    let _ = task.await;
+}

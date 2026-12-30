@@ -18,7 +18,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Mutex,
+        Arc, Mutex,
     },
 };
 
@@ -64,9 +64,28 @@ pub struct Paste {
     complete: AtomicBool,
     /// A file of an outgoing paste could not be read; the writer tells the peer.
     send_failure: Mutex<Option<(u64, String)>>,
+    /// Counts pastes that ended early; a file being sent stops when it changes.
+    stopped: Arc<AtomicU64>,
+    /// The folder of the files last put on the clipboard, removed by the next paste.
+    delivered: Mutex<Option<PathBuf>>,
 }
 
 impl Paste {
+    /// The chunks of a paste file, cut short when the paste ends early.
+    pub(crate) fn until_stopped(
+        &self,
+        chunks: Box<dyn Iterator<Item = ControlMsg> + Send>,
+    ) -> Box<dyn Iterator<Item = ControlMsg> + Send> {
+        let stopped = self.stopped.clone();
+        let now = stopped.load(Ordering::SeqCst);
+        Box::new(chunks.take_while(move |_| stopped.load(Ordering::SeqCst) == now))
+    }
+    /// Ends the files of a paste on their way: the one being sent stops, the one arriving is
+    /// dropped.
+    fn stop_files(&self, attachments: &crate::clipboard::Attachments) {
+        self.stopped.fetch_add(1, Ordering::SeqCst);
+        attachments.drop_paste_file();
+    }
     /// The next file to send for a paste, before any other attachment.
     pub(crate) fn take_outgoing(&self) -> Option<Outgoing> {
         self.outgoing.lock().unwrap().pop_front()
@@ -159,6 +178,7 @@ impl Paste {
         }
         self.outgoing.lock().unwrap().clear();
         self.sending.lock().unwrap().take();
+        self.stopped.fetch_add(1, Ordering::SeqCst);
         self.complete.store(false, Ordering::SeqCst);
         self.send_failure.lock().unwrap().take();
         *self.status.lock().unwrap() = Status {
@@ -379,6 +399,7 @@ pub fn cancel(inner: &SessionInner, reason: &str) {
     }
     paste.outgoing.lock().unwrap().clear();
     paste.sending.lock().unwrap().take();
+    paste.stop_files(&inner.clipboard.attachments);
     paste.fail(transfer, reason.into());
     if transfer != 0 && inner.peer_file_paste.load(Ordering::SeqCst) {
         let _ = inner.try_enqueue(ControlMsg::FilePasteFailed {
@@ -484,6 +505,7 @@ pub fn handle(inner: &SessionInner, agent: bool, msg: ControlMsg) -> Result<(), 
                 }
                 paste.outgoing.lock().unwrap().clear();
                 paste.sending.lock().unwrap().take();
+                paste.stop_files(&inner.clipboard.attachments);
                 paste.fail(transfer, reason.chars().take(200).collect());
             }
             Ok(())
@@ -514,6 +536,10 @@ pub fn after_accept(inner: &SessionInner, agent: bool) {
     }
     match result {
         Ok(()) => {
+            // Those files were pasted by now; these replace them on the clipboard.
+            if let Some(old) = paste.delivered.lock().unwrap().replace(done.dir.clone()) {
+                let _ = std::fs::remove_dir_all(old);
+            }
             status.phase = "ready";
             status.paths = done
                 .got
@@ -549,5 +575,73 @@ mod tests {
         assert_eq!(unique(&dir, "a.txt"), dir.join("a 2.txt"));
         assert_eq!(unique(&dir, "b"), dir.join("b"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn chunks_of(name: &str, bytes: &[u8]) -> Vec<ControlMsg> {
+        let dir = std::env::temp_dir().join(format!("ss-paste-chunks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let file = Outgoing {
+            path,
+            name: name.into(),
+        };
+        let progress = std::sync::Arc::default();
+        let chunks: Vec<_> = crate::files::chunks(&file, crate::files::LARGE_LIMIT, 1, progress)
+            .unwrap()
+            .collect();
+        let _ = std::fs::remove_dir_all(dir);
+        chunks
+    }
+    fn feed(a: &crate::clipboard::Attachments, chunk: ControlMsg) {
+        let ControlMsg::AttachmentChunk {
+            transfer,
+            index,
+            count,
+            data,
+        } = chunk
+        else {
+            panic!("not a chunk")
+        };
+        a.accept(transfer, index, count, data, None).unwrap();
+    }
+
+    #[test]
+    fn a_file_arriving_when_its_paste_ends_is_dropped() {
+        let bytes = vec![7u8; 300_000];
+        let chunks = chunks_of("x.bin", &bytes);
+        assert!(chunks.len() > 2);
+        let a = crate::clipboard::Attachments::default();
+        let expected = vec![PasteFile {
+            name: "x.bin".into(),
+            size: bytes.len() as u64,
+        }];
+        a.paste.begin_incoming(9, expected.clone()).unwrap();
+        let mut rest = chunks.clone().into_iter();
+        feed(&a, rest.next().unwrap());
+        // Cancelled here: the paste is gone and the file stops.
+        a.paste.incoming.lock().unwrap().take();
+        a.paste.stop_files(&a);
+        rest.for_each(|c| feed(&a, c));
+        assert!(a.files().is_empty(), "not the save queue");
+
+        // Without the early stop, the finished file is still not offered for saving.
+        a.paste.begin_incoming(10, expected).unwrap();
+        let mut rest = chunks.into_iter();
+        feed(&a, rest.next().unwrap());
+        a.paste.incoming.lock().unwrap().take();
+        rest.for_each(|c| feed(&a, c));
+        assert!(a.files().is_empty());
+    }
+
+    #[test]
+    fn a_file_being_sent_stops_when_its_paste_ends() {
+        let paste = Paste::default();
+        let a = crate::clipboard::Attachments::default();
+        let mut chunks =
+            paste.until_stopped(Box::new(chunks_of("y.bin", &[1u8; 300_000]).into_iter()));
+        assert!(chunks.next().is_some());
+        paste.stop_files(&a);
+        assert!(chunks.next().is_none());
     }
 }
