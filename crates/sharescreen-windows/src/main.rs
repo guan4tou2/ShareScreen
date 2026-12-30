@@ -151,6 +151,21 @@ mod runtime {
                         break;
                     }
                     if let Ok(request) = serde_json::from_str::<serde_json::Value>(&line) {
+                        if request["op"] == "paste_cancel" {
+                            // The paste window's 取消: only the paste it showed.
+                            if let Some(s) = control.lock().unwrap().upgrade() {
+                                let paste = &s.clipboard.attachments.paste;
+                                if request["transfer"].as_str()
+                                    == Some(&paste.status().transfer.to_string())
+                                {
+                                    sharescreen_session::paste::cancel(
+                                        &s,
+                                        sharescreen_session::paste::CANCELLED,
+                                    );
+                                }
+                            }
+                            continue;
+                        }
                         if request["op"] == "workspace" {
                             let active = control.lock().unwrap().upgrade();
                             if let (Some(s), Some(action @ (1 | 2))) =
@@ -361,6 +376,22 @@ mod runtime {
                         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
                     let files = mailbox.file_status();
                     let (session, receipt, png) = (files.session, files.receipt, files.images);
+                    let paste_panel = modes
+                        .lock()
+                        .unwrap()
+                        .upgrade()
+                        .map(|s| {
+                            sharescreen_windows::clipboard::paste_panel(
+                                &s.clipboard.attachments.paste.status(),
+                                &s.clipboard.attachments.progress,
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            sharescreen_windows::clipboard::paste_panel(
+                                &Default::default(),
+                                &Default::default(),
+                            )
+                        });
                     let file_progress = modes
                         .lock()
                         .unwrap()
@@ -409,16 +440,19 @@ mod runtime {
                     let mac_mode = status
                         .as_ref()
                         .is_some_and(|s| s["video"]["phase"] == "active");
-                    println!(
-                        "{}",
-                        serde_json::json!({"live_rtt":status.as_ref().and_then(|s|s["network"]["rtt_ms"].as_f64()),"live_metrics":current.as_ref().filter(|_|mac_mode).and_then(|s|s.video.receiver_stats()).map(|v|
+                    let mut report = serde_json::json!({"live_rtt":status.as_ref().and_then(|s|s["network"]["rtt_ms"].as_f64()),"live_metrics":current.as_ref().filter(|_|mac_mode).and_then(|s|s.video.receiver_stats()).map(|v|
                             serde_json::json!({"received":format!("{:.1}",v.received_fps_milli as f64 / 1000.),
                             "painted":format!("{:.1}",v.painted_fps_milli as f64 / 1000.),"details":
                             format!("接收畫面  {:.1} fps     提交呈現  {:.1} fps     解碼  {:.1} ms     {}×{}",
                             v.received_fps_milli as f64 / 1000., v.painted_fps_milli as f64 / 1000.,
                             v.decode_us as f64 / 1000., v.width, v.height)})),
-                            "peer_fingerprint":status.as_ref().map(|s|s["peer_fingerprint"].clone()),"peer_display_name":status.as_ref().map(|s|s["peer_display_name"].clone()),"layout":current.as_ref().and_then(|s|s.workspace_layout.lock().unwrap().clone()),"workspace_token":token,"mode_access":access,"changing":changing,"input_active":status.as_ref().is_some_and(|s|s["input_active"]==true),"mac_mode":mac_mode,"session":session,"receipt":receipt,"png":png,"file_label":file_label,"file_progress":file_progress,"file_notice":files.notice,"transfer":paired && status.as_ref().is_some_and(|s|s["clipboard_active"]==true && s["peer_app_version"].as_str().is_some_and(sharescreen_session::clipboard::supports_attachments)),"state":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode).code(),"state_label":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode).label(),"details":format!("可用位址：{}\nWindows 螢幕：{}\n{}",next.iter().map(ToString::to_string).collect::<Vec<_>>().join("、"),monitor_snapshot.iter().map(|m|format!("{} {}×{}，{}",m.name,m.width,m.height,m.connector.as_deref().unwrap_or("連接類型未確認"))).collect::<Vec<_>>().join("、"),if paired && reverse{"請在控制視窗按一下開始，Esc 暫停，關閉視窗結束。"}else if paired && text_only{"本次僅啟用剪貼簿模式，鍵鼠和畫面接收已停用。"}else if paired && access{"可從這裡切換顯示模式。"}else if paired{"請在主控端允許本次切換模式。"}else{"在主控端尋找本機，或使用上面的位址連線。"})})
-                    );
+                            "peer_fingerprint":status.as_ref().map(|s|s["peer_fingerprint"].clone()),"peer_display_name":status.as_ref().map(|s|s["peer_display_name"].clone()),"layout":current.as_ref().and_then(|s|s.workspace_layout.lock().unwrap().clone()),"workspace_token":token,"mode_access":access,"changing":changing,"input_active":status.as_ref().is_some_and(|s|s["input_active"]==true),"mac_mode":mac_mode,"session":session,"receipt":receipt,"png":png,"file_label":file_label,"file_progress":file_progress,"file_notice":files.notice,"transfer":paired && status.as_ref().is_some_and(|s|s["clipboard_active"]==true && s["peer_app_version"].as_str().is_some_and(sharescreen_session::clipboard::supports_attachments)),"state":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode).code(),"state_label":sharescreen_windows::state::State::live(paired,changing,reverse,text_only,mac_mode).label(),"details":format!("可用位址：{}\nWindows 螢幕：{}\n{}",next.iter().map(ToString::to_string).collect::<Vec<_>>().join("、"),monitor_snapshot.iter().map(|m|format!("{} {}×{}，{}",m.name,m.width,m.height,m.connector.as_deref().unwrap_or("連接類型未確認"))).collect::<Vec<_>>().join("、"),if paired && reverse{"請在控制視窗按一下開始，Esc 暫停，關閉視窗結束。"}else if paired && text_only{"本次僅啟用剪貼簿模式，鍵鼠和畫面接收已停用。"}else if paired && access{"可從這裡切換顯示模式。"}else if paired{"請在主控端允許本次切換模式。"}else{"在主控端尋找本機，或使用上面的位址連線。"})});
+                    if let (Some(report), Some(panel)) =
+                        (report.as_object_mut(), paste_panel.as_object())
+                    {
+                        report.extend(panel.clone());
+                    }
+                    println!("{report}");
                 }
             });
             let result = server.run_with_listeners(listeners, rx).await;

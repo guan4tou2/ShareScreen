@@ -513,8 +513,7 @@ pub fn progress_label(progress: &sharescreen_session::files::Progress) -> String
     .map(|p| format!("傳送中 {p}%"))
     .unwrap_or_default()
 }
-/// "已收到「a.pdf」（1.2 MB），還有 2 個待收" for the first received file.
-/// What a paste of files from the Mac is doing, for the manager and the status prompt.
+/// What a paste of files from the Mac is doing, for the manager's status line.
 pub fn paste_label(
     status: &sharescreen_session::paste::Status,
     progress: &sharescreen_session::files::Progress,
@@ -534,6 +533,8 @@ pub fn paste_label(
         }
         "ready" => format!("已貼上 {count} 個檔案"),
         "sending" => "正在傳送複製的檔案到 Mac".into(),
+        "delivered" => format!("已把 {count} 個檔案傳到 Mac"),
+        "cancelled" => "已取消貼上檔案".into(),
         "failed" => format!(
             "貼上檔案失敗：{}",
             status.error.as_deref().unwrap_or("未知原因")
@@ -541,6 +542,59 @@ pub fn paste_label(
         _ => String::new(),
     }
 }
+/// The floating paste window's content for the manager. An empty `paste_phase` hides it.
+/// The window shows while files move and after a failure, with 取消 or 關閉.
+pub fn paste_panel(
+    status: &sharescreen_session::paste::Status,
+    progress: &sharescreen_session::files::Progress,
+) -> serde_json::Value {
+    use std::sync::atomic::Ordering::Relaxed;
+    let count = status.names.len();
+    let what = match status.names.as_slice() {
+        [one] => format!("「{one}」"),
+        _ => format!(" {count} 個檔案"),
+    };
+    let which = if count > 1 {
+        format!("第 {} 個，共 {count} 個", (status.done + 1).min(count))
+    } else {
+        String::new()
+    };
+    let (done, total) = match status.phase {
+        "receiving" => (
+            progress.received.load(Relaxed),
+            progress.receive_total.load(Relaxed),
+        ),
+        "sending" => (
+            progress.sent.load(Relaxed),
+            progress.send_total.load(Relaxed),
+        ),
+        _ => (0, 0),
+    };
+    let (title, detail) = match status.phase {
+        "receiving" => (format!("正在從 Mac 取得{what}"), which),
+        "sending" => (format!("正在把{what}傳到 Mac"), which),
+        "failed" => (
+            "貼上失敗".to_string(),
+            status.error.clone().unwrap_or_else(|| "未知原因".into()),
+        ),
+        _ => {
+            return serde_json::json!({"paste_phase":"","paste_title":"","paste_detail":"","paste_fraction":"","paste_transfer":""})
+        }
+    };
+    let fraction = if total == 0 {
+        String::new()
+    } else {
+        format!("{:.3}", (done as f64 / total as f64).min(1.0))
+    };
+    serde_json::json!({
+        "paste_phase": status.phase,
+        "paste_title": title,
+        "paste_detail": detail,
+        "paste_fraction": fraction,
+        "paste_transfer": status.transfer.to_string(),
+    })
+}
+/// "已收到「a.pdf」（1.2 MB），還有 2 個待收" for the first received file.
 pub fn received_label(status: &FileStatus) -> String {
     if status.receipt == 0 {
         return String::new();
@@ -832,6 +886,54 @@ impl ClipboardBackend for WindowsClipboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_paste_window_shows_moving_files_and_failures_only() {
+        use sharescreen_session::{files::Progress, paste::Status};
+        use std::sync::atomic::Ordering::Relaxed;
+        let progress = Progress::default();
+        progress.received.store(5, Relaxed);
+        progress.receive_total.store(20, Relaxed);
+        let status = |phase, names: &[&str]| Status {
+            phase,
+            transfer: 7,
+            names: names.iter().map(|n| n.to_string()).collect(),
+            done: 1,
+            error: Some("磁碟已滿".into()),
+            ..Default::default()
+        };
+        let panel = paste_panel(&status("receiving", &["a.txt", "b.bin"]), &progress);
+        assert_eq!(panel["paste_title"], "正在從 Mac 取得 2 個檔案");
+        assert_eq!(panel["paste_detail"], "第 2 個，共 2 個");
+        assert_eq!(panel["paste_fraction"], "0.250");
+        assert_eq!(panel["paste_transfer"], "7");
+        let panel = paste_panel(&status("sending", &["報告.pdf"]), &Progress::default());
+        assert_eq!(panel["paste_title"], "正在把「報告.pdf」傳到 Mac");
+        assert_eq!(panel["paste_fraction"], "");
+        let panel = paste_panel(&status("failed", &["a"]), &progress);
+        assert_eq!(
+            (
+                panel["paste_title"].as_str(),
+                panel["paste_detail"].as_str()
+            ),
+            (Some("貼上失敗"), Some("磁碟已滿"))
+        );
+        for quiet in ["idle", "ready", "delivered", "cancelled"] {
+            assert_eq!(
+                paste_panel(&status(quiet, &["a"]), &progress)["paste_phase"],
+                "",
+                "{quiet}"
+            );
+        }
+        assert_eq!(
+            paste_label(&status("cancelled", &["a"]), &progress),
+            "已取消貼上檔案"
+        );
+        assert_eq!(
+            paste_label(&status("delivered", &["a"]), &progress),
+            "已把 1 個檔案傳到 Mac"
+        );
+    }
 
     #[test]
     fn busy_read_is_retried_without_reading_while_disabled() {

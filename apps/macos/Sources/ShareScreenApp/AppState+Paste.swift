@@ -61,6 +61,10 @@ extension AppState {
         case (_, "failed"):
             // The panel stays with the reason until it is closed.
             pendingPaste = nil
+        case (_, "cancelled"):
+            // Cancelled here or on Windows: nothing to explain.
+            pendingPaste = nil
+            pastePanel.close()
         default:
             break
         }

@@ -154,6 +154,7 @@ fn main() {
     println!("cargo:rerun-if-changed=native/manager_layout.hpp");
     println!("cargo:rerun-if-changed=native/manager_rpc.hpp");
     println!("cargo:rerun-if-changed=native/manager_theme.hpp");
+    println!("cargo:rerun-if-changed=native/paste_panel.hpp");
     println!("cargo:rerun-if-changed=native/status_hud.hpp");
     println!("cargo:rerun-if-changed=native/input_options.hpp");
     println!("cargo:rerun-if-changed=native/controller.cpp");

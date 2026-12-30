@@ -478,11 +478,11 @@ async fn a_cancelled_paste_stops_its_file_and_leaves_nothing_to_save() {
         )
     };
     eventually_for(20, || progress().0 > 0).await;
-    paste::cancel(&session, "已取消");
+    paste::cancel(&session, paste::CANCELLED);
     let (at_cancel, total) = progress();
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let (later, _) = progress();
-    assert_eq!(attachments.paste.status().phase, "failed");
+    assert_eq!(attachments.paste.status().phase, "cancelled");
     assert!(attachments.files().is_empty(), "nothing waits to be saved");
     assert!(
         at_cancel == total || later < total,

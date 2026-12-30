@@ -314,7 +314,9 @@ Windows 主控在 Mac 同意後以 GDI 擷取所選螢幕，前後重新核對�
 - Mac 複製、Windows 貼上：游標在 Windows 時，Mac 攔下送往 Windows 的 Ctrl+V，先推送檔案（`ClipboardFiles` 帶 `push`）。Windows 寫入 CF_HDROP 與 Preferred DropEffect（複製）後回 `FilePasteReady`，Mac 這時才把 Ctrl+V 送出。
 - 取消、對方回 `FilePasteFailed`、停止控制或斷線時不送貼上鍵。傳送端在檔案中途停下，接收端丟掉傳到一半的檔案。
 - 每次貼上完成，刪除上一次貼上的暫存資料夾；最後一次的保留到下次貼上，因為剪貼簿還指向它；程式結束後留下的暫存資料夾，在之後第一次收檔時，超過一天的就清除。
-- Windows 本機鍵盤貼上（Windows 主控時）尚未提供。
+- Windows 管理視窗依 agent 狀態輸出裡的 `paste_phase`、`paste_title`、`paste_detail`、`paste_fraction`、`paste_transfer` 顯示 `paste_panel.hpp`：主螢幕工作區右下角、置頂、`WS_EX_NOACTIVATE` 且 `MA_NOACTIVATE`，貼上目標不會失去鍵盤。「取消」經 `paste_cancel`（附 transfer，`manager.rs` 先核對最新狀態）送到 agent；失敗時改為「關閉」，只隱藏這次的失敗。
+- 取消在 `FilePasteFailed` 帶 `paste::CANCELLED` 為原因，兩端都顯示為 `cancelled`，不顯示為失敗。Windows 依 Mac 要求送出的檔案在最後一個送出後轉為 `delivered`；Mac 推送的檔案等 `FilePasteReady`。
+- Windows 本機鍵盤貼上（Windows 主控時）與選單或右鍵貼上尚未提供；選單貼上需要先把檔案放上剪貼簿，與「貼上時才傳送」衝突（2026-12-30 決定先不做）。
 
 ## 狀態提示與落點漣漪（0.15）
 

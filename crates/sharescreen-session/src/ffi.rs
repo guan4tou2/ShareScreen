@@ -1182,7 +1182,7 @@ pub unsafe extern "C" fn ss_paste_cancel(handle: *mut SessionInner) {
         || (),
         || {
             if !handle.is_null() {
-                crate::paste::cancel(&inner_of(handle), "已取消貼上");
+                crate::paste::cancel(&inner_of(handle), crate::paste::CANCELLED);
             }
         },
     )

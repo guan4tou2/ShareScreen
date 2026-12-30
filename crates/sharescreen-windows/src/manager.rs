@@ -354,6 +354,28 @@ fn action(value: Value) -> Result<Value, String> {
                 .map_err(|_| "無法送出要求")?;
             Ok(json!({"message":"已要求切換，請查看上方連線狀態。"}))
         }
+        "paste_cancel" => {
+            let transfer = text("transfer")?;
+            let worker = state.worker.lock().map_err(|_| "無法確認共享狀態")?;
+            let mut child = worker
+                .as_ref()
+                .ok_or("請先開始共享")?
+                .process
+                .lock()
+                .map_err(|_| "無法取得共享程序")?;
+            let status = state.report.lock().map_err(|_| "無法確認連線")?;
+            if transfer.is_empty()
+                || status.0["paste_transfer"] != transfer
+                || status.1.elapsed() > Duration::from_secs(5)
+            {
+                return Err("貼上已結束".into());
+            }
+            drop(status);
+            let command = json!({"op":"paste_cancel","transfer":transfer});
+            writeln!(child.stdin.as_mut().ok_or("未開始共享")?, "{command}")
+                .map_err(|_| "無法送出要求")?;
+            Ok(json!({"message":"已取消貼上檔案"}))
+        }
         "file_send" | "file_save" | "file_skip" => {
             let worker = state.worker.lock().map_err(|_| "無法確認共享狀態")?;
             let mut child = worker

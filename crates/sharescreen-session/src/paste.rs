@@ -26,11 +26,13 @@ use std::{
 pub const MAX_FILES: usize = 32;
 /// Most bytes of names in one announcement, inside one control frame.
 const NAME_BYTES: usize = 8 * 1024;
+/// The reason a person's cancel sends in `FilePasteFailed`; either end shows it as `cancelled`.
+pub const CANCELLED: &str = "已取消貼上";
 
 /// What a paste is doing, for the interface.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Status {
-    /// `idle`, `receiving`, `ready`, `sending`, `delivered` or `failed`.
+    /// `idle`, `receiving`, `ready`, `sending`, `delivered`, `failed` or `cancelled`.
     pub phase: &'static str,
     pub transfer: u64,
     /// Files of this paste, and how many have arrived or left.
@@ -58,6 +60,9 @@ pub struct Paste {
     outgoing: Mutex<VecDeque<Outgoing>>,
     /// The transfer whose files are being sent, for counting.
     sending: Mutex<Option<(u64, usize)>>,
+    /// The files being sent were pushed, and the peer's `FilePasteReady` ends the paste; files
+    /// it asked for end the paste when the last one leaves.
+    awaits_ready: AtomicBool,
     status: Mutex<Status>,
     seq: AtomicU64,
     /// Every expected file arrived; [`after_accept`] finishes the paste.
@@ -117,6 +122,9 @@ impl Paste {
         }
         if *left == 0 {
             *sending = None;
+            if status.phase == "sending" && !self.awaits_ready.load(Ordering::SeqCst) {
+                status.phase = "delivered";
+            }
         }
     }
     pub(crate) fn receiving(&self) -> bool {
@@ -163,8 +171,12 @@ impl Paste {
     }
     fn fail(&self, transfer: u64, reason: String) {
         let mut status = self.status.lock().unwrap();
-        if status.transfer == transfer && status.phase != "failed" {
-            status.phase = "failed";
+        if status.transfer == transfer && !matches!(status.phase, "failed" | "cancelled") {
+            status.phase = if reason == CANCELLED {
+                "cancelled"
+            } else {
+                "failed"
+            };
             status.error = Some(reason);
         }
     }
@@ -366,7 +378,7 @@ pub fn push(inner: &SessionInner) -> Result<u64, String> {
         .clone()
         .ok_or("剪貼簿沒有檔案")?;
     let list = checked(inner, &files)?;
-    start_sending(paste, transfer, files);
+    start_sending(paste, transfer, files, true);
     inner
         .try_enqueue(ControlMsg::ClipboardFiles {
             transfer,
@@ -377,7 +389,8 @@ pub fn push(inner: &SessionInner) -> Result<u64, String> {
     Ok(transfer)
 }
 
-fn start_sending(paste: &Paste, transfer: u64, files: Vec<Outgoing>) {
+fn start_sending(paste: &Paste, transfer: u64, files: Vec<Outgoing>, pushed: bool) {
+    paste.awaits_ready.store(pushed, Ordering::SeqCst);
     *paste.status.lock().unwrap() = Status {
         phase: "sending",
         transfer,
@@ -479,7 +492,7 @@ pub fn handle(inner: &SessionInner, agent: bool, msg: ControlMsg) -> Result<(), 
                 .map(|(_, f)| f);
             match files {
                 Some(files) => {
-                    start_sending(paste, transfer, files);
+                    start_sending(paste, transfer, files, false);
                     Ok(())
                 }
                 None => inner
@@ -632,6 +645,27 @@ mod tests {
         a.paste.incoming.lock().unwrap().take();
         rest.for_each(|c| feed(&a, c));
         assert!(a.files().is_empty());
+    }
+
+    #[test]
+    fn files_asked_for_end_when_the_last_leaves_and_pushed_ones_wait_for_ready() {
+        let paste = Paste::default();
+        let file = Outgoing {
+            path: "/nowhere".into(),
+            name: "a".into(),
+        };
+        start_sending(&paste, 3, vec![file.clone(), file.clone()], false);
+        paste.sent_one();
+        assert_eq!(paste.status().phase, "sending");
+        paste.sent_one();
+        assert_eq!(paste.status().phase, "delivered");
+        start_sending(&paste, 4, vec![file], true);
+        paste.sent_one();
+        assert_eq!(
+            paste.status().phase,
+            "sending",
+            "FilePasteReady ends a push"
+        );
     }
 
     #[test]

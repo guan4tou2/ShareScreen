@@ -29,6 +29,7 @@ namespace Gdiplus{using std::min;using std::max;}
 #include "manager_layout.hpp"
 #include "manager_rpc.hpp"
 #include "status_hud.hpp"
+#include "paste_panel.hpp"
 #include "manager_theme.hpp"
 #include <memory>
 using sharescreen::rpc::Action;using sharescreen::rpc::Free;
@@ -662,6 +663,28 @@ static void enable_visual_styles(){
 }
 static NOTIFYICONDATAW tray={};
 static std::string transfer_token,workspace_token;
+// The paste window's transfer, and a failed one the person closed.
+static std::string paste_transfer,paste_closed;static bool paste_failed=false;
+static COLORREF mix(COLORREF a,COLORREF b,double t){return RGB(int(GetRValue(a)+(GetRValue(b)-GetRValue(a))*t),int(GetGValue(a)+(GetGValue(b)-GetGValue(a))*t),int(GetBValue(a)+(GetBValue(b)-GetBValue(a))*t));}
+// 取消 stops the paste on both computers; 關閉 only hides a failure.
+static void pasteButton(){
+    if(paste_failed)paste_closed=paste_transfer;
+    else if(!paste_transfer.empty())result(call("{\"op\":\"paste_cancel\",\"transfer\":"+quote(paste_transfer)+"}"));
+    sharescreen::pastepanel::hide();
+}
+static void showPaste(const std::string& status){
+    auto phase=field(status,"paste_phase");
+    paste_transfer=field(status,"paste_transfer");paste_failed=phase=="failed";
+    if(phase.empty()||(paste_failed&&paste_transfer==paste_closed)){sharescreen::pastepanel::hide();return;}
+    sharescreen::pastepanel::Model model;
+    model.title=wide(field(status,"paste_title"));model.detail=wide(field(status,"paste_detail"));model.failed=paste_failed;
+    auto fraction=field(status,"paste_fraction");model.fraction=fraction.empty()?-1:atof(fraction.c_str());
+    sharescreen::pastepanel::Look look;
+    look.body=font;look.head=head;look.fill=panelColor;look.ink=inkColor;look.muted=mutedColor;look.accent=accentColor;
+    look.track=systemContrast?GetSysColor(COLOR_BTNFACE):mix(panelColor,inkColor,0.16);
+    look.line=systemContrast?GetSysColor(COLOR_WINDOWTEXT):mix(panelColor,inkColor,0.3);
+    sharescreen::pastepanel::show(model,look,dpi,pasteButton);
+}
 // The latest file problem, kept on screen while a received file waits.
 static std::string last_file_notice;
 // Read-only view of the arrangement the controller set; editing happens on the controller.
@@ -754,6 +777,7 @@ static void refresh(bool explicitReport=false){retime();auto status=call("{\"op\
         else set(transfer_state,!progress.empty()?progress:received?(last_file_notice.empty()?label:label+"："+last_file_notice):last_file_notice);
         if(!received&&progress.empty())last_file_notice.clear();
     }
+    showPaste(status);
     workspace_token=field(status,"workspace_token");
     bool live=sharing&&!stopping&&!workspace_token.empty();
     // Idle standby is not a session: the form for controlling another computer stays usable.
@@ -1419,7 +1443,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         return 0;
     }
     if(msg==WM_GETMINMAXINFO){auto info=(MINMAXINFO*)lp;info->ptMinTrackSize=setup?POINT{S(700),S(420)}:POINT{S(776+SIDE),S(800)};return 0;}
-    if(msg==WM_DESTROY){sharescreen::hud::destroy();noticeWindow=nullptr;if(canvasBrush)DeleteObject(canvasBrush);if(panelBrush)DeleteObject(panelBrush);if(sideBrush)DeleteObject(sideBrush);canvasBrush=panelBrush=sideBrush=nullptr;if(accProps){accProps->Release();accProps=nullptr;}KillTimer(h,1);if(!setup)Shell_NotifyIconW(NIM_DELETE,&tray);if(font)DeleteObject(font);if(head)DeleteObject(head);if(big)DeleteObject(big);if(title)DeleteObject(title);PostQuitMessage(0);return 0;}
+    if(msg==WM_DESTROY){sharescreen::hud::destroy();sharescreen::pastepanel::destroy();noticeWindow=nullptr;if(canvasBrush)DeleteObject(canvasBrush);if(panelBrush)DeleteObject(panelBrush);if(sideBrush)DeleteObject(sideBrush);canvasBrush=panelBrush=sideBrush=nullptr;if(accProps){accProps->Release();accProps=nullptr;}KillTimer(h,1);if(!setup)Shell_NotifyIconW(NIM_DELETE,&tray);if(font)DeleteObject(font);if(head)DeleteObject(head);if(big)DeleteObject(big);if(title)DeleteObject(title);PostQuitMessage(0);return 0;}
     return DefWindowProcW(h,msg,wp,lp);
 }
 extern "C" int ss_manager_show(Action a,Free f,int is_setup,int hidden){rpc.action=a;rpc.release=f;setup=is_setup!=0;quiet=hidden!=0;diag=false;tray_hint=false;op_active=false;pairing_open=false;state_colour=inkColor;announced_request.clear();tray_state.clear();tray={};enable_visual_styles();placements.clear();quick_controls.clear();peer_fps.clear();last_trusted.clear();const wchar_t* cls=setup?L"ShareScreenSetup":L"ShareScreenManager";if(HWND old=FindWindowW(cls,nullptr)){ShowWindow(old,SW_RESTORE);SetForegroundWindow(old);return 0;}WNDCLASSW c={};c.lpfnWndProc=proc;c.hInstance=GetModuleHandleW(nullptr);c.lpszClassName=cls;c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hIcon=app_icon(SM_CXICON,SM_CYICON);c.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);RegisterClassW(&c);
