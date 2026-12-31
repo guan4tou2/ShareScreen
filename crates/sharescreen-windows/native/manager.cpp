@@ -308,6 +308,34 @@ static void drawIcon(HDC dc,const wchar_t* glyph,int cx,int cy,int size,COLORREF
     SelectObject(dc,old);DeleteObject(f);
 }
 static bool inHomeCard(HWND c);
+static bool isSwitch(int id){return id==4||id==98||(id>=50&&id<=52);}
+static void drawSwitch(const NMCUSTOMDRAW& draw){
+    HWND c=draw.hdr.hwndFrom;HDC dc=draw.hdc;RECT r=draw.rc;
+    const bool on=SendMessageW(c,BM_GETCHECK,0,0)==BST_CHECKED,enabled=IsWindowEnabled(c);
+    const bool hot=enabled&&(draw.uItemState&CDIS_HOT),focused=draw.uItemState&CDIS_FOCUS;
+    FillRect(dc,&r,panelBrush);
+    SetBkMode(dc,TRANSPARENT);auto oldFont=SelectObject(dc,(HFONT)SendMessageW(c,WM_GETFONT,0,0));
+    SetTextColor(dc,enabled?inkColor:mutedColor);
+    auto label=text(c);RECT textBox=r;SIZE size{};
+    GetTextExtentPoint32W(dc,label.c_str(),int(label.size()),&size);
+    DrawTextW(dc,label.c_str(),-1,&textBox,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+    SelectObject(dc,oldFont);
+    const int w=S(36),h=S(20),x=std::min<int>(r.left+size.cx+S(10),r.right-w-S(3)),y=(r.top+r.bottom-h)/2;
+    Gdiplus::Graphics g(dc);g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    const COLORREF track=!enabled?wellColor:on?(hot?accentHoverColor:accentColor):lineColor;
+    const COLORREF edge=!enabled?lineColor:on?track:(hot?accentInkColor:lineColor);
+    Gdiplus::GraphicsPath path;const float d=float(h);
+    path.AddArc(float(x),float(y),d,d,90,180);path.AddArc(float(x+w-h),float(y),d,d,270,180);path.CloseFigure();
+    Gdiplus::SolidBrush fill(gp(track));g.FillPath(&fill,&path);
+    Gdiplus::Pen pen(gp(edge),float(S(1)));g.DrawPath(&pen,&path);
+    const float knob=float(h-S(4)),kx=float(on?x+w-h+S(2):x+S(2));
+    Gdiplus::SolidBrush ball(gp(enabled?(on?RGB(255,255,255):inkColor):mutedColor));g.FillEllipse(&ball,kx,float(y+S(2)),knob,knob);
+    if(focused){
+        Gdiplus::GraphicsPath ring;const float e=float(S(3)),rd=d+2*e;
+        ring.AddArc(x-e,y-e,rd,rd,90,180);ring.AddArc(x+w-h-e,y-e,rd,rd,270,180);ring.CloseFigure();
+        Gdiplus::Pen focus(gp(focusColor),float(S(2)));g.DrawPath(&focus,&ring);
+    }
+}
 static bool isEdit(HWND c){wchar_t cls[8]{};return c&&GetClassNameW(c,cls,8)&&!lstrcmpiW(cls,L"Edit");}
 // The 2 px keyboard focus outline in focusRing, inside the control so it is never clipped.
 static void drawFocusRing(HDC dc,RECT r,int radius,bool high){
@@ -506,9 +534,9 @@ static bool settingsSlot(HWND c,int& x,int& y,int& w,int& h){
     const int id=GetDlgCtrlID(c);
     auto at=[&](int top,int nx,int nw,int nh){y=top;if(nx>=0)x=nx;if(nw>=0)w=nw;if(nh>=0)h=nh;return true;};
     if(c==sectionTitle)return at(SET_GENERAL+17,72,650,24);
-    if(c==startup)return at(SET_GENERAL+56,36,460,26);
+    if(c==startup)return at(SET_GENERAL+92,36,460,26);
     if(c==check_update)return at(SET_ABOUT+50,540,175,34);
-    if(c==status_hud)return at(SET_GENERAL+92,36,460,26);
+    if(c==status_hud)return at(SET_GENERAL+56,36,460,26);
     if(c==sectionNote)return at(SET_GENERAL+122,36,680,24);
     if(c==sectionInput)return at(SET_INPUT+17,72,650,24);
     if(id>=76&&id<=79)return at(SET_INPUT+47,-1,-1,29);
@@ -945,7 +973,7 @@ static void refresh(bool explicitReport=false){retime();auto status=call("{\"op\
     }
     for(auto c:roles)EnableWindow(c,!active&&!pairing_open);
     set(home_help,videoAllowed?"分享畫面：選擇一台螢幕並確認分享":standby_on?"待機中：已配對的電腦可直接連入":hasPeers?"待機已停止：按「恢復待機」讓已配對的電腦連入":"開始使用：首次使用才需要配對碼");
-    set(screen_hint,live?"顯示模式：切換外接螢幕的桌面來源":(videoAllowed?"分享畫面：選擇要傳送的本機桌面":"螢幕排列：連線到裝置後即可調整螢幕"));
+    set(screen_hint,live?"顯示模式：切換外接螢幕的桌面來源":(videoAllowed?"分享畫面：選擇要傳送的本機桌面":WorkspaceUI::utf8::screensEmptyTitle));
     EnableWindow(home_pair,!active&&!pairing_open);
     bool changing=flag(status,"changing");
     bool allowed=live&&!changing&&flag(status,"mode_access");
@@ -1353,8 +1381,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         control(L"STATIC",L"螢幕排列預覽",37,20,220,218,44,0,SS_OWNERDRAW|SS_NOPREFIX);
         control(L"BUTTON",L"分享本機畫面…",38,248,220,252,32,0,WS_TABSTOP|BS_OWNERDRAW);
         control(L"BUTTON",L"設定延伸桌面…",39,510,220,230,32,0,WS_TABSTOP);
-        screens_empty=control(L"STATIC",L"連線後可以拖曳排列兩台電腦的螢幕，游標會從相鄰的邊緣跨到對方。先到首頁連線到已配對的裝置。",0,36,186,680,44,0,SS_NOPREFIX);
-        control(L"BUTTON",L"到首頁連線",57,36,240,180,32,0,WS_TABSTOP);
+        screens_empty=control(L"STATIC",WorkspaceUI::screensEmptyBody,0,36,186,680,44,0,SS_NOPREFIX);
+        control(L"BUTTON",WorkspaceUI::goHomeConnect,57,36,240,180,32,0,WS_TABSTOP);
         screen_info=control(L"EDIT",L"",0,20,220,720,190,0,ES_READONLY|ES_MULTILINE|WS_VSCROLL|WS_TABSTOP);
         clipboard_note=control(L"STATIC",L"主控端開啟共用剪貼簿後，文字與 PNG 圖片（最多 4 MiB）都會同步。",0,20,390,720,26,0,SS_NOPREFIX);
         check_update=control(L"BUTTON",WorkspaceUI::checkUpdates,33,565,170,175,34,0,WS_TABSTOP);
@@ -1423,6 +1451,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         hint_label=control(L"STATIC",L"關閉視窗會縮小到通知區，共享不會中斷。",0,20,0,720,20,52,SS_NOPREFIX);
         startup=control(L"BUTTON",WorkspaceUI::loginLaunch,4,20,0,304,26,16,BS_AUTOCHECKBOX|WS_TABSTOP);
         status_hud=control(L"BUTTON",WorkspaceUI::statusHints,98,36,0,460,26,0,BS_AUTOCHECKBOX|WS_TABSTOP);
+        // Tab order follows the Mac: 狀態提示, then 登入後自動開啟.
+        SetWindowPos(startup,status_hud,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
         SendMessageW(status_hud,BM_SETCHECK,sharescreen::hud::enabled()?BST_CHECKED:BST_UNCHECKED,0);
         // Files move by copy and paste (0.15). Save and skip appear only for a file that an
         // older Mac sent with its send button.
@@ -1590,6 +1620,15 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         if(setup){if(op_active){set(notice,"動作仍在執行，無法關閉；請等待完成或失敗訊息。");return 0;}DestroyWindow(h);return 0;}
         if(!tray_hint){tray_hint=true;tray.uFlags|=NIF_INFO;wcscpy_s(tray.szInfo,L"ShareScreen 已縮小到通知區，共享與配對持續運作。要完全離開，請選「結束 ShareScreen」。");wcscpy_s(tray.szInfoTitle,L"ShareScreen");tray.dwInfoFlags=NIIF_INFO;Shell_NotifyIconW(NIM_MODIFY,&tray);}
         ShowWindow(h,SW_HIDE);return 0;
+    }
+    // Settings check boxes draw as the Mac's switches: the label, then a track that is accent
+    // when on and the line colour when off, with a round knob. Windows keeps the check state,
+    // the keyboard handling and the check box role for screen readers.
+    if(!setup&&!systemContrast&&msg==WM_NOTIFY&&lp&&isSwitch(int(wp))){
+        auto draw=reinterpret_cast<NMCUSTOMDRAW*>(lp);
+        if(draw->hdr.code==NM_CUSTOMDRAW&&draw->dwDrawStage==CDDS_PREPAINT){
+            drawSwitch(*draw);return CDRF_SKIPDEFAULT;
+        }
     }
     if(!setup&&!systemContrast&&msg==WM_NOTIFY&&lp&&(wp==80||wp==81)){
         auto draw=reinterpret_cast<NMCUSTOMDRAW*>(lp);

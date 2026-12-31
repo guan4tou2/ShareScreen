@@ -30,6 +30,10 @@ items.update(showCode="顯示配對碼", enterCode="輸入對方的配對碼", r
 items.update(workspaceTitle="ShareScreen 工作區", sixDigitCode="六位配對碼", peerAddress="對方 IPv4 位址", manualAddress="找不到電腦？手動輸入對方位址", pairedDevices="已配對裝置", pairAnother="配對其他裝置", checkUpdates="檢查更新", quitApp="結束 ShareScreen", arrangeTitle="螢幕排列", adjustArrangement="調整排列", chooseFile="選擇檔案", phaseDisconnected="已中斷", phaseSwitching="切換中", phasePairing="配對中", phaseConnected="已連線", phaseControlling="控制中", phaseConnecting="連線中", phaseWaiting="等待連線", phaseUnpaired="未配對", notConnectedToDevice="尚未連線到裝置", readyToControl="已連線，可以開始控制", connectingDevice="正在連線到裝置", switchingMode="正在切換顯示模式", macModeActive="延伸桌面使用中", metricsWaiting="等待接收端回報目前的延伸畫面。", metricsIdle="開啟延伸桌面後即可量測畫面。", allowPeerModes="允許對方切換顯示模式")
 # The same switches in both Settings pages (docs/UI_GUIDELINES.md 3).
 items.update(loginLaunch="登入後自動開啟 ShareScreen", statusHints="狀態提示", statusHintsHint="在螢幕上方短暫顯示狀態")
+# The Screens page before a connection, the same card on both platforms.
+items.update(screensEmptyTitle="螢幕排列：連線到裝置後即可調整螢幕",
+             screensEmptyBody="連線後可以拖曳排列兩台電腦的螢幕，游標會從相鄰的邊緣跨到對方。先到首頁連線到已配對的裝置。",
+             goHomeConnect="到首頁連線")
 # Connection diagram on Home: the same words on the line between the two computers.
 items.update(thisComputer="這台電腦", noDevice="尚未選擇裝置", noDeviceHint="在下方選擇",
              linkNone="未連線", linkNoneHint="選擇裝置後開始配對", linkIdleHint="按「連線到裝置」",

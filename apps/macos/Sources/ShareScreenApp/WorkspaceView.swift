@@ -34,7 +34,15 @@ struct WorkspaceView: View {
                             }.padding(20)
                         }
                     case .displays:
-                        ScrollView { ArrangementEditor(app: app).padding(20) }
+                        ScrollView {
+                            Group {
+                                if app.connectionState == .connected || app.controlling {
+                                    ArrangementEditor(app: app)
+                                } else {
+                                    ScreensEmptyCard { tab = .workspace }
+                                }
+                            }.padding(20)
+                        }
                     case .settings:
                         ScrollViewReader { proxy in
                             ScrollView {
@@ -259,6 +267,20 @@ extension WorkspacePresentation.Tone {
         }
     }
     var color: Color { workspace.ink }
+}
+
+/// The Screens page before a connection: the same card as Windows, since an arrangement only
+/// takes effect once both computers are connected.
+struct ScreensEmptyCard: View {
+    let goHome: () -> Void
+    var body: some View {
+        DashboardCard {
+            Text(WorkspaceUI.screensEmptyTitle).font(.system(size: WorkspaceUI.fontBody, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+            Hint(WorkspaceUI.screensEmptyBody)
+            Button(WorkspaceUI.goHomeConnect, action: goHome)
+        }
+    }
 }
 
 struct DashboardCard<Content: View>: View {

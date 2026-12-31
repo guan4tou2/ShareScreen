@@ -58,7 +58,7 @@
 1. 排列畫布：拖曳螢幕方塊、自動貼齊、縮放。
 2. 點選螢幕後的資訊（名稱、尺寸、延伸設定）。
 3. 套用、取消、還原預設、重新偵測。
-4. 未連線時，對方螢幕標成示範。
+4. 未連線時，兩端都只顯示同一張說明卡片（`screensEmptyTitle`、`screensEmptyBody`）與「到首頁連線」，不顯示排列畫布；Windows 另有「設定延伸桌面…」。
 
 ### 設定
 
@@ -73,7 +73,7 @@
 | 共用剪貼簿開關 | Mac | 由 Mac 主控端決定；Windows 只說明現況 |
 | 頁尾「結束 ShareScreen」 | Windows | Mac 從選單列結束 |
 
-兩端都有的開關要用 `workspace_ui.py` 的同一個名稱，例如 `loginLaunch`「登入後自動開啟 ShareScreen」與 `statusHints`「狀態提示」。
+兩端的開關外觀相同：文字在左，緊接著開關，開啟時是 `accent` 軌道，關閉時是 `line` 軌道。Windows 以自繪的勾選框呈現，系統仍把它當勾選框朗讀。兩端都有的開關要用 `workspace_ui.py` 的同一個名稱，例如 `loginLaunch`「登入後自動開啟 ShareScreen」與 `statusHints`「狀態提示」。
 
 ## 4. 視覺規則
 
