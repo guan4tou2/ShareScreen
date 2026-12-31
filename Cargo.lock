@@ -693,7 +693,7 @@ dependencies = [
 
 [[package]]
 name = "sharescreen-core"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -702,7 +702,7 @@ dependencies = [
 
 [[package]]
 name = "sharescreen-macos"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "serde_json",
  "sharescreen-core",
@@ -711,7 +711,7 @@ dependencies = [
 
 [[package]]
 name = "sharescreen-protocol"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -721,7 +721,7 @@ dependencies = [
 
 [[package]]
 name = "sharescreen-session"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "base64 0.22.1",
  "cc",
@@ -746,7 +746,7 @@ dependencies = [
 
 [[package]]
 name = "sharescreen-sim"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -756,7 +756,7 @@ dependencies = [
 
 [[package]]
 name = "sharescreen-windows"
-version = "0.15.0"
+version = "0.15.1"
 dependencies = [
  "base64 0.22.1",
  "cc",
