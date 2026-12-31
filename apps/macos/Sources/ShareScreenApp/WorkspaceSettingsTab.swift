@@ -35,7 +35,7 @@ struct SettingsTab: View {
                 Hint(
                     app.connectionState == .connected && !app.clipboardSupported
                         ? "目前的接收端版本不支援共用剪貼簿，請更新對方的 ShareScreen。"
-                        : "連線期間，在一台電腦複製的文字或 PNG 圖片，可以在另一台貼上。文字上限 256 KiB，圖片 4 MiB；密碼管理工具標記為機密的內容不會傳送。"
+                        : "連線期間，在一台電腦複製的文字或 PNG 圖片，可以在另一台貼上。文字上限 256 KiB，圖片 4 MiB；密碼管理工具標記為機密的內容不會傳送。複製檔案後，到另一台按 ⌘V 或 Ctrl+V 貼上時才傳送。"
                 )
             }
             permissionsCard
