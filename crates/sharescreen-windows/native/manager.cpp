@@ -247,6 +247,37 @@ static bool manual=false;
 static int sidebarTab(int at){return at==2?40:at==4?43:40+at;}
 static int sidebarSlot(int id){return id==43?2:id-40;}
 static bool sidebarVisible(int id){return id==40||id==41||id==43;}
+static Gdiplus::Color gp(COLORREF c,BYTE alpha=255){return Gdiplus::Color(alpha,GetRValue(c),GetGValue(c),GetBValue(c));}
+// Phosphor-style outline glyphs, in the hand-drawn style of the hero icons: centred at (cx,cy)
+// inside a box of edge `size`, stroked with rounded caps. Used by the sidebar tabs and the
+// sidebar footer so the chrome carries icons like the Mac's.
+enum class Glyph { House, Monitor, Gear };
+static void drawGlyph(Gdiplus::Graphics& g, Glyph kind, float cx, float cy, float size, COLORREF color){
+    Gdiplus::Pen pen(gp(color), std::max(1.2f, size/11.0f));
+    pen.SetStartCap(Gdiplus::LineCapRound); pen.SetEndCap(Gdiplus::LineCapRound); pen.SetLineJoin(Gdiplus::LineJoinRound);
+    const float h=size/2.0f;
+    switch(kind){
+        case Glyph::House:{
+            Gdiplus::PointF roof[3]={{cx-h,cy-size*0.10f},{cx,cy-h},{cx+h,cy-size*0.10f}};
+            g.DrawLines(&pen,roof,3);
+            g.DrawRectangle(&pen,Gdiplus::RectF(cx-h*0.72f,cy-size*0.10f,size*0.72f,h+size*0.10f));
+            break;
+        }
+        case Glyph::Monitor:{
+            g.DrawRectangle(&pen,Gdiplus::RectF(cx-h,cy-h,size,size*0.60f));
+            g.DrawLine(&pen,cx,cy-h+size*0.60f,cx,cy+h-size*0.16f);
+            g.DrawLine(&pen,cx-size*0.24f,cy+h,cx+size*0.24f,cy+h);
+            break;
+        }
+        case Glyph::Gear:{
+            const float ro=size*0.30f,ri=size*0.13f,tooth=size*0.12f;
+            g.DrawEllipse(&pen,cx-ro,cy-ro,ro*2,ro*2);
+            g.DrawEllipse(&pen,cx-ri,cy-ri,ri*2,ri*2);
+            for(int i=0;i<8;i++){const float a=i*(3.1415926f/4.0f);g.DrawLine(&pen,cx+cosf(a)*ro,cy+sinf(a)*ro,cx+cosf(a)*(ro+tooth),cy+sinf(a)*(ro+tooth));}
+            break;
+        }
+    }
+}
 static void drawSidebarTab(const DRAWITEMSTRUCT& item){
  auto dc=item.hDC;RECT rect=item.rcItem;int saved=SaveDC(dc);
  const bool selected=sidebarTab(page)==int(item.CtlID);
@@ -258,8 +289,15 @@ static void drawSidebarTab(const DRAWITEMSTRUCT& item){
    RestoreDC(dc,saved);saved=SaveDC(dc);DeleteObject(tint);
  }
  SetBkMode(dc,TRANSPARENT);SelectObject(dc,font);
- SetTextColor(dc,systemContrast&&selected?GetSysColor(COLOR_HIGHLIGHTTEXT):selected?rgb24(palette->accentInk):inkColor);
+ const COLORREF tabInk=systemContrast&&selected?GetSysColor(COLOR_HIGHLIGHTTEXT):selected?rgb24(palette->accentInk):inkColor;
  RECT label=rect;label.left+=S(12);label.right-=S(12);
+ {   // Phosphor-style tab icon on the left: Home/Displays/Settings → house/monitor/gear.
+   Gdiplus::Graphics g(dc);g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+   const Glyph gk=int(item.CtlID)==41?Glyph::Monitor:int(item.CtlID)==43?Glyph::Gear:Glyph::House;
+   drawGlyph(g,gk,float(label.left+S(9)),float((rect.top+rect.bottom)/2),float(S(17)),tabInk);
+ }
+ label.left+=S(26);
+ SetTextColor(dc,tabInk);
  auto title=text(item.hwndItem);
  DrawTextW(dc,title.c_str(),-1,&label,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
  SetTextColor(dc,mutedColor);
@@ -974,7 +1012,6 @@ static void begin_op(const std::string& json){
 }
 // GDI+ draws the anti-aliased shapes; GDI then draws the text with the window fonts.
 static ULONG_PTR gdiplusToken=0;
-static Gdiplus::Color gp(COLORREF c,BYTE alpha=255){return Gdiplus::Color(alpha,GetRValue(c),GetGValue(c),GetBValue(c));}
 static void roundShape(Gdiplus::Graphics& g,Gdiplus::RectF r,float radius,const COLORREF* fill,COLORREF line,float width=1,const float* dash=nullptr){
     Gdiplus::GraphicsPath path;const float d=radius*2;
     path.AddArc(r.X,r.Y,d,d,180,90);path.AddArc(r.X+r.Width-d,r.Y,d,d,270,90);
@@ -1114,8 +1151,9 @@ static void paintWorkspace(HDC dc,const RECT& client){
         // Role switch removed in 0.15; its background well is no longer drawn.
     }
     SetBkMode(dc,TRANSPARENT);SelectObject(dc,font);
-    // Sidebar footer: which computer this is.
-    RECT name{S(24),client.bottom-S(62),S(SIDE)-S(20),client.bottom-S(42)},role{S(24),client.bottom-S(40),S(SIDE)-S(20),client.bottom-S(20)};
+    // Sidebar footer: a small monitor icon, then which computer this is.
+    RECT name{S(44),client.bottom-S(62),S(SIDE)-S(20),client.bottom-S(42)},role{S(44),client.bottom-S(40),S(SIDE)-S(20),client.bottom-S(20)};
+    {Gdiplus::Graphics g(dc);g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);drawGlyph(g,Glyph::Monitor,float(S(32)),float(client.bottom-S(52)),float(S(16)),inkColor);}
     SetTextColor(dc,inkColor);DrawTextW(dc,computerName().c_str(),-1,&name,DT_LEFT|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);
     SetTextColor(dc,mutedColor);DrawTextW(dc,thisComputer,-1,&role,DT_LEFT|DT_SINGLELINE|DT_NOPREFIX);
     // Role switch removed in 0.15; the hint that sat beside it is no longer drawn.
