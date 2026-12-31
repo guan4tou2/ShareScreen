@@ -1095,22 +1095,14 @@ static void paintWorkspace(HDC dc,const RECT& client){
         if(page==4)card(186,MulDiv(client.bottom,96,dpi)-135,true);
         if(page==0&&workspace_live)card(140+shift,461+shift,false);
         if(page==0&&!workspace_live)card(226+shift,(pairForm?506:460)+shift,false);
-        // The well behind the two role segments.
-        if(page==0&&!workspace_live){
-            const COLORREF well=systemContrast?canvasColor:rgb24(palette->well);
-            roundShape(g,box(S(SIDE+20),S(147+HERO_SHIFT),S(SIDE+20+309),S(183+HERO_SHIFT)),float(S(9)),&well,lineColor,line);
-        }
+        // Role switch removed in 0.15; its background well is no longer drawn.
     }
     SetBkMode(dc,TRANSPARENT);SelectObject(dc,font);
     // Sidebar footer: which computer this is.
     RECT name{S(24),client.bottom-S(62),S(SIDE)-S(20),client.bottom-S(42)},role{S(24),client.bottom-S(40),S(SIDE)-S(20),client.bottom-S(20)};
     SetTextColor(dc,inkColor);DrawTextW(dc,computerName().c_str(),-1,&name,DT_LEFT|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);
     SetTextColor(dc,mutedColor);DrawTextW(dc,thisComputer,-1,&role,DT_LEFT|DT_SINGLELINE|DT_NOPREFIX);
-    // What the chosen role does, beside the switch.
-    if(page==0&&!workspace_live){
-        RECT hint{S(SIDE+20+309+14),S(147+HERO_SHIFT),right,S(183+HERO_SHIFT)};
-        DrawTextW(dc,receive_selected?receiverHint:controllerHint,-1,&hint,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);
-    }
+    // Role switch removed in 0.15; the hint that sat beside it is no longer drawn.
 }
 static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     // The installer asks a running ShareScreen to exit before it updates the files; the app
