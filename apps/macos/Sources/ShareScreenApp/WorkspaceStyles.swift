@@ -151,3 +151,87 @@ extension View {
                 .stroke(WorkspacePalette.focusRing, lineWidth: 2).opacity(focused ? 1 : 0))
     }
 }
+
+/// Progressive-disclosure settings card: a single scannable header row with icon, title,
+/// current summary (text or StatusPill) and chevron; detail controls expand on demand.
+struct SettingsExpanderCard<Badge: View, Content: View>: View {
+    let title: String
+    let icon: String
+    @Binding var expanded: Bool
+    @ViewBuilder let badge: Badge
+    @ViewBuilder let content: Content
+    @State private var hovering = false
+
+    init(
+        _ title: String, icon: String, expanded: Binding<Bool>,
+        @ViewBuilder badge: () -> Badge, @ViewBuilder content: () -> Content
+    ) {
+        self.title = title
+        self.icon = icon
+        self._expanded = expanded
+        self.badge = badge()
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: icon)
+                        .foregroundStyle(WorkspacePalette.accentInk)
+                        .frame(width: 20)
+                    Text(title)
+                        .font(.headline)
+                        .foregroundStyle(WorkspacePalette.ink)
+                    Spacer(minLength: 12)
+                    badge
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(WorkspacePalette.muted)
+                        .frame(width: 14)
+                }
+                .padding(.horizontal, WorkspaceUI.cardPadding)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(hovering ? WorkspacePalette.hover.opacity(0.6) : .clear)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityValue(expanded ? "已展開" : "已折疊")
+
+            if expanded {
+                Divider()
+                VStack(alignment: .leading, spacing: 14) { content }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(WorkspaceUI.cardPadding)
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: WorkspaceUI.radiusCard).fill(WorkspacePalette.card))
+        .overlay(RoundedRectangle(cornerRadius: WorkspaceUI.radiusCard).stroke(WorkspacePalette.line))
+        .clipShape(RoundedRectangle(cornerRadius: WorkspaceUI.radiusCard))
+    }
+}
+
+struct SettingsSummaryLabel: View {
+    let text: String
+    var body: some View {
+        Text(text).font(.caption).foregroundStyle(WorkspacePalette.muted).lineLimit(1)
+    }
+}
+
+extension SettingsExpanderCard where Badge == SettingsSummaryLabel {
+    init(
+        _ title: String, icon: String, summary: String, expanded: Binding<Bool>,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(title, icon: icon, expanded: expanded) {
+            SettingsSummaryLabel(text: summary)
+        } content: {
+            content()
+        }
+    }
+}

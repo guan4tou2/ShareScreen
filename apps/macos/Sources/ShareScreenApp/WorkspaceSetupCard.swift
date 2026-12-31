@@ -11,6 +11,8 @@ struct SetupCard: View {
     let openSettings: () -> Void
     private var readiness: SetupReadiness { app.setupReadiness }
     private var pairingBusy: Bool { app.pairingPhase.isBusy }
+    /// A wrong code clears the field and puts the cursor back in it (docs/UI_GUIDELINES.md 4).
+    @FocusState private var codeFocused: Bool
 
     var body: some View {
         DashboardCard {
@@ -112,22 +114,33 @@ struct SetupCard: View {
                 .onSubmit(submitIfReady)
             Hint("位址顯示在對方的「連線詳情」。")
         }
-        HStack {
-            TextField(WorkspaceUI.sixDigitCode, text: $app.pairingCode)
-                .font(.system(.title2, design: .monospaced)).frame(maxWidth: 190).disabled(pairingBusy)
-                .onChange(of: app.pairingCode) { value in
-                    let digits = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6))
-                    if digits != value { app.pairingCode = digits } else { submitIfReady() }
+        VStack(alignment: .leading, spacing: 10) {
+            PairingCodeSlots(code: app.pairingCode)
+            HStack {
+                TextField(WorkspaceUI.sixDigitCode, text: $app.pairingCode)
+                    .font(.system(.title3, design: .monospaced)).frame(maxWidth: 160).disabled(pairingBusy)
+                    .focused($codeFocused)
+                    .onChange(of: app.pairingPhase) { phase in
+                        if phase == .failed {
+                            app.pairingCode = ""
+                            codeFocused = true
+                        }
+                    }
+                    .onChange(of: app.pairingCode) { value in
+                        let digits = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6))
+                        if digits != value { app.pairingCode = digits } else { submitIfReady() }
+                    }
+                    .accessibilityHint(WorkspaceUI.pairStepCodeHint)
+                if pairingBusy {
+                    ProgressView().controlSize(.small)
+                    Button(WorkspaceUI.cancelPairing) { app.cancelQuickPair() }
+                } else {
+                    // Typing six digits starts pairing; the button stays for keyboard users.
+                    Button(WorkspaceUI.pairDevice) { app.beginQuickPair() }
+                        .buttonStyle(WorkspaceButtonStyle(.primary))
+                        .disabled(app.pairingCode.count != 6 || !hasAddress)
+                    if !app.expectedFingerprint.isEmpty { Button("返回已配對電腦") { showPairing = false } }
                 }
-                .accessibilityHint(WorkspaceUI.pairStepCodeHint)
-            if pairingBusy {
-                ProgressView().controlSize(.small)
-                Button(WorkspaceUI.cancelPairing) { app.cancelQuickPair() }
-            } else {
-                // Typing six digits starts pairing; the button stays for keyboard users.
-                Button(WorkspaceUI.pairDevice) { app.beginQuickPair() }
-                    .disabled(app.pairingCode.count != 6 || !hasAddress)
-                if !app.expectedFingerprint.isEmpty { Button("返回已配對電腦") { showPairing = false } }
             }
         }
         if app.pairingPhase != .idle { Text(app.pairingMessage).font(.callout).textSelection(.enabled) }
@@ -236,5 +249,40 @@ private struct SetupStepRow: View {
         case .current: return "下一步"
         case .pending: return "待完成"
         }
+    }
+}
+
+/// Six segmented slots (3 + 3) mirroring the pairing code as the user types.
+private struct PairingCodeSlots: View {
+    let code: String
+    private var chars: [Character] { Array(code.prefix(6)) }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(0..<6, id: \.self) { index in
+                let digit = index < chars.count ? String(chars[index]) : ""
+                let active = index == chars.count && chars.count < 6
+                let filled = !digit.isEmpty
+                Text(digit)
+                    .font(.system(size: WorkspaceUI.fontTitle, design: .monospaced))
+                    .foregroundStyle(WorkspacePalette.ink)
+                    .frame(width: 32, height: 40)
+                    .background(
+                        RoundedRectangle(cornerRadius: WorkspaceUI.radiusControl)
+                            .fill(filled ? WorkspacePalette.accentTint : WorkspacePalette.well)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: WorkspaceUI.radiusControl)
+                            .stroke(
+                                active || filled ? WorkspacePalette.accent : WorkspacePalette.line,
+                                lineWidth: active ? 2 : 1
+                            )
+                    )
+                if index == 2 {
+                    Spacer().frame(width: 4)
+                }
+            }
+        }
+        .accessibilityHidden(true)
     }
 }

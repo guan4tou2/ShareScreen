@@ -14,8 +14,9 @@ struct WorkspaceView: View {
     @State private var tab = WorkspaceView.initialTab
     @State private var showPairing = false
     @State private var showDevices = false
-    /// Counts clicks on the status in the toolbar; each one scrolls Settings to Diagnostics.
+    /// Counts clicks on the status in the toolbar; each one expands and scrolls Settings to Diagnostics.
     @State private var revealDiagnostics = 0
+    @State private var showDiagnosticsCard = WorkspaceView.initialExpandDiagnostics
     private let permissionTimer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -48,18 +49,26 @@ struct WorkspaceView: View {
                             ScrollView {
                                 VStack(alignment: .leading, spacing: WorkspaceUI.sectionGap) {
                                     SettingsTab(app: app)
-                                    PageTitle(WorkspaceUI.diagnostics) { EmptyView() }
-                                        .padding(.top, WorkspaceUI.sectionGap).id("diagnostics")
-                                    AdvancedTab(app: app, pairAnother: startPairing) {
-                                        openWindow(id: "connection-status")
+                                    SettingsExpanderCard(
+                                        WorkspaceUI.diagnostics, icon: WorkspaceUI.iconDiagnostics,
+                                        summary: presentation.badge, expanded: $showDiagnosticsCard
+                                    ) {
+                                        AdvancedTab(app: app, pairAnother: startPairing) {
+                                            openWindow(id: "connection-status")
+                                        }
                                     }
+                                    .id("diagnostics")
                                 }.padding(20)
                             }
                             .onChange(of: revealDiagnostics) { _ in
+                                showDiagnosticsCard = true
                                 withAnimation { proxy.scrollTo("diagnostics", anchor: .top) }
                             }
                             .onAppear {
-                                if revealDiagnostics > 0 { proxy.scrollTo("diagnostics", anchor: .top) }
+                                if revealDiagnostics > 0 {
+                                    showDiagnosticsCard = true
+                                    proxy.scrollTo("diagnostics", anchor: .top)
+                                }
                             }
                         }
                     }
@@ -196,6 +205,14 @@ struct WorkspaceView: View {
     private static var previewSession: Bool {
         #if DEBUG
             return ProcessInfo.processInfo.environment["SHARESCREEN_UI_TAB"] == "session"
+        #else
+            return false
+        #endif
+    }
+
+    private static var initialExpandDiagnostics: Bool {
+        #if DEBUG
+            return ProcessInfo.processInfo.environment["SHARESCREEN_UI_EXPAND_DIAGNOSTICS"] == "1"
         #else
             return false
         #endif

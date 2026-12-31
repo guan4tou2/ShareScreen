@@ -6,41 +6,71 @@ struct SettingsTab: View {
     @ObservedObject var app: AppState
     @State private var loginItem = LoginItem.State.unavailable
     @State private var loginItemError: String?
-    /// One page grouped by topic, as in the design; nothing hides behind sub-tabs.
+    /// Open by default with 連線與啟動 and 共用剪貼簿與檔案, the cards people change most.
+    @State private var showInput = true
+    @State private var showDisplay = false
+    @State private var showPermissions = false
+    @State private var showInstallation = false
+    /// Daily switches stay open; infrequent tuning folds behind summary rows (progressive disclosure).
     var body: some View {
         VStack(alignment: .leading, spacing: WorkspaceUI.sectionGap) {
             generalCard
-            inputCard
-            DashboardCard {
-                SectionHeading(WorkspaceUI.displayTitle, icon: WorkspaceUI.iconDisplay)
-                if app.videoPhase == .active {
-                    Hint("延伸桌面使用中變更時，會先停止再以新設定重新開始。")
-                }
-                QualitySettings(app: app)
-                if app.peerPlatform == "macos" {
-                    Hint("對方是 Mac：延伸桌面固定使用 1080p、H.264 低延遲；更新率依上方設定，最高 60 fps。")
-                }
-                Divider()
-                Text("跨螢幕視窗").font(.headline)
-                if NSScreen.screensHaveSeparateSpaces {
-                    Hint("目前各螢幕使用獨立桌面。如需同一視窗跨兩個 Mac 畫面，請到「系統設定」的「桌面與 Dock」，在「指揮中心」關閉「顯示器具有獨立的 Spaces」，再登出並重新登入。")
-                } else {
-                    Hint("螢幕共用桌面。一般視窗可跨越兩個相鄰的 Mac 畫面。")
-                }
-            }
-            DashboardCard {
-                SectionHeading(WorkspaceUI.filesTitle, icon: WorkspaceUI.iconFiles)
-                Toggle("與對方共用剪貼簿", isOn: $app.clipboardSync)
-                    .onChange(of: app.clipboardSync) { _ in app.updateClipboardSync() }
-                Hint(
-                    app.connectionState == .connected && !app.clipboardSupported
-                        ? "目前的接收端版本不支援共用剪貼簿，請更新對方的 ShareScreen。"
-                        : "連線期間，在一台電腦複製的文字或 PNG 圖片，可以在另一台貼上。文字上限 256 KiB，圖片 4 MiB；密碼管理工具標記為機密的內容不會傳送。複製檔案後，到另一台按 ⌘V 或 Ctrl+V 貼上時才傳送。"
-                )
-            }
+            filesCard
             permissionsCard
+            inputCard
+            displayCard
             installationCard
-        }.toggleStyle(.switch)
+        }
+        .toggleStyle(.switch)
+        .onAppear {
+            showPermissions = !app.accessibilityGranted || !app.screenCaptureGranted
+        }
+        .onChange(of: app.accessibilityGranted) { granted in
+            if !granted { showPermissions = true }
+        }
+        .onChange(of: app.screenCaptureGranted) { granted in
+            if !granted { showPermissions = true }
+        }
+    }
+
+    private var filesCard: some View {
+        DashboardCard {
+            SectionHeading(WorkspaceUI.filesTitle, icon: WorkspaceUI.iconFiles)
+            Toggle("與對方共用剪貼簿", isOn: $app.clipboardSync)
+                .onChange(of: app.clipboardSync) { _ in app.updateClipboardSync() }
+            Hint(
+                app.connectionState == .connected && !app.clipboardSupported
+                    ? "目前的接收端版本不支援共用剪貼簿，請更新對方的 ShareScreen。"
+                    : "連線期間同步文字與 PNG 圖片；複製檔案後在另一台按 ⌘V 或 Ctrl+V 時才傳送。"
+            )
+            .help("純文字上限 256 KiB、PNG 圖片 4 MiB；密碼管理工具標記為機密的內容不會傳送。檔案一次最多 32 個、單檔 256 MiB。")
+        }
+    }
+
+    private var displaySummary: String {
+        QualityPreset.matching(app.streamProfile)?.title ?? app.streamProfile.choiceLabel
+    }
+
+    private var displayCard: some View {
+        SettingsExpanderCard(
+            WorkspaceUI.displayTitle, icon: WorkspaceUI.iconDisplay, summary: displaySummary,
+            expanded: $showDisplay
+        ) {
+            if app.videoPhase == .active {
+                Hint("延伸桌面使用中變更時，會先停止再以新設定重新開始。")
+            }
+            QualitySettings(app: app)
+            if app.peerPlatform == "macos" {
+                Hint("對方是 Mac：延伸桌面固定使用 1080p、H.264 低延遲；更新率依上方設定，最高 60 fps。")
+            }
+            Divider()
+            Text("跨螢幕視窗").font(.headline)
+            if NSScreen.screensHaveSeparateSpaces {
+                Hint("目前各螢幕使用獨立桌面。如需同一視窗跨兩個 Mac 畫面，請到「系統設定」的「桌面與 Dock」，在「指揮中心」關閉「顯示器具有獨立的 Spaces」，再登出並重新登入。")
+            } else {
+                Hint("螢幕共用桌面。一般視窗可跨越兩個相鄰的 Mac 畫面。")
+            }
+        }
     }
 
     private var generalCard: some View {
@@ -131,9 +161,14 @@ struct SettingsTab: View {
         }
     }
 
+    private var inputSummary: String {
+        app.windowsModifiers.rawValue + (app.sharedPeerInput ? "，共用游標" : "")
+    }
+
     private var inputCard: some View {
-        DashboardCard {
-            SectionHeading(WorkspaceUI.inputTitle, icon: WorkspaceUI.iconInput)
+        SettingsExpanderCard(
+            WorkspaceUI.inputTitle, icon: WorkspaceUI.iconInput, summary: inputSummary, expanded: $showInput
+        ) {
             Picker("Caps Lock／Fn 切換 Windows 中英文", selection: $app.inputMethodShortcut) {
                 ForEach(InputMethodShortcut.allCases) { Text($0.title).tag($0) }
             }.disabled(app.controlling).onChange(of: app.inputMethodShortcut) { _ in app.saveConnectionSettings() }
@@ -169,10 +204,19 @@ struct SettingsTab: View {
         .onChange(of: app.edgeCrossing) { _ in app.updateInputTuning() }
     }
 
+    private var allPermissionsGranted: Bool {
+        app.accessibilityGranted && app.screenCaptureGranted
+    }
+
     private var permissionsCard: some View {
-        DashboardCard {
+        SettingsExpanderCard("Mac 權限", icon: "checkmark.shield", expanded: $showPermissions) {
+            StatusPill(
+                text: allPermissionsGranted ? "已全部授權" : "尚有項目待授權",
+                tone: allPermissionsGranted ? .ok : .warn
+            )
+        } content: {
             HStack {
-                Text("Mac 權限").font(.headline)
+                Hint("控制與延伸桌面所需的系統授權狀態。")
                 Spacer()
                 Button("重新檢查") { app.refreshPermissions() }
             }
@@ -181,7 +225,7 @@ struct SettingsTab: View {
             permissionRow(
                 "螢幕錄製", detail: "只用於\(WorkspaceUI.macMode)：擷取新建的延伸畫面並傳到所選螢幕", granted: app.screenCaptureGranted,
                 capture: true)
-            if !app.accessibilityGranted || !app.screenCaptureGranted {
+            if !allPermissionsGranted {
                 DisclosureGroup("設定頁找不到 ShareScreen，或開關已開卻仍未授權？") {
                     Hint("在權限頁加入 ShareScreen").help("在對應的權限頁按「加入」，選擇目前的 ShareScreen 並開啟。若舊項目已開啟卻仍被拒絕，先移除舊項目再重新加入。")
                     HStack {
@@ -209,19 +253,17 @@ struct SettingsTab: View {
         }
     }
 
+    private var installationVersion: String {
+        [
+            Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "開發版",
+            BuildLabel.text(BuildLabel.current),
+        ].compactMap { $0 }.joined(separator: "，")
+    }
+
     private var installationCard: some View {
-        DashboardCard {
-            HStack {
-                Text("安裝與版本").font(.headline)
-                Spacer()
-                Text(
-                    [
-                        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "開發版",
-                        BuildLabel.text(BuildLabel.current),
-                    ].compactMap { $0 }.joined(separator: "，")
-                )
-                .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-            }
+        SettingsExpanderCard(
+            "安裝與版本", icon: WorkspaceUI.iconAbout, summary: installationVersion, expanded: $showInstallation
+        ) {
             Label(
                 InstallationContext.fixedLocation ? "已安裝在固定位置" : "目前從開發／暫存位置執行",
                 systemImage: InstallationContext.fixedLocation ? "checkmark.circle" : "folder.badge.questionmark")

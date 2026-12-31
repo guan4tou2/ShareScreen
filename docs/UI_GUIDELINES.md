@@ -151,6 +151,8 @@
 | 10 | 同一個開關兩端名稱不同：登入啟動、狀態提示；這些文字沒有放進 `workspace_ui.py` | 兩端 | 已修正：改用 `loginLaunch`、`statusHints`，Windows 實機已確認（[12-31](hardware-runs/2026-12-31.md)） |
 | 11 | 「螢幕」頁未連線時只有一個按鈕，下方大片空白；Mac 未連線時顯示示範排列 | Windows | 已修正：顯示空狀態卡片，說明連線後才能排列，並提供「到首頁連線」與「設定延伸桌面…」，2026-12-31 實機確認 |
 | 12 | 設定頁兩個滑桿的無障礙名稱是目前數值（「1.0×」），不是「游標移動」「捲動」；「慢／標準／快」沒有說明是速度 | Windows | 已修正：明確設定 MSAA 名稱，2026-12-31 以 UI Automation 確認 |
+| 13 | 設定頁卡片可收合：「連線與啟動」「鍵盤與滑鼠」「共用剪貼簿與檔案」預設展開，其餘收成一列摘要；「Mac 權限」全部授權時收合並顯示綠色膠囊，缺權限時展開；按頁首狀態膠囊會展開並捲到「診斷」 | 只在 Mac | 刻意差異：Windows 設定頁維持全部展開，用滾輪捲動。尚未實機驗收 |
+| 14 | 首頁配對碼輸入上方有 3＋3 分段格，跟著輸入顯示每一格；分段格不朗讀，朗讀程式只看到一個輸入欄；貼上整段數字也可以；配對碼錯誤時清空並把游標放回輸入欄 | 只在 Mac | Windows 仍是單一輸入欄。尚未實機驗收 |
 
 ## 9. 改介面時的流程
 
@@ -170,7 +172,8 @@ cd apps/macos
 SHARESCREEN_UI_SNAPSHOT_DIR=/path/to/out swift test --filter UISnapshotTests
 ```
 
-- 產出 `mac-{dark,light}-{home,displays,settings}.png`；設定頁依內容高度輸出整頁。
+- 產出 10 種狀態 × 深淺色共 20 張 `mac-{dark,light}-<狀態>.png`：`home`（未配對）、`home-pairing`（輸入配對碼中）、`home-paired`（已配對待連線）、`home-controlling`（鍵鼠控制中）、`home-extending`（延伸桌面使用中）、`home-issue`（錯誤橫幅）、`displays`（未連線卡片）、`displays-arranged`（多螢幕排列）、`settings`（收合後總覽）、`settings-diagnostics`（缺權限並展開診斷）。設定頁依內容高度輸出整頁。
+- Windows 截圖用相同的狀態名稱 `windows-<狀態>.png`，對照頁會放在同一列。
 - 使用測試用的空設定，所以畫面是「未配對」狀態，有些錯誤訊息（例如 `json malformed`）只出現在測試資料裡。
 - 沒有設定環境變數時，這個測試會略過，不影響 `verify.sh`。
 - Debug 版也可以用 `SHARESCREEN_UI_TAB=displays|settings` 讓 App 開在指定分頁。
@@ -187,7 +190,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\capture_windows_ui.p
 
 兩端的狀態不同時（例如一端已配對、另一端未配對），只比較版面結構與用詞，不比較顯示的內容。
 
-**對照頁**：把同一個資料夾的 Mac 與 Windows 截圖並排成一頁離線 HTML，`--before` 再並排改版前的截圖。截圖和對照頁只放在本機，不提交。
+**對照頁**：把同一個資料夾的 Mac 與 Windows 截圖並排成一頁離線 HTML，可以依頁面篩選、切換深淺色、放大，點圖開大圖（Esc 關閉，左右鍵切換）；`--before` 再並排改版前的截圖。截圖和對照頁只放在本機，不提交。
 
 ```sh
 python3 scripts/render_ui_gallery.py /path/to/out --before /path/to/baseline
