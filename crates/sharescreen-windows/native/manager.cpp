@@ -477,7 +477,6 @@ static bool settingsSlot(HWND c,int& x,int& y,int& w,int& h){
     if(c==settings_help)return at(SET_INPUT+317,36,680,42);
     if(c==sectionDisplay)return at(SET_DISPLAY+17,36,686,24);
     if(c==displayNote)return at(SET_DISPLAY+50,36,680,44);
-    if(id==39)return at(SET_DISPLAY+104,36,230,32);
     if(c==sectionFiles)return at(SET_FILES+17,36,686,24);
     if(c==clipboard_note)return at(SET_FILES+52,36,680,26);
     if(c==transfer_state)return at(SET_FILES+88,36,680,42);
@@ -686,7 +685,8 @@ static void apply_view(){
     show(GetDlgItem(window,37),controls&&workspace_live);
     show(GetDlgItem(window,38),can_send&&(page==1||page==0));
     // 「設定延伸桌面…」只留設定頁的「畫面與延伸桌面」區（有區塊標題與說明），不再於螢幕頁重複出現。
-    show(GetDlgItem(window,39),settings&&!workspace_live);
+    // 「設定延伸桌面…」只在「螢幕」頁：它和螢幕排列是同一件事；設定頁的說明指向這裡。
+    show(GetDlgItem(window,39),page==1&&!workspace_live);
     for(int id=34;id<=36;id++)show(GetDlgItem(window,id),controls&&workspace_live);
     show(home_help,page==0&&!workspace_live);
     show(diag_edit,diag);
@@ -1206,8 +1206,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             WorkspaceUI::overview,WorkspaceUI::network,WorkspaceUI::debug};
         for(int i=4;i<7;i++)control(L"BUTTON",groups[i],60+i,20,146,100,30,0,WS_TABSTOP|BS_OWNERDRAW);
         sectionDisplay=control(L"STATIC",WorkspaceUI::displayTitle,0,36,205,680,24,0,SS_NOPREFIX);
-        sectionNote=control(L"STATIC",L"配對、選擇或移除裝置都在首頁；選好裝置會自動尋找位址。",0,36,250,680,44,0,SS_NOPREFIX);
-        displayNote=control(L"STATIC",L"在「螢幕」選擇要分享的桌面；延伸桌面的畫質在主控端的「設定」調整。",0,36,250,680,44,0,SS_NOPREFIX);
+        sectionNote=control(L"STATIC",L"狀態提示會在螢幕上方短暫顯示狀態；登入後自動開啟需先完成配對。",0,36,250,680,44,0,SS_NOPREFIX);
+        displayNote=control(L"STATIC",L"在「螢幕」選擇要分享的桌面或按「設定延伸桌面…」；延伸桌面的畫質在主控端的「設定」調整。",0,36,250,680,44,0,SS_NOPREFIX);
         const wchar_t* metrics[]={WorkspaceUI::rtt,WorkspaceUI::sent,WorkspaceUI::received,WorkspaceUI::painted};
         for(int i=0;i<4;i++){
             control(L"STATIC",metrics[i],87+i,36+170*i,235,163,23,0);
@@ -1300,8 +1300,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         // 底部資訊與控制（對齊視窗底緣，永不被版面擠出）
         notice=control(L"STATIC",L"",0,20,0,720,44,76,SS_NOPREFIX);
         hint_label=control(L"STATIC",L"關閉視窗會縮小到通知區，共享不會中斷。",0,20,0,720,20,52,SS_NOPREFIX);
-        startup=control(L"BUTTON",L"登入 Windows 後自動啟動（需先完成配對）",4,20,0,304,26,16,BS_AUTOCHECKBOX|WS_TABSTOP);
-        status_hud=control(L"BUTTON",L"延伸桌面開關或控制開始、停止時顯示狀態提示",98,36,0,460,26,0,BS_AUTOCHECKBOX|WS_TABSTOP);
+        startup=control(L"BUTTON",WorkspaceUI::loginLaunch,4,20,0,304,26,16,BS_AUTOCHECKBOX|WS_TABSTOP);
+        status_hud=control(L"BUTTON",WorkspaceUI::statusHints,98,36,0,460,26,0,BS_AUTOCHECKBOX|WS_TABSTOP);
         SendMessageW(status_hud,BM_SETCHECK,sharescreen::hud::enabled()?BST_CHECKED:BST_UNCHECKED,0);
         // Files move by copy and paste (0.15). Save and skip appear only for a file that an
         // older Mac sent with its send button.

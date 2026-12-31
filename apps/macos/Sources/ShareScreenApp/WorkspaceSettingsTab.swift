@@ -79,7 +79,7 @@ struct SettingsTab: View {
             ).disabled(app.standbyMode == .off)
             Hint("未配對的電腦一律拒絕").help("沒有控制其他電腦時，已配對的電腦可以連入控制這台 Mac。未配對的電腦一律拒絕。")
             Toggle(
-                "狀態提示",
+                WorkspaceUI.statusHints,
                 isOn: Binding(
                     get: { app.statusHints },
                     set: {
@@ -87,7 +87,7 @@ struct SettingsTab: View {
                         app.saveConnectionSettings()
                     })
             )
-            Hint("在螢幕上方短暫顯示狀態").help("鎖定游標、暫停、停止與延伸桌面開關時，在螢幕上方短暫顯示；游標回到 Mac 時標出落點。")
+            Hint(WorkspaceUI.statusHintsHint).help("鎖定游標、暫停、停止與延伸桌面開關時，在螢幕上方短暫顯示；游標回到 Mac 時標出落點。")
             LabeledContent("對方裝置名稱") {
                 TextField("這台裝置的名稱", text: $app.peerDisplayName)
                     .onChange(of: app.peerDisplayName) { value in
@@ -118,7 +118,7 @@ struct SettingsTab: View {
             }
             .help("恢復只在同一台已配對裝置、螢幕排列沒變且 Mac 已解鎖時發生。按中斷連線不會恢復。")
             Toggle(
-                "登入時開啟 ShareScreen",
+                WorkspaceUI.loginLaunch,
                 isOn: Binding(
                     get: { loginItem == .on || loginItem == .needsApproval },
                     set: { enabled in
