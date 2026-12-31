@@ -514,9 +514,13 @@ static void relayout(){
         bool settingsItem=false;
         if(!setup){
             const int id=GetDlgCtrlID(p.c);
-            if(p.c==page_title){y=S(9);width=S(312);}
-            if(p.c==state_label){y=S(42);height=S(18);width=S(312);}
-            if(p.c==next_label){y=S(60);height=S(34);}
+            // Mac-style header: the status capsule is a small eyebrow at the top-left, the big
+            // page title sits under it, then the subtitle and the next-step hint. Everything is
+            // packed above the hero (y=HERO_TOP) so the Home diagram is not pushed down.
+            if(p.c==badge){x=S(20);y=S(6);height=S(20);}
+            if(p.c==page_title){y=S(28);width=S(312);}
+            if(p.c==state_label){y=S(56);height=S(18);width=S(312);}
+            if(p.c==next_label){y=S(74);height=S(22);}
             if(p.c==detail_button&&session_busy){x=S(438);width=S(114);}
             if(id==34||id==35){x=S(id==34?20:386);y=S(180);width=S(354);height=S(WorkspaceUI::cardHeight);}
             if(id==45||id==46){x=S(id==45?23:176);y=S(150);width=S(150);height=S(30);}
