@@ -147,7 +147,7 @@ static void rebuild_peers(int keep=-1){ // 下拉：快速檢視顯示短標籤�
     }SendMessageW(peers,CB_SETCURSEL,restore,0);
 }
 static HWND sectionTitle,sectionInput,sectionFiles,manualAddress;
-static HWND sectionDisplay,sectionNote,diagTitle,diagNote;
+static HWND sectionDisplay,sectionNote,diagTitle,diagNote,sectionDiag,diag_summary,sectionAbout,about_version;
 static int diagnostic=0;
 static std::wstring reportText;
 static ULONGLONG nextReport=0;
@@ -200,7 +200,7 @@ static void update_fonts(){HWND w=window;if(!w)return;HDC dc=GetDC(w);int unit=d
     auto nf=mk(10,FW_NORMAL),nh=mk(10,FW_SEMIBOLD),nb=mk(30,FW_BOLD),nt=mk(15,FW_SEMIBOLD);
     if(font)DeleteObject(font);if(head)DeleteObject(head);if(big)DeleteObject(big);if(title)DeleteObject(title);
     font=nf;head=nh;big=nb;title=nt;
-    for(auto&p:placements){WPARAM f=(WPARAM)font;if(p.c==pair_code_edit)f=(WPARAM)big;else if(p.c==(setup?state_label:page_title))f=(WPARAM)title;else if(p.c==pair_title||p.c==sectionTitle||p.c==sectionInput||p.c==sectionFiles||p.c==diagTitle||p.c==sectionDisplay)f=(WPARAM)head;SendMessageW(p.c,WM_SETFONT,f,TRUE);}
+    for(auto&p:placements){WPARAM f=(WPARAM)font;if(p.c==pair_code_edit)f=(WPARAM)big;else if(p.c==(setup?state_label:page_title))f=(WPARAM)title;else if(p.c==pair_title||p.c==sectionTitle||p.c==sectionInput||p.c==sectionFiles||p.c==diagTitle||p.c==sectionDisplay||p.c==sectionDiag||p.c==sectionAbout)f=(WPARAM)head;SendMessageW(p.c,WM_SETFONT,f,TRUE);}
 }
 // Shared header and emergency controls stay available on every page.
 static int page=0;
@@ -231,7 +231,8 @@ static HWND badge,heroView,displayNote;
 // the top of the page, before scrolling.
 // Tops of the settings cards come from a flow column (manager_layout.hpp), not typed pixels.
 static const int SET_GENERAL=layout::settingsTop(layout::settingsGeneral),SET_INPUT=layout::settingsTop(layout::settingsInput),
-    SET_DISPLAY=layout::settingsTop(layout::settingsDisplay),SET_FILES=layout::settingsTop(layout::settingsFiles),SET_END=layout::settingsEnd();
+    SET_DISPLAY=layout::settingsTop(layout::settingsDisplay),SET_FILES=layout::settingsTop(layout::settingsFiles),
+    SET_DIAG=layout::settingsTop(layout::settingsDiag),SET_ABOUT=layout::settingsTop(layout::settingsAbout),SET_END=layout::settingsEnd();
 static int settingsScroll=0;
 static std::vector<HWND> clippedControls;
 static HWND lastFocus=nullptr;
@@ -409,7 +410,7 @@ static void updateAccessibility(){
 static void accSetup(){
     if(!accProps&&FAILED(CoCreateInstance(CLSID_AccPropServices,nullptr,CLSCTX_INPROC_SERVER,IID_IAccPropServices,(void**)&accProps)))accProps=nullptr;
     accSignature=~0ull;
-    accName(screen_info,L"螢幕與連線資訊");accName(diag_edit,L"診斷內容");accName(pair_code_edit,L"本機配對碼");
+    accName(screen_info,L"螢幕與連線資訊");accName(diag_edit,L"診斷內容");accName(pair_code_edit,L"本機配對碼");accName(diag_summary,L"診斷摘要");
     accName(out_ip,WorkspaceUI::peerAddress);accName(out_code,WorkspaceUI::sixDigitCode);accName(out_peer,WorkspaceUI::pairedDevices);
     accName(peers,L"已配對的裝置");
     accName(GetDlgItem(window,34),WorkspaceUI::windowsMode);accName(GetDlgItem(window,35),WorkspaceUI::macMode);
@@ -425,7 +426,7 @@ static bool settingsSlot(HWND c,int& x,int& y,int& w,int& h){
     auto at=[&](int top,int nx,int nw,int nh){y=top;if(nx>=0)x=nx;if(nw>=0)w=nw;if(nh>=0)h=nh;return true;};
     if(c==sectionTitle)return at(SET_GENERAL+17,36,686,24);
     if(c==startup)return at(SET_GENERAL+56,36,460,26);
-    if(c==check_update)return at(SET_GENERAL+52,540,175,34);
+    if(c==check_update)return at(SET_ABOUT+50,540,175,34);
     if(c==status_hud)return at(SET_GENERAL+92,36,460,26);
     if(c==sectionNote)return at(SET_GENERAL+122,36,680,24);
     if(c==sectionInput)return at(SET_INPUT+17,36,686,24);
@@ -443,6 +444,11 @@ static bool settingsSlot(HWND c,int& x,int& y,int& w,int& h){
     if(c==clipboard_note)return at(SET_FILES+52,36,680,26);
     if(c==transfer_state)return at(SET_FILES+88,36,680,42);
     if(id>=30&&id<=32)return at(SET_FILES+140,id==30?36:id==31?200:364,150,32);
+    if(c==sectionDiag)return at(SET_DIAG+17,36,686,24);
+    if(c==diag_summary)return at(SET_DIAG+50,36,680,92);
+    if(id==55)return at(SET_DIAG+150,36,230,32);
+    if(c==sectionAbout)return at(SET_ABOUT+17,36,686,24);
+    if(c==about_version)return at(SET_ABOUT+52,36,460,24);
     return false;
 }
 static bool isSetting(HWND c){int x=-1,y=0,w=-1,h=0;return settingsSlot(c,x,y,w,h);}
@@ -632,7 +638,9 @@ static void apply_view(){
     show(btn_pair_enter,page==2&&!pairing_open);EnableWindow(btn_pair_enter,!session_busy&&!workspace_live);
     for(HWND c:{peers,btn_revoke})show(c,page==2&&!pairing_open&&hasPeers);
     const bool controls=page==1||(page==0&&workspace_live);
-    show(screen_info,controls||host||(page==0&&can_send));
+    // 螢幕頁不再顯示版本／位址／螢幕的診斷文字框——這些資訊改放在設定頁底部的診斷區；
+    // 螢幕頁只保留排列畫布（控制項 37，連線後出現）與說明文字，與 Mac 的螢幕頁一致。
+    show(screen_info,(page==0&&workspace_live)||host||(page==0&&can_send));
     show(GetDlgItem(window,37),controls&&workspace_live);
     show(GetDlgItem(window,38),can_send&&(page==1||page==0));
     // 「設定延伸桌面…」只留設定頁的「畫面與延伸桌面」區（有區塊標題與說明），不再於螢幕頁重複出現。
@@ -642,6 +650,7 @@ static void apply_view(){
     show(diag_edit,diag);
     for(int id=50;id<=52;++id)show(GetDlgItem(window,id),settings);
     show(startup,settings);show(status_hud,settings);show(clipboard_note,settings);show(settings_help,settings);show(check_update,settings);
+    show(sectionDiag,settings);show(diag_summary,settings);show(GetDlgItem(window,55),settings);show(sectionAbout,settings);show(about_version,settings);
     const bool files=settings||(page==0&&canTransfer);
     show(transfer_state,files);
     show(GetDlgItem(window,31),files&&legacyFile);show(GetDlgItem(window,32),files&&legacyFile);
@@ -843,6 +852,9 @@ static void refresh(bool explicitReport=false){retime();auto status=call("{\"op\
         if(sharing&&!state.empty()&&state!="starting"){startNotice=false;set(notice,"");}
     }
     set(screen_info,monitors.empty()?"請先開始共享，再查看本機位址與活動螢幕。":monitors);
+    // 設定頁診斷卡：原始的版本／可用位址／螢幕摘要（待機時含版本行）；安裝與版本卡取出版本那一行。
+    set(diag_summary,field(status,"details"));
+    {auto d=field(status,"details");auto p=d.find("版本");std::string ver;if(p!=std::string::npos){auto e=d.find('\n',p);ver=d.substr(p,e==std::string::npos?std::string::npos:e-p);}set(about_version,ver.empty()?"ShareScreen 工作區":ver);}
     EnableWindow(btn_pair_show,!busy&&!waiting);
     EnableWindow(btn_refresh,TRUE);
     auto info=field(status,"out_message");set(out_info,info.empty()?(paired&&!pairForm?"留空自動尋找，或手動指定 IPv4。":"請對方在「接受控制」按「顯示配對碼」。"):info);
@@ -1166,7 +1178,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         sectionTitle=control(L"STATIC",WorkspaceUI::generalTitle,0,20,145,720,24,0,SS_NOPREFIX);
         sectionInput=control(L"STATIC",WorkspaceUI::inputTitle,0,20,211,720,24,0,SS_NOPREFIX);
         sectionFiles=control(L"STATIC",WorkspaceUI::filesTitle,0,20,363,720,24,0,SS_NOPREFIX);
-        for(HWND c:{sectionTitle,sectionInput,sectionFiles,sectionDisplay,diagTitle})SendMessageW(c,WM_SETFONT,(WPARAM)head,TRUE);
+        for(HWND c:{sectionTitle,sectionInput,sectionFiles,sectionDisplay,diagTitle,sectionDiag,sectionAbout})SendMessageW(c,WM_SETFONT,(WPARAM)head,TRUE);
         control(L"BUTTON",L"配對其他裝置…",49,500,372,240,32,0,WS_TABSTOP);
         roles[0]=control(L"BUTTON",WorkspaceUI::controller,45,20,146,354,WorkspaceUI::cardHeight,0,WS_TABSTOP|BS_OWNERDRAW);
         roles[1]=control(L"BUTTON",WorkspaceUI::receiver,46,386,146,354,WorkspaceUI::cardHeight,0,WS_TABSTOP|BS_OWNERDRAW);
@@ -1183,6 +1195,12 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         screen_info=control(L"EDIT",L"",0,20,220,720,190,0,ES_READONLY|ES_MULTILINE|WS_VSCROLL|WS_TABSTOP);
         clipboard_note=control(L"STATIC",L"主控端開啟共用剪貼簿後，文字與 PNG 圖片（最多 4 MiB）都會同步。",0,20,390,720,26,0,SS_NOPREFIX);
         check_update=control(L"BUTTON",WorkspaceUI::checkUpdates,33,565,170,175,34,0,WS_TABSTOP);
+        // 設定頁的「診斷」卡與「安裝與版本」卡（0.15：把螢幕頁的診斷資訊與版本收進設定頁，貼近 Mac 版面）。
+        sectionDiag=control(L"STATIC",L"診斷",0,36,201,680,24,0,SS_NOPREFIX);
+        diag_summary=control(L"EDIT",L"",0,36,235,680,92,0,ES_READONLY|ES_MULTILINE|WS_VSCROLL|WS_TABSTOP);
+        control(L"BUTTON",L"開啟完整診斷…",55,36,331,230,32,0,WS_TABSTOP);
+        sectionAbout=control(L"STATIC",L"安裝與版本",0,36,201,680,24,0,SS_NOPREFIX);
+        about_version=control(L"STATIC",L"",0,36,235,460,24,0,SS_NOPREFIX);
         sharescreen::inputOptions.store(readInputOptions());
         control(L"BUTTON",WorkspaceUI::slow,76,112,235,75,29,0,WS_TABSTOP);
         control(L"BUTTON",WorkspaceUI::standard,77,196,235,75,29,0,WS_TABSTOP);
@@ -1322,7 +1340,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         }
         if(!setup&&id==49){pairForm=!pairForm;if(!manual&&!pairForm)SetWindowTextW(out_ip,L"");if(!pairForm)SetWindowTextW(out_code,L"");apply_view();refresh();return 0;}
         if(!setup&&id==47){page=2;apply_view();result(call(R"({"op":"pair_start"})"));refresh();return 0;}
-        if(!setup&&id==48){diagnostic=0;nextReport=0;page=4;apply_view();refresh(true);return 0;}
+        if(!setup&&(id==48||id==55)){diagnostic=0;nextReport=0;page=4;apply_view();refresh(true);return 0;}
         if(!setup&&id==39){
             if(MessageBoxW(window,L"已安裝虛擬顯示器或已接上第二台螢幕時，請在 Windows 顯示設定選擇「延伸」。開啟顯示設定？",L"設定延伸桌面",MB_OKCANCEL)==IDOK)
                 ShellExecuteW(window,L"open",L"ms-settings:display",nullptr,nullptr,SW_SHOWNORMAL);

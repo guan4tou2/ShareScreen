@@ -44,15 +44,17 @@ inline std::vector<Span> hstack(int left, int width, int gap, int count) {
     }
     return spans;
 }
-// The settings page: General, Input, Display and Files cards, in 96-DPI units.
-enum SettingsSection { settingsGeneral, settingsInput, settingsDisplay, settingsFiles, settingsCount };
-inline constexpr int settingsCardHeight[settingsCount] = {150, 365, 150, 186};
+// The settings page: General, Input, Display, Files, Diagnostics and About cards, in 96-DPI units.
+enum SettingsSection { settingsGeneral, settingsInput, settingsDisplay, settingsFiles, settingsDiag, settingsAbout, settingsCount };
+inline constexpr int settingsCardHeight[settingsCount] = {150, 365, 150, 186, 182, 118};
 inline const Column& settingsColumn() {
     static const Column column = vstack(
         104, {{settingsCardHeight[settingsGeneral], 46},
               {settingsCardHeight[settingsInput], 12},
               {settingsCardHeight[settingsDisplay], 12},
-              {settingsCardHeight[settingsFiles], 12}});
+              {settingsCardHeight[settingsFiles], 12},
+              {settingsCardHeight[settingsDiag], 12},
+              {settingsCardHeight[settingsAbout], 12}});
     return column;
 }
 inline int settingsTop(SettingsSection section) { return settingsColumn().tops[section]; }
