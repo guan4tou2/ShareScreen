@@ -83,7 +83,7 @@ struct SettingsTab: View {
             .disabled(app.expectedFingerprint.isEmpty)
             Hint("只套用到目前的裝置").help("只套用到目前選擇的已配對裝置。開始控制時自動允許；停止控制或斷線時暫停，下次開始控制再恢復。")
             Divider()
-            Picker(
+            WorkspaceMenuPicker(
                 "連入控制",
                 selection: Binding(
                     get: { app.standbyMode },
@@ -91,12 +91,8 @@ struct SettingsTab: View {
                         app.standbyMode = $0
                         app.saveConnectionSettings()
                         app.restartStandby()
-                    })
-            ) {
-                Text("每次詢問").tag(StandbyMode.ask)
-                Text("已配對直接允許").tag(StandbyMode.auto)
-                Text("關閉").tag(StandbyMode.off)
-            }
+                    }),
+                options: [(StandbyMode.ask, "每次詢問"), (.auto, "已配對直接允許"), (.off, "關閉")])
             Toggle(
                 "連入時也接收畫面",
                 isOn: Binding(
@@ -128,7 +124,7 @@ struct SettingsTab: View {
                         app.saveConnectionSettings()
                     }
             }
-            Picker(
+            WorkspaceMenuPicker(
                 "斷線後",
                 selection: Binding(
                     get: {
@@ -142,10 +138,9 @@ struct SettingsTab: View {
                         app.saveConnectionSettings()
                         if app.automaticConnection && !wasAutomatic { app.findWindows() }
                         if !app.automaticConnection { app.cancelAutomaticRouting() }
-                    })
-            ) {
-                ForEach(ReconnectPolicy.allCases) { Text($0.title).tag($0) }
-            }
+                    }),
+                options: ReconnectPolicy.allCases.map { ($0, $0.title) }
+            )
             .help("恢復只在同一台已配對裝置、螢幕排列沒變且 Mac 已解鎖時發生。按中斷連線不會恢復。")
             Toggle(
                 WorkspaceUI.loginLaunch,
@@ -169,9 +164,10 @@ struct SettingsTab: View {
         SettingsExpanderCard(
             WorkspaceUI.inputTitle, icon: WorkspaceUI.iconInput, summary: inputSummary, expanded: $showInput
         ) {
-            Picker("Caps Lock／Fn 切換 Windows 中英文", selection: $app.inputMethodShortcut) {
-                ForEach(InputMethodShortcut.allCases) { Text($0.title).tag($0) }
-            }.disabled(app.controlling).onChange(of: app.inputMethodShortcut) { _ in app.saveConnectionSettings() }
+            WorkspaceMenuPicker(
+                "Caps Lock／Fn 切換 Windows 中英文", selection: $app.inputMethodShortcut,
+                options: InputMethodShortcut.allCases.map { ($0, $0.title) }
+            ).disabled(app.controlling).onChange(of: app.inputMethodShortcut) { _ in app.saveConnectionSettings() }
             Hint("微軟注音使用 Shift").help("微軟注音使用 Shift。Fn 組合鍵與 Mac 本機輸入法維持原功能。")
             Divider()
             SpeedControls(app: app)
@@ -181,11 +177,9 @@ struct SettingsTab: View {
             Toggle(WorkspaceUI.acceleration, isOn: $app.acceleration).onChange(of: app.acceleration) { _ in
                 app.updateInputTuning()
             }
-            Picker(
-                "Windows 修飾鍵", selection: Binding(get: { app.windowsModifiers }, set: { app.changeModifiers($0) })
-            ) {
-                ForEach(WindowsModifierMode.allCases, id: \.self) { mode in Text(mode.rawValue).tag(mode) }
-            }
+            WorkspaceMenuPicker(
+                "Windows 修飾鍵", selection: Binding(get: { app.windowsModifiers }, set: { app.changeModifiers($0) }),
+                options: WindowsModifierMode.allCases.map { ($0, $0.rawValue) })
             if app.windowsModifiers == .shared {
                 Hint("⌘C 與 Ctrl+C 都能複製").help("在 Windows 可用 ⌘C 或 Ctrl+C 複製，左 Option 是 Alt。回到 Mac 後維持原本快捷鍵。")
             }
@@ -196,9 +190,9 @@ struct SettingsTab: View {
             Divider()
             Toggle("游標在螢幕角落時不跨到對方", isOn: $app.edgeCrossing.corners)
             Toggle("Mac 上有全螢幕 App 時不跨到對方", isOn: $app.edgeCrossing.fullScreen)
-            Picker("跨到對方時需按住", selection: $app.edgeCrossing.modifier) {
-                ForEach(EdgeCrossingGuard.Modifier.allCases) { Text($0.title).tag($0) }
-            }
+            WorkspaceMenuPicker(
+                "跨到對方時需按住", selection: $app.edgeCrossing.modifier,
+                options: EdgeCrossingGuard.Modifier.allCases.map { ($0, $0.title) })
             Hint("在邊緣連推兩次也能跨過去").help("被擋下時，在邊緣連推兩次（半秒內）一樣會跨過去。控制期間按 Ctrl＋Option＋L 可把游標鎖在目前那台，再按一次解除。")
         }
         .onChange(of: app.edgeCrossing) { _ in app.updateInputTuning() }

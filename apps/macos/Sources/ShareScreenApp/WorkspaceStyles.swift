@@ -225,3 +225,52 @@ extension SettingsExpanderCard where Badge == SettingsSummaryLabel {
         }
     }
 }
+
+/// A labelled drop-down in the workspace colours: as wide as its choice, on the well colour with
+/// a line border, the same as a text field. The native menu picker stretched across the card in
+/// system grey (2026-12-31 Mac run). The open menu is still the system's, with a checkmark.
+struct WorkspaceMenuPicker<Value: Hashable>: View {
+    let title: String
+    @Binding var selection: Value
+    let options: [(Value, String)]
+    @Environment(\.isEnabled) private var enabled
+
+    init(_ title: String, selection: Binding<Value>, options: [(Value, String)]) {
+        self.title = title
+        self._selection = selection
+        self.options = options
+    }
+
+    private var current: String {
+        options.first(where: { $0.0 == selection })?.1 ?? ""
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(title)
+            Menu {
+                Picker(title, selection: $selection) {
+                    ForEach(options.indices, id: \.self) { index in
+                        Text(options[index].1).tag(options[index].0)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                Text(current).font(.system(size: WorkspaceUI.fontBody, weight: .regular))
+            }
+            .menuStyle(.borderlessButton)
+            // A borderless menu draws its title in the tint: keep it in the text colour.
+            .tint(WorkspacePalette.ink)
+            .foregroundStyle(WorkspacePalette.ink)
+            .fixedSize()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(WorkspacePalette.well, in: RoundedRectangle(cornerRadius: WorkspaceUI.radiusControl))
+            .overlay(RoundedRectangle(cornerRadius: WorkspaceUI.radiusControl).stroke(WorkspacePalette.line))
+            .opacity(enabled ? 1 : 0.5)
+            .accessibilityLabel(title)
+            .accessibilityValue(current)
+        }
+    }
+}
