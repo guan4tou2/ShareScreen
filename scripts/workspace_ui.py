@@ -28,6 +28,8 @@ items.update(showCode="顯示配對碼", enterCode="輸入對方的配對碼", r
              receiverApproveHint="確認這是你剛剛在另一台電腦發起的要求，再按「允許此裝置」")
 # Status words and labels both apps show in the same places.
 items.update(workspaceTitle="ShareScreen 工作區", sixDigitCode="六位配對碼", peerAddress="對方 IPv4 位址", manualAddress="找不到電腦？手動輸入對方位址", pairedDevices="已配對裝置", pairAnother="配對其他裝置", checkUpdates="檢查更新", quitApp="結束 ShareScreen", arrangeTitle="螢幕排列", adjustArrangement="調整排列", chooseFile="選擇檔案", phaseDisconnected="已中斷", phaseSwitching="切換中", phasePairing="配對中", phaseConnected="已連線", phaseControlling="控制中", phaseConnecting="連線中", phaseWaiting="等待連線", phaseUnpaired="未配對", notConnectedToDevice="尚未連線到裝置", readyToControl="已連線，可以開始控制", connectingDevice="正在連線到裝置", switchingMode="正在切換顯示模式", macModeActive="延伸桌面使用中", metricsWaiting="等待接收端回報目前的延伸畫面。", metricsIdle="開啟延伸桌面後即可量測畫面。", allowPeerModes="允許對方切換顯示模式")
+# The same switches in both Settings pages (docs/UI_GUIDELINES.md 3).
+items.update(loginLaunch="登入後自動開啟 ShareScreen", statusHints="狀態提示", statusHintsHint="在螢幕上方短暫顯示狀態")
 # Connection diagram on Home: the same words on the line between the two computers.
 items.update(thisComputer="這台電腦", noDevice="尚未選擇裝置", noDeviceHint="在下方選擇",
              linkNone="未連線", linkNoneHint="選擇裝置後開始配對", linkIdleHint="按「連線到裝置」",
@@ -135,6 +137,33 @@ cpp += "};\n"
 cpp += "namespace utf8 {\n"
 cpp += "".join(f"inline constexpr auto {key} = {json.dumps(value, ensure_ascii=False)};\n" for key, value in items.items() if isinstance(value, str))
 cpp += "}  // namespace utf8\n"
+# Icons by purpose: the SF Symbol the Mac draws and the Phosphor glyph Windows draws, so
+# both apps show the same picture in the same place (docs/UI_GUIDELINES.md 4). Windows embeds
+# only these glyphs: after changing the list run scripts/phosphor_subset.py.
+icons = [
+    ("iconHome", "house", "house", 0xE2C2),
+    ("iconDisplays", "display", "monitor", 0xE32E),
+    ("iconSettings", "slider.horizontal.3", "sliders-horizontal", 0xE434),
+    ("iconThisMac", "laptopcomputer", "laptop", 0xE586),
+    ("iconThisPC", "desktopcomputer", "desktop", 0xE560),
+    ("iconGeneral", "link", "link", 0xE2E2),
+    ("iconInput", "keyboard", "keyboard", 0xE2D8),
+    ("iconDisplay", "display.2", "screencast", 0xE404),
+    ("iconFiles", "doc.on.clipboard", "clipboard-text", 0xE198),
+    ("iconDiagnostics", "stethoscope", "stethoscope", 0xE7EA),
+    ("iconAbout", "shippingbox", "package", 0xE390),
+    ("iconNetwork", "cable.connector", "plugs", 0xEB56),
+]
+if "--icons" in sys.argv:
+    print(",".join(f"U+{code:04X}" for _, _, _, code in icons))
+    sys.exit(0)
+for key, symbol, phosphor, code in icons:
+    swift += f"    static let {key} = {json.dumps(symbol)}\n"
+    cpp += f"inline constexpr auto {key} = L\"\\x{code:04X}\";  // Phosphor {phosphor}\n"
+font_header = root / "crates/sharescreen-windows/native/phosphor_icons.hpp"
+listed = font_header.read_text().splitlines()[1] if font_header.exists() else ""
+if listed != "// Glyphs: " + " ".join(f"{code:04X}" for _, _, _, code in icons):
+    sys.exit("The embedded Phosphor glyphs differ from the icon list: run scripts/phosphor_subset.py")
 swift = swift.replace("enum WorkspaceUI", "import Foundation\n\nenum WorkspaceUI")
 for name, body in [("apps/macos/Sources/ShareScreenApp/WorkspaceUI.swift", swift),
                    ("crates/sharescreen-windows/native/workspace_ui.hpp", cpp)]:

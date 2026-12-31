@@ -6,6 +6,7 @@ Mac 與 Windows 共用鍵鼠與延伸桌面。Rust workspace（`crates/`）加 S
 
 - 需求與驗收狀態：`docs/SPEC.md`。架構：`docs/ARCHITECTURE.md`。協定：`docs/PROTOCOL.md`。
 - 安全威脅模型與 SSDLC：`docs/THREAT_MODEL.md`、`deny.toml`。0.15 執行規劃書：`docs/PLAN_0.15_ROADMAP.md`。
+- 改介面前先讀 `docs/UI_GUIDELINES.md`：兩端共用的文字、色票與狀態寫在 `scripts/workspace_ui.py`，一端改版面時另一端同步或記下差異。
 - 改游標、排列或上游重用前，先讀 `docs/decisions/`，避免重做已撤回的設計。
 - 發版、版本號與無付費簽章原則：`docs/RELEASE.md`（不依賴付費商業憑證，以 `SHA256SUMS` 與本機自簽為主）。
 

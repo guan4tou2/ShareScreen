@@ -12,7 +12,7 @@ struct SettingsTab: View {
             generalCard
             inputCard
             DashboardCard {
-                SectionHeading(WorkspaceUI.displayTitle, icon: "display.2")
+                SectionHeading(WorkspaceUI.displayTitle, icon: WorkspaceUI.iconDisplay)
                 if app.videoPhase == .active {
                     Hint("延伸桌面使用中變更時，會先停止再以新設定重新開始。")
                 }
@@ -29,13 +29,13 @@ struct SettingsTab: View {
                 }
             }
             DashboardCard {
-                SectionHeading(WorkspaceUI.filesTitle, icon: "doc.on.clipboard")
+                SectionHeading(WorkspaceUI.filesTitle, icon: WorkspaceUI.iconFiles)
                 Toggle("與對方共用剪貼簿", isOn: $app.clipboardSync)
                     .onChange(of: app.clipboardSync) { _ in app.updateClipboardSync() }
                 Hint(
                     app.connectionState == .connected && !app.clipboardSupported
                         ? "目前的接收端版本不支援共用剪貼簿，請更新對方的 ShareScreen。"
-                        : "連線期間，在一台電腦複製的文字或 PNG 圖片，可以在另一台貼上。文字上限 256 KiB，圖片 4 MiB；密碼管理工具標記為機密的內容不會傳送。"
+                        : "連線期間，在一台電腦複製的文字或 PNG 圖片，可以在另一台貼上。文字上限 256 KiB，圖片 4 MiB；密碼管理工具標記為機密的內容不會傳送。複製檔案後，到另一台按 ⌘V 或 Ctrl+V 貼上時才傳送。"
                 )
             }
             permissionsCard
@@ -45,7 +45,7 @@ struct SettingsTab: View {
 
     private var generalCard: some View {
         DashboardCard {
-            SectionHeading(WorkspaceUI.generalTitle, icon: "link")
+            SectionHeading(WorkspaceUI.generalTitle, icon: WorkspaceUI.iconGeneral)
             Toggle(
                 WorkspaceUI.allowPeerModes,
                 isOn: Binding(get: { app.rememberWorkspaceAccess }, set: { app.setRememberedWorkspaceAccess($0) })
@@ -79,7 +79,7 @@ struct SettingsTab: View {
             ).disabled(app.standbyMode == .off)
             Hint("未配對的電腦一律拒絕").help("沒有控制其他電腦時，已配對的電腦可以連入控制這台 Mac。未配對的電腦一律拒絕。")
             Toggle(
-                "狀態提示",
+                WorkspaceUI.statusHints,
                 isOn: Binding(
                     get: { app.statusHints },
                     set: {
@@ -87,7 +87,7 @@ struct SettingsTab: View {
                         app.saveConnectionSettings()
                     })
             )
-            Hint("在螢幕上方短暫顯示狀態").help("鎖定游標、暫停、停止與延伸桌面開關時，在螢幕上方短暫顯示；游標回到 Mac 時標出落點。")
+            Hint(WorkspaceUI.statusHintsHint).help("鎖定游標、暫停、停止與延伸桌面開關時，在螢幕上方短暫顯示；游標回到 Mac 時標出落點。")
             LabeledContent("對方裝置名稱") {
                 TextField("這台裝置的名稱", text: $app.peerDisplayName)
                     .onChange(of: app.peerDisplayName) { value in
@@ -118,7 +118,7 @@ struct SettingsTab: View {
             }
             .help("恢復只在同一台已配對裝置、螢幕排列沒變且 Mac 已解鎖時發生。按中斷連線不會恢復。")
             Toggle(
-                "登入時開啟 ShareScreen",
+                WorkspaceUI.loginLaunch,
                 isOn: Binding(
                     get: { loginItem == .on || loginItem == .needsApproval },
                     set: { enabled in
@@ -133,7 +133,7 @@ struct SettingsTab: View {
 
     private var inputCard: some View {
         DashboardCard {
-            SectionHeading(WorkspaceUI.inputTitle, icon: "keyboard")
+            SectionHeading(WorkspaceUI.inputTitle, icon: WorkspaceUI.iconInput)
             Picker("Caps Lock／Fn 切換 Windows 中英文", selection: $app.inputMethodShortcut) {
                 ForEach(InputMethodShortcut.allCases) { Text($0.title).tag($0) }
             }.disabled(app.controlling).onChange(of: app.inputMethodShortcut) { _ in app.saveConnectionSettings() }
@@ -263,7 +263,7 @@ struct AdvancedTab: View {
             switch section {
             case 1:
                 DashboardCard {
-                    SectionHeading(WorkspaceUI.network, icon: "cable.connector")
+                    SectionHeading(WorkspaceUI.network, icon: WorkspaceUI.iconNetwork)
                     Text(app.linkMessage).font(.callout)
                     Button(WorkspaceUI.refreshNetwork) { app.refreshNetwork() }
                     LinkPanel(app: app)
@@ -308,7 +308,7 @@ struct AdvancedTab: View {
     private var diagnosticsCard: some View {
         DashboardCard {
             HStack {
-                SectionHeading(WorkspaceUI.reportTitle, icon: "stethoscope")
+                SectionHeading(WorkspaceUI.reportTitle, icon: WorkspaceUI.iconDiagnostics)
                 Spacer()
                 Button(WorkspaceUI.refresh) {
                     app.refreshPermissions()

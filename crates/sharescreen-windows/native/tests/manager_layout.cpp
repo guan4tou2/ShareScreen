@@ -9,14 +9,15 @@
 #include <vector>
 int main() {
     using namespace sharescreen;
-    // The flow column reproduces the settings positions the window used before 0.15.
+    // General, Input and Display keep the positions the window used before 0.15. Display lost
+    // its button (it is on Screens), so the cards after it move up by 46.
     assert(layout::settingsTop(layout::settingsGeneral) == 104);
     assert(layout::settingsTop(layout::settingsInput) == 300);
     assert(layout::settingsTop(layout::settingsDisplay) == 677);
-    assert(layout::settingsTop(layout::settingsFiles) == 839);
-    assert(layout::settingsTop(layout::settingsDiag) == 1037);
-    assert(layout::settingsTop(layout::settingsAbout) == 1231);
-    assert(layout::settingsEnd() == 1361);
+    assert(layout::settingsTop(layout::settingsFiles) == 793);
+    assert(layout::settingsTop(layout::settingsDiag) == 991);
+    assert(layout::settingsTop(layout::settingsAbout) == 1185);
+    assert(layout::settingsEnd() == 1315);
     // Cards never overlap.
     for (int i = 0; i + 1 < layout::settingsCount; ++i)
         assert(layout::settingsTop(layout::SettingsSection(i)) + layout::settingsCardHeight[i] <

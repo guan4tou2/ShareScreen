@@ -99,8 +99,9 @@ enum StageProgress {
 struct WorkspaceSidebar: View {
     @Binding var tab: WorkspaceTab
     static let items: [(WorkspaceTab, String, String)] = [
-        (.workspace, WorkspaceUI.home, "house"), (.displays, WorkspaceUI.displays, "display"),
-        (.settings, WorkspaceUI.settings, "slider.horizontal.3"),
+        (.workspace, WorkspaceUI.home, WorkspaceUI.iconHome),
+        (.displays, WorkspaceUI.displays, WorkspaceUI.iconDisplays),
+        (.settings, WorkspaceUI.settings, WorkspaceUI.iconSettings),
     ]
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -234,7 +235,7 @@ struct ConnectionDiagram: View {
     var body: some View {
         HStack(spacing: 0) {
             device(
-                icon: "laptopcomputer", title: Host.current().localizedName ?? "這台 Mac",
+                icon: WorkspaceUI.iconThisMac, title: Host.current().localizedName ?? "這台 Mac",
                 detail: WorkspaceUI.thisComputer
             )
             .frame(width: 180)

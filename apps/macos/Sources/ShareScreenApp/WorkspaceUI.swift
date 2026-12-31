@@ -108,6 +108,9 @@ enum WorkspaceUI {
     static let metricsWaiting = "等待接收端回報目前的延伸畫面。"
     static let metricsIdle = "開啟延伸桌面後即可量測畫面。"
     static let allowPeerModes = "允許對方切換顯示模式"
+    static let loginLaunch = "登入後自動開啟 ShareScreen"
+    static let statusHints = "狀態提示"
+    static let statusHintsHint = "在螢幕上方短暫顯示狀態"
     static let thisComputer = "這台電腦"
     static let noDevice = "尚未選擇裝置"
     static let noDeviceHint = "在下方選擇"
@@ -239,4 +242,16 @@ enum WorkspaceUI {
             }
         }
     }
+    static let iconHome = "house"
+    static let iconDisplays = "display"
+    static let iconSettings = "slider.horizontal.3"
+    static let iconThisMac = "laptopcomputer"
+    static let iconThisPC = "desktopcomputer"
+    static let iconGeneral = "link"
+    static let iconInput = "keyboard"
+    static let iconDisplay = "display.2"
+    static let iconFiles = "doc.on.clipboard"
+    static let iconDiagnostics = "stethoscope"
+    static let iconAbout = "shippingbox"
+    static let iconNetwork = "cable.connector"
 }

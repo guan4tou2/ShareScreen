@@ -98,7 +98,7 @@ struct DiagnosticOverview: View {
                 }
             }
             DashboardCard {
-                SectionHeading("本機狀態", icon: "desktopcomputer")
+                SectionHeading("本機狀態", icon: WorkspaceUI.iconThisPC)
                 LabeledContent("鍵鼠控制", value: app.accessibilityGranted ? "已授權" : "待授權")
                 LabeledContent("螢幕錄製", value: app.screenCaptureGranted ? "已授權" : "待授權")
                 Text(app.peerVersionMessage).font(.callout).foregroundStyle(.secondary)

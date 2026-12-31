@@ -1,0 +1,171 @@
+# ShareScreen 介面規範（Mac 與 Windows）
+
+本文件說明兩個 App 的介面怎樣保持一致：哪些內容由同一份來源產生、每頁放什麼、視覺與文案規則、每種狀態要怎樣設計，以及改介面時的流程與比對工具。
+
+- 架構與介面生命週期：[ARCHITECTURE.md](ARCHITECTURE.md) 第 9 節。
+- 0.15 介面重構的任務與進度：[PLAN_0.15_ROADMAP.md](PLAN_0.15_ROADMAP.md) Phase 4、Phase 5。
+- 實機驗收（主題、朗讀程式、DPI）：[HARDWARE_ACCEPTANCE.md](HARDWARE_ACCEPTANCE.md) 第 14 節。
+
+## 1. 單一來源：`scripts/workspace_ui.py`
+
+兩端看得到的文字、色票、尺寸和畫面狀態都寫在 `scripts/workspace_ui.py`。這個腳本產生兩個檔案，兩個檔案都不要手改：
+
+| 產物 | 使用端 |
+|---|---|
+| `apps/macos/Sources/ShareScreenApp/WorkspaceUI.swift` | Mac（`WorkspaceUI.home`、`WorkspaceUI.colorAccent`…） |
+| `crates/sharescreen-windows/native/workspace_ui.hpp` | Windows（`WorkspaceUI::home`、`darkPalette`…，另有 `utf8::` 版本） |
+
+| 區塊 | 內容 | 腳本檢查的項目 |
+|---|---|---|
+| `items` | 分頁名稱、按鈕、狀態詞、連線圖文字、配對步驟 | 無 |
+| `dark`／`light` | 依用途命名的顏色（`window`、`card`、`ink`、`muted`、`accent`、`ok`、`warn`、`danger`…） | 兩套主題的名稱相同；文字對所有底色至少 4.5:1（WCAG AA）；白字對 `accent`、`danger` 至少 4.5:1 |
+| `metrics` | 圓角、字級、間距 | 無 |
+| `states` | 每個畫面狀態的標題與主要動作 | 主要動作必須是已定義的按鈕名稱 |
+
+規則：
+
+1. 兩端都會顯示的文字，一律先加進 `items`，再由兩端引用。只在一端出現的文字（例如 Mac 權限、Windows 登入後啟動）可以留在該端的程式裡。
+2. 改完執行 `python3 scripts/workspace_ui.py` 重新產生檔案，再執行 `python3 scripts/workspace_ui.py --check` 確認產物與腳本一致。`verify.sh` 會跑同一項檢查。
+3. 顏色只用依用途命名的 token，不在程式裡寫色碼。系統高對比模式優先於兩套主題。
+
+## 2. 視窗骨架
+
+兩端都用同一個骨架：
+
+| 區域 | 內容 | Mac | Windows |
+|---|---|---|---|
+| 側邊欄 | 首頁、螢幕、設定三個分頁 | ⌘1–⌘3 | Ctrl+1–3 |
+| 側邊欄底部 | 這台電腦的名稱，下面寫「這台電腦」 | 有 | 有 |
+| 頁首 | 頁面標題、連線狀態膠囊 | 有 | 有 |
+| 內容 | 卡片，由上往下排 | `ScrollView` | 設定頁用滑鼠滾輪與 Page Up／Page Down 捲動 |
+| 頁尾 | 只有 Windows：關閉視窗的說明與「結束 ShareScreen」 | 無（選單列結束） | 有 |
+
+浮動視窗（狀態提示、貼上檔案進度）一律不搶焦點：Mac 用 `nonactivatingPanel`，Windows 用 `WS_EX_NOACTIVATE`。
+
+## 3. 各頁內容
+
+「兩端都有」的項目要用相同名稱、相同順序。「只在一端」的項目要能說出平台原因；說不出原因的就是差異，記到第 8 節。
+
+### 首頁
+
+1. 連線圖：左邊這台電腦，右邊對方電腦，中間是連線狀態與下一步提示（`link*`、`host*` 文字）。
+2. 配對／連線／控制三個步驟。
+3. 依狀態顯示：未配對時顯示配對精靈；已配對時顯示裝置與「連線到裝置」；連線後顯示控制與顯示模式。
+4. 已配對裝置、「顯示配對碼」「輸入對方的配對碼」。
+
+### 螢幕
+
+1. 排列畫布：拖曳螢幕方塊、自動貼齊、縮放。
+2. 點選螢幕後的資訊（名稱、尺寸、延伸設定）。
+3. 套用、取消、還原預設、重新偵測。
+4. 未連線時，對方螢幕標成示範。
+
+### 設定
+
+由上往下：連線與啟動、鍵盤與滑鼠、畫面與延伸桌面、共用剪貼簿與檔案，接著是平台專屬的卡片（Mac 權限、安裝與版本），最後是診斷（總覽、網路與連接埠、除錯）。
+
+只在一端出現、而且有平台原因的項目：
+
+| 項目 | 只在 | 原因 |
+|---|---|---|
+| Mac 權限（鍵鼠控制、螢幕錄製） | Mac | macOS TCC 權限 |
+| 延伸畫質情境 | Mac | 延伸桌面由 Mac 主控端編碼 |
+| 共用剪貼簿開關 | Mac | 由 Mac 主控端決定；Windows 只說明現況 |
+| 頁尾「結束 ShareScreen」 | Windows | Mac 從選單列結束 |
+
+兩端都有的開關要用 `workspace_ui.py` 的同一個名稱，例如 `loginLaunch`「登入後自動開啟 ShareScreen」與 `statusHints`「狀態提示」。
+
+## 4. 視覺規則
+
+- **字級只有三種**：`fontCaption` 12、`fontBody` 14、`fontTitle` 24。粗體只用在標題。
+- **顏色依用途使用**：
+  - `ok`（綠色）只用在已完成、已連線、已授權。
+  - `warn`（橘色）用在未連線、示範資料、需要注意但不是錯誤的狀態。
+  - `danger`（紅色）用在錯誤與停止。
+  - 一般說明用 `muted`。
+- **圓角與間距**：`radiusWindow` 14、`radiusCard` 12、`radiusControl` 8、`cardPadding` 20、`sectionGap` 16。
+- **圖示**：Mac 用 SF Symbols，Windows 用 Phosphor Icons。對照表在 `workspace_ui.py` 的 `icons`，每個用途一列，寫明兩端各用哪個圖示；兩端都從這裡取，不要各自挑。Windows 只內嵌表中的字形：改了表就執行 `scripts/phosphor_subset.py <Phosphor.ttf>` 重新產生 `phosphor_icons.hpp`，`--check` 會發現兩邊不一致。授權在 `vendor/phosphor/`，打包時由 `collect_licenses.py` 帶進安裝包。
+- **禁止**：紫色漸層、套版三張功能卡、標題上方的小字分類、裝飾性的類別膠囊、行內用 `·` `•` 分隔、裝飾性箭頭、脈衝圖示、發光文字、裝飾性表情符號、假儀表板、大段文字牆、虛構人名。
+
+## 5. 狀態
+
+每一頁都要設計好每一種狀態，切換狀態時版面不能跳動：
+
+| 狀態 | 要求 |
+|---|---|
+| 空狀態 | 說明為什麼是空的，並給出下一步（例如「尚未取得螢幕資訊」加「重新偵測」） |
+| 載入中 | 顯示正在做什麼；超過 1 秒的工作要能取消 |
+| 錯誤 | 白話說明原因與處理方式；不顯示原始錯誤字串（例如 `json malformed`） |
+| 停用 | 控制項灰掉，並說明為什麼不能用 |
+| 未連線、示範 | 用 `warn` 標明是示範資料 |
+
+`workspace_ui.py` 的 `states` 列出兩端共用的畫面狀態。新增狀態時，兩端要一起實作。
+
+## 6. 文案
+
+- 臺灣繁體中文，全形標點；技術名詞與產品名稱保留原文。
+- 按鈕用動詞開頭，兩端用同一個詞（`items` 裡的 `startSharing`、`connectDevice`…）。
+- 按下後會開新視窗或對話框的按鈕，名稱後面加「…」。
+- 句子短，一句說一件事；長說明改成滑鼠停留提示。
+- 不寫「失敗」來描述使用者自己取消的動作，要寫「已取消」。
+
+## 7. 無障礙
+
+- 對比由 `workspace_ui.py` 檢查；淺色主題、深色主題、系統高對比都要實際看過。
+- 每個可操作的元件都要有名稱：Mac 用 `accessibilityLabel`；Windows 自繪控制項用視窗文字或 MSAA 角色（參考 `paste_panel.hpp`、側邊欄分頁）。
+- 只靠鍵盤就能操作：分頁快捷鍵、Tab 順序、Esc 關閉對話框。
+- 動畫要遵守「減少動態效果」設定。
+
+## 8. 已知差異（2026-12-31 比對）
+
+第一次比對：Windows 安裝版 `0a1bfdc`（0.14.10-dev），Mac 為 `62f1f0a` 的原始碼。之後的狀態依 PR #6、#7 與 [12-31 實機紀錄](hardware-runs/2026-12-31.md) 更新。修正後把狀態改成「已修正」並寫上 commit 或 PR。
+
+| # | 差異 | 端 | 狀態 |
+|---|---|---|---|
+| 1 | 首頁殘留角色切換的空框與「連線到已啟用共享的裝置」 | Windows | 已修正（PR #6） |
+| 2 | 「螢幕」頁下半部是一大塊診斷文字框；Mac 把同樣的資訊放在「設定 → 診斷」 | Windows | 已修正：移到設定頁最後的「診斷」卡片，Windows 實機已確認（[12-31](hardware-runs/2026-12-31.md)） |
+| 3 | 設定頁沒有「診斷」區與「安裝與版本」區 | Windows | 已修正（PR #6）：兩張卡片都已加入 |
+| 4 | 側邊欄、設定卡片標題、側邊欄底部電腦名稱沒有圖示 | Windows | 已修正：改用 `workspace_ui.py` 的 `icons` 對照表與內嵌的 Phosphor 字形，2026-12-31 實機確認 |
+| 5 | 頁首配置不同 | 兩端 | 部分修正（PR #6）：Windows 狀態膠囊移到左上、標題在下，與 Mac 相同。刻意保留的差異：Windows 的配對／連線／控制步驟留在首頁連線圖裡，因為 Windows 頁首高度不夠 |
+| 6 | 未連線時頁首副標用綠色 | Windows | 已修正：只有已連線才用綠色，待機等待連線用 `warn`（與 PR #6 相同），Windows 實機已確認（[12-31](hardware-runs/2026-12-31.md)） |
+| 7 | 「設定延伸桌面…」在螢幕頁和設定頁各有一個 | Windows | 已修正：只留在螢幕頁，設定頁的說明指向它，Windows 實機已確認（[12-31](hardware-runs/2026-12-31.md)） |
+| 8 | 設定頁捲動後，控制項疊到頁首與頁尾 | Windows | 已修正：父視窗的 WS_CLIPCHILDREN 會跳過整個子視窗矩形，所以捲到可視區外或被上下緣切到的控制項改移到畫面外。2026-12-31 實機用滾輪捲動確認沒有殘影 |
+| 9 | 設定「共用剪貼簿與檔案」沒有說明複製貼上檔案 | Mac | 已修正（`62f1f0a`） |
+| 10 | 同一個開關兩端名稱不同：登入啟動、狀態提示；這些文字沒有放進 `workspace_ui.py` | 兩端 | 已修正：改用 `loginLaunch`、`statusHints`，Windows 實機已確認（[12-31](hardware-runs/2026-12-31.md)） |
+| 11 | 「螢幕」頁未連線時只有一個按鈕，下方大片空白；Mac 未連線時顯示示範排列 | Windows | 已修正：顯示空狀態卡片，說明連線後才能排列，並提供「到首頁連線」與「設定延伸桌面…」，2026-12-31 實機確認 |
+| 12 | 設定頁兩個滑桿的無障礙名稱是目前數值（「1.0×」），不是「游標移動」「捲動」；「慢／標準／快」沒有說明是速度 | Windows | 已修正：明確設定 MSAA 名稱，2026-12-31 以 UI Automation 確認 |
+
+## 9. 改介面時的流程
+
+1. 先確認改動屬於第 1 節的哪一個區塊；兩端共用的內容改在 `workspace_ui.py`。
+2. 一端改了版面或流程，另一端在同一個 PR 改，或在第 8 節記下差異與原因。
+3. 執行第 10 節的工具，產生兩端截圖，逐頁對照第 3 節。至少看深色與淺色兩種主題。
+4. 檢查第 5 節的每一種狀態，以及第 4 節的禁止事項。
+5. 使用者看得到的變更寫進 `CHANGELOG.md` 的「未發佈」；沒有在實機看過就寫「尚未實機驗收」。
+6. 實機截圖與觀察寫進 `docs/hardware-runs/`。
+
+## 10. 截圖與比對工具
+
+**Mac**：在背景把三頁畫成 PNG，不需要操作視窗，也不會動到鍵鼠。
+
+```sh
+cd apps/macos
+SHARESCREEN_UI_SNAPSHOT_DIR=/path/to/out swift test --filter UISnapshotTests
+```
+
+- 產出 `mac-{dark,light}-{home,displays,settings}.png`；設定頁依內容高度輸出整頁。
+- 使用測試用的空設定，所以畫面是「未配對」狀態，有些錯誤訊息（例如 `json malformed`）只出現在測試資料裡。
+- 沒有設定環境變數時，這個測試會略過，不影響 `verify.sh`。
+- Debug 版也可以用 `SHARESCREEN_UI_TAB=displays|settings` 讓 App 開在指定分頁。
+
+**Windows**：在 Windows 上截 ShareScreen 視窗的每一頁。這個腳本用視窗訊息切換分頁，不送出鍵鼠輸入，也只截 ShareScreen 視窗。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\capture_windows_ui.ps1 -Out $env:TEMP\sharescreen-ui
+```
+
+- 產出 `windows-home.png`、`windows-displays.png`、`windows-settings-0.png` 到 `windows-settings-4.png`（捲動 4 次）。
+- PrintWindow 可能忽略設定頁捲動時的裁切區域；截圖上的疊字要在實體螢幕上確認，才能當成 bug 回報。
+- 從 Mac 透過 hc 執行時，先用 `hc file write` 把腳本放到 Windows，再用 `hc exec` 執行，用 base64 把圖傳回來。
+
+兩端的狀態不同時（例如一端已配對、另一端未配對），只比較版面結構與用詞，不比較顯示的內容。

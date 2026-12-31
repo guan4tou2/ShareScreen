@@ -151,6 +151,7 @@ fn main() {
         }
     }
     println!("cargo:rerun-if-changed=native/workspace_ui.hpp");
+    println!("cargo:rerun-if-changed=native/phosphor_icons.hpp");
     println!("cargo:rerun-if-changed=native/manager_layout.hpp");
     println!("cargo:rerun-if-changed=native/manager_rpc.hpp");
     println!("cargo:rerun-if-changed=native/manager_theme.hpp");

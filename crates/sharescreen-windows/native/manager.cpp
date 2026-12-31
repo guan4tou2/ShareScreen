@@ -5,6 +5,7 @@
 #include <windows.h>
 #include "role_switch.hpp"
 #include "workspace_ui.hpp"
+#include "phosphor_icons.hpp"
 #include "input_options.hpp"
 #include <shellapi.h>
 #include <shlobj.h>
@@ -225,7 +226,9 @@ static bool workspace_live=false,receive_selected=false,session_busy=false,can_s
 // Standby (0.15): sharing runs with nobody connected, so paired computers can connect in.
 static bool standby_on=false;
 static bool pairForm=false,hasPeers=false,canTransfer=false;
-static HWND roles[2],home_pair,screen_hint,detail_button;
+static HWND roles[2],home_pair,screen_hint,detail_button,screens_empty;
+// Screens before a connection: nothing to arrange yet, so say why and where to go (docs/UI_GUIDELINES.md 5).
+static bool screensEmpty();
 static HWND badge,heroView,displayNote;
 // Settings is one page of four cards, the same as the Mac app. Positions are 96-DPI units from
 // the top of the page, before scrolling.
@@ -251,32 +254,22 @@ static Gdiplus::Color gp(COLORREF c,BYTE alpha=255){return Gdiplus::Color(alpha,
 // Phosphor-style outline glyphs, in the hand-drawn style of the hero icons: centred at (cx,cy)
 // inside a box of edge `size`, stroked with rounded caps. Used by the sidebar tabs and the
 // sidebar footer so the chrome carries icons like the Mac's.
-enum class Glyph { House, Monitor, Gear };
-static void drawGlyph(Gdiplus::Graphics& g, Glyph kind, float cx, float cy, float size, COLORREF color){
-    Gdiplus::Pen pen(gp(color), std::max(1.2f, size/11.0f));
-    pen.SetStartCap(Gdiplus::LineCapRound); pen.SetEndCap(Gdiplus::LineCapRound); pen.SetLineJoin(Gdiplus::LineJoinRound);
-    const float h=size/2.0f;
-    switch(kind){
-        case Glyph::House:{
-            Gdiplus::PointF roof[3]={{cx-h,cy-size*0.10f},{cx,cy-h},{cx+h,cy-size*0.10f}};
-            g.DrawLines(&pen,roof,3);
-            g.DrawRectangle(&pen,Gdiplus::RectF(cx-h*0.72f,cy-size*0.10f,size*0.72f,h+size*0.10f));
-            break;
-        }
-        case Glyph::Monitor:{
-            g.DrawRectangle(&pen,Gdiplus::RectF(cx-h,cy-h,size,size*0.60f));
-            g.DrawLine(&pen,cx,cy-h+size*0.60f,cx,cy+h-size*0.16f);
-            g.DrawLine(&pen,cx-size*0.24f,cy+h,cx+size*0.24f,cy+h);
-            break;
-        }
-        case Glyph::Gear:{
-            const float ro=size*0.30f,ri=size*0.13f,tooth=size*0.12f;
-            g.DrawEllipse(&pen,cx-ro,cy-ro,ro*2,ro*2);
-            g.DrawEllipse(&pen,cx-ri,cy-ri,ri*2,ri*2);
-            for(int i=0;i<8;i++){const float a=i*(3.1415926f/4.0f);g.DrawLine(&pen,cx+cosf(a)*ro,cy+sinf(a)*ro,cx+cosf(a)*(ro+tooth),cy+sinf(a)*(ro+tooth));}
-            break;
-        }
+// Icons are Phosphor glyphs (docs/UI_GUIDELINES.md 4), embedded as a small font that
+// scripts/phosphor_subset.py cuts down to the icons workspace_ui.py lists.
+static HANDLE iconFontResource=nullptr;
+// Draws one icon centred on (cx, cy), size pixels tall. Draws nothing if the font did not load.
+static void drawIcon(HDC dc,const wchar_t* glyph,int cx,int cy,int size,COLORREF color){
+    if(!iconFontResource){
+        DWORD fonts=0;
+        iconFontResource=AddFontMemResourceEx((void*)sharescreen::icons::phosphorFont,sizeof(sharescreen::icons::phosphorFont),nullptr,&fonts);
+        if(!iconFontResource)return;
     }
+    HFONT f=CreateFontW(-size,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_TT_ONLY_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"Phosphor");
+    if(!f)return;
+    HGDIOBJ old=SelectObject(dc,f);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,color);
+    RECT r{cx-size,cy-size,cx+size,cy+size};
+    DrawTextW(dc,glyph,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+    SelectObject(dc,old);DeleteObject(f);
 }
 static void drawSidebarTab(const DRAWITEMSTRUCT& item){
  auto dc=item.hDC;RECT rect=item.rcItem;int saved=SaveDC(dc);
@@ -291,11 +284,10 @@ static void drawSidebarTab(const DRAWITEMSTRUCT& item){
  SetBkMode(dc,TRANSPARENT);SelectObject(dc,font);
  const COLORREF tabInk=systemContrast&&selected?GetSysColor(COLOR_HIGHLIGHTTEXT):selected?rgb24(palette->accentInk):inkColor;
  RECT label=rect;label.left+=S(12);label.right-=S(12);
- {   // Phosphor-style tab icon on the left: Home/Displays/Settings → house/monitor/gear.
-   Gdiplus::Graphics g(dc);g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-   const Glyph gk=int(item.CtlID)==41?Glyph::Monitor:int(item.CtlID)==43?Glyph::Gear:Glyph::House;
-   drawGlyph(g,gk,float(label.left+S(9)),float((rect.top+rect.bottom)/2),float(S(17)),tabInk);
- }
+ // The same icons as the Mac sidebar: house, monitor, sliders.
+ drawIcon(dc,int(item.CtlID)==41?WorkspaceUI::iconDisplays:int(item.CtlID)==43?WorkspaceUI::iconSettings:WorkspaceUI::iconHome,
+          label.left+S(9),(rect.top+rect.bottom)/2,S(18),tabInk);
+ SelectObject(dc,font);
  label.left+=S(26);
  SetTextColor(dc,tabInk);
  auto title=text(item.hwndItem);
@@ -451,6 +443,10 @@ static void accSetup(){
     accName(screen_info,L"螢幕與連線資訊");accName(diag_edit,L"診斷內容");accName(pair_code_edit,L"本機配對碼");accName(diag_summary,L"診斷摘要");
     accName(out_ip,WorkspaceUI::peerAddress);accName(out_code,WorkspaceUI::sixDigitCode);accName(out_peer,WorkspaceUI::pairedDevices);
     accName(peers,L"已配對的裝置");
+    // Sliders take the nearest earlier label as their name, which is the value (1.0×), not the
+    // setting; name them, and say which setting the speed presets change.
+    accName(GetDlgItem(window,80),WorkspaceUI::pointer);accName(GetDlgItem(window,81),WorkspaceUI::scroll);
+    accName(GetDlgItem(window,76),L"速度：慢");accName(GetDlgItem(window,77),L"速度：標準");accName(GetDlgItem(window,78),L"速度：快");
     accName(GetDlgItem(window,34),WorkspaceUI::windowsMode);accName(GetDlgItem(window,35),WorkspaceUI::macMode);
 }
 static bool contains(const std::vector<HWND>& group, HWND c){
@@ -462,12 +458,12 @@ static bool settingsSlot(HWND c,int& x,int& y,int& w,int& h){
     if(!c)return false;
     const int id=GetDlgCtrlID(c);
     auto at=[&](int top,int nx,int nw,int nh){y=top;if(nx>=0)x=nx;if(nw>=0)w=nw;if(nh>=0)h=nh;return true;};
-    if(c==sectionTitle)return at(SET_GENERAL+17,36,686,24);
+    if(c==sectionTitle)return at(SET_GENERAL+17,72,650,24);
     if(c==startup)return at(SET_GENERAL+56,36,460,26);
     if(c==check_update)return at(SET_ABOUT+50,540,175,34);
     if(c==status_hud)return at(SET_GENERAL+92,36,460,26);
     if(c==sectionNote)return at(SET_GENERAL+122,36,680,24);
-    if(c==sectionInput)return at(SET_INPUT+17,36,686,24);
+    if(c==sectionInput)return at(SET_INPUT+17,72,650,24);
     if(id>=76&&id<=79)return at(SET_INPUT+47,-1,-1,29);
     if(id==86)return at(SET_INPUT+51,-1,-1,24);
     if(id==82||id==84)return at(SET_INPUT+84,-1,-1,23);
@@ -475,17 +471,16 @@ static bool settingsSlot(HWND c,int& x,int& y,int& w,int& h){
     if(id==80||id==81)return at(SET_INPUT+(id==80?108:173),-1,-1,34);
     if(id>=50&&id<=52)return at(SET_INPUT+(id==51?218:id==50?251:284),36,680,30);
     if(c==settings_help)return at(SET_INPUT+317,36,680,42);
-    if(c==sectionDisplay)return at(SET_DISPLAY+17,36,686,24);
+    if(c==sectionDisplay)return at(SET_DISPLAY+17,72,650,24);
     if(c==displayNote)return at(SET_DISPLAY+50,36,680,44);
-    if(id==39)return at(SET_DISPLAY+104,36,230,32);
-    if(c==sectionFiles)return at(SET_FILES+17,36,686,24);
+    if(c==sectionFiles)return at(SET_FILES+17,72,650,24);
     if(c==clipboard_note)return at(SET_FILES+52,36,680,26);
     if(c==transfer_state)return at(SET_FILES+88,36,680,42);
     if(id>=30&&id<=32)return at(SET_FILES+140,id==30?36:id==31?200:364,150,32);
-    if(c==sectionDiag)return at(SET_DIAG+17,36,686,24);
+    if(c==sectionDiag)return at(SET_DIAG+17,72,650,24);
     if(c==diag_summary)return at(SET_DIAG+50,36,680,92);
     if(id==55)return at(SET_DIAG+150,36,230,32);
-    if(c==sectionAbout)return at(SET_ABOUT+17,36,686,24);
+    if(c==sectionAbout)return at(SET_ABOUT+17,72,650,24);
     if(c==about_version)return at(SET_ABOUT+52,36,460,24);
     return false;
 }
@@ -504,6 +499,7 @@ static int settingsMax(){
     int top,bottom;settingsView(r,top,bottom);
     return std::max(0,int(SET_END)-MulDiv(bottom,96,int(dpi)));
 }
+static bool screensEmpty(){return !setup&&page==1&&!workspace_live&&!can_send;}
 static void relayout(){
     RECT r{};if(!GetClientRect(window,&r))return;
     int viewTop=0,viewBottom=0;
@@ -528,6 +524,10 @@ static void relayout(){
             if(p.c==screen_info&&workspace_live)y=S(312);
             if(p.c==screen_info&&!workspace_live)y=S(page==1?274:319);
             if(p.c==home_help)y=S(235);
+            if(screensEmpty()){
+                if(p.c==screen_hint){x=S(36);y=S(150);width=S(680);}
+                if(id==39){x=S(226);y=S(240);width=S(230);height=S(32);}
+            }
             if(p.c==btn_stop){x=S(564);y=S(13);width=S(176);height=S(34);}
             if(p.c==btn_start||p.c==btn_refresh)y=S(271);
             if(p.c==btn_refresh)x=S(362);
@@ -591,7 +591,13 @@ static void relayout(){
         // Cut settings controls at the edges of the scrolling area, so they never cover the
         // page header or the footer. The cut is set before the move, and the move copies no
         // old pixels: otherwise a control scrolled under the header leaves its picture there.
+        // A control that is not wholly inside the scrolling area moves outside the window. A
+        // window region does not help: the window still leaves out the control's whole
+        // rectangle when it repaints, so the part cut off kept old pixels over the header or
+        // footer (2026-12-31 Windows runs, for empty and for partial regions). The control
+        // stays visible, so Tab still reaches it and revealSetting scrolls it into view.
         const bool clipped=contains(clippedControls,p.c);
+        if(settingsItem&&(y<viewTop||y+height>viewBottom)){y=-S(4000)-height;settingsItem=false;}
         if(settingsItem){
             const int top=std::max(0,viewTop-y),bottom=std::max(top,std::min(height,viewBottom-y));
             if(top==0&&bottom==height){
@@ -686,7 +692,9 @@ static void apply_view(){
     show(GetDlgItem(window,37),controls&&workspace_live);
     show(GetDlgItem(window,38),can_send&&(page==1||page==0));
     // 「設定延伸桌面…」只留設定頁的「畫面與延伸桌面」區（有區塊標題與說明），不再於螢幕頁重複出現。
-    show(GetDlgItem(window,39),settings&&!workspace_live);
+    // 「設定延伸桌面…」只在「螢幕」頁：它和螢幕排列是同一件事；設定頁的說明指向這裡。
+    show(GetDlgItem(window,39),page==1&&!workspace_live);
+    show(screens_empty,screensEmpty());show(GetDlgItem(window,57),screensEmpty());
     for(int id=34;id<=36;id++)show(GetDlgItem(window,id),controls&&workspace_live);
     show(home_help,page==0&&!workspace_live);
     show(diag_edit,diag);
@@ -1150,6 +1158,7 @@ static void paintWorkspace(HDC dc,const RECT& client){
             }
         }
         if(page==4)card(186,MulDiv(client.bottom,96,dpi)-135,true);
+        if(screensEmpty())card(130,292,true);
         if(page==0&&workspace_live)card(140+shift,461+shift,false);
         if(page==0&&!workspace_live)card(226+shift,(pairForm?506:460)+shift,false);
         // Role switch removed in 0.15; its background well is no longer drawn.
@@ -1157,7 +1166,25 @@ static void paintWorkspace(HDC dc,const RECT& client){
     SetBkMode(dc,TRANSPARENT);SelectObject(dc,font);
     // Sidebar footer: a small monitor icon, then which computer this is.
     RECT name{S(44),client.bottom-S(62),S(SIDE)-S(20),client.bottom-S(42)},role{S(44),client.bottom-S(40),S(SIDE)-S(20),client.bottom-S(20)};
-    {Gdiplus::Graphics g(dc);g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);drawGlyph(g,Glyph::Monitor,float(S(32)),float(client.bottom-S(52)),float(S(16)),inkColor);}
+    drawIcon(dc,WorkspaceUI::iconThisPC,S(32),client.bottom-S(52),S(18),inkColor);SelectObject(dc,font);
+    // Settings card headings: the Mac's icon in a tinted square, left of each title, cut to the
+    // scrolling area like the cards.
+    if(page==3){
+        int top,bottom;settingsView(client,top,bottom);
+        const int saved=SaveDC(dc);IntersectClipRect(dc,left,top,right,bottom);
+        const HWND titles[]={sectionTitle,sectionInput,sectionDisplay,sectionFiles,sectionDiag,sectionAbout};
+        const wchar_t* glyphs[]={iconGeneral,iconInput,iconDisplay,iconFiles,iconDiagnostics,iconAbout};
+        auto tint=CreateSolidBrush(systemContrast?canvasColor:rgb24(palette->accentTint));
+        for(int i=0;i<6;++i){
+            if(!titles[i])continue;
+            RECT at{};GetWindowRect(titles[i],&at);MapWindowPoints(nullptr,window,(POINT*)&at,2);
+            const int cx=at.left-S(20),cy=(at.top+at.bottom)/2,half=S(13);
+            SelectObject(dc,tint);SelectObject(dc,GetStockObject(NULL_PEN));
+            RoundRect(dc,cx-half,cy-half,cx+half+1,cy+half+1,S(radiusControl),S(radiusControl));
+            drawIcon(dc,glyphs[i],cx,cy,S(16),systemContrast?inkColor:rgb24(palette->accentInk));
+        }
+        RestoreDC(dc,saved);DeleteObject(tint);SelectObject(dc,font);
+    }
     SetTextColor(dc,inkColor);DrawTextW(dc,computerName().c_str(),-1,&name,DT_LEFT|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);
     SetTextColor(dc,mutedColor);DrawTextW(dc,thisComputer,-1,&role,DT_LEFT|DT_SINGLELINE|DT_NOPREFIX);
     // Role switch removed in 0.15; the hint that sat beside it is no longer drawn.
@@ -1206,8 +1233,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             WorkspaceUI::overview,WorkspaceUI::network,WorkspaceUI::debug};
         for(int i=4;i<7;i++)control(L"BUTTON",groups[i],60+i,20,146,100,30,0,WS_TABSTOP|BS_OWNERDRAW);
         sectionDisplay=control(L"STATIC",WorkspaceUI::displayTitle,0,36,205,680,24,0,SS_NOPREFIX);
-        sectionNote=control(L"STATIC",L"配對、選擇或移除裝置都在首頁；選好裝置會自動尋找位址。",0,36,250,680,44,0,SS_NOPREFIX);
-        displayNote=control(L"STATIC",L"在「螢幕」選擇要分享的桌面；延伸桌面的畫質在主控端的「設定」調整。",0,36,250,680,44,0,SS_NOPREFIX);
+        sectionNote=control(L"STATIC",L"狀態提示會在螢幕上方短暫顯示狀態；登入後自動開啟需先完成配對。",0,36,250,680,44,0,SS_NOPREFIX);
+        displayNote=control(L"STATIC",L"在「螢幕」選擇要分享的桌面或按「設定延伸桌面…」；延伸桌面的畫質在主控端的「設定」調整。",0,36,250,680,44,0,SS_NOPREFIX);
         const wchar_t* metrics[]={WorkspaceUI::rtt,WorkspaceUI::sent,WorkspaceUI::received,WorkspaceUI::painted};
         for(int i=0;i<4;i++){
             control(L"STATIC",metrics[i],87+i,36+170*i,235,163,23,0);
@@ -1234,6 +1261,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         control(L"STATIC",L"螢幕排列預覽",37,20,220,218,44,0,SS_OWNERDRAW|SS_NOPREFIX);
         control(L"BUTTON",L"分享本機畫面…",38,248,220,252,32,0,WS_TABSTOP|BS_OWNERDRAW);
         control(L"BUTTON",L"設定延伸桌面…",39,510,220,230,32,0,WS_TABSTOP);
+        screens_empty=control(L"STATIC",L"連線後可以拖曳排列兩台電腦的螢幕，游標會從相鄰的邊緣跨到對方。先到首頁連線到已配對的裝置。",0,36,186,680,44,0,SS_NOPREFIX);
+        control(L"BUTTON",L"到首頁連線",57,36,240,180,32,0,WS_TABSTOP);
         screen_info=control(L"EDIT",L"",0,20,220,720,190,0,ES_READONLY|ES_MULTILINE|WS_VSCROLL|WS_TABSTOP);
         clipboard_note=control(L"STATIC",L"主控端開啟共用剪貼簿後，文字與 PNG 圖片（最多 4 MiB）都會同步。",0,20,390,720,26,0,SS_NOPREFIX);
         check_update=control(L"BUTTON",WorkspaceUI::checkUpdates,33,565,170,175,34,0,WS_TABSTOP);
@@ -1300,8 +1329,8 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         // 底部資訊與控制（對齊視窗底緣，永不被版面擠出）
         notice=control(L"STATIC",L"",0,20,0,720,44,76,SS_NOPREFIX);
         hint_label=control(L"STATIC",L"關閉視窗會縮小到通知區，共享不會中斷。",0,20,0,720,20,52,SS_NOPREFIX);
-        startup=control(L"BUTTON",L"登入 Windows 後自動啟動（需先完成配對）",4,20,0,304,26,16,BS_AUTOCHECKBOX|WS_TABSTOP);
-        status_hud=control(L"BUTTON",L"延伸桌面開關或控制開始、停止時顯示狀態提示",98,36,0,460,26,0,BS_AUTOCHECKBOX|WS_TABSTOP);
+        startup=control(L"BUTTON",WorkspaceUI::loginLaunch,4,20,0,304,26,16,BS_AUTOCHECKBOX|WS_TABSTOP);
+        status_hud=control(L"BUTTON",WorkspaceUI::statusHints,98,36,0,460,26,0,BS_AUTOCHECKBOX|WS_TABSTOP);
         SendMessageW(status_hud,BM_SETCHECK,sharescreen::hud::enabled()?BST_CHECKED:BST_UNCHECKED,0);
         // Files move by copy and paste (0.15). Save and skip appear only for a file that an
         // older Mac sent with its send button.
@@ -1319,9 +1348,10 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         RECT box;GetWindowRect(c,&box);MapWindowPoints(nullptr,h,(POINT*)&box,2);
         RECT bounds;GetClientRect(h,&bounds);
         bool card=page==3?isSetting(c):page==4&&box.top>=S(187)&&box.top<bounds.bottom-S(122);
+        if(screensEmpty()&&(c==screen_hint||c==screens_empty))card=true;
         if(msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORLISTBOX||c==screen_info)card=true;
         SetBkColor(dc,card?panelColor:canvasColor);
-        SetTextColor(dc,c==state_label?state_colour:(!IsWindowEnabled(c)||c==hint_label||c==pair_detail_label||c==next_label||c==sectionNote||c==displayNote||c==settings_help?mutedColor:inkColor));
+        SetTextColor(dc,c==state_label?state_colour:(!IsWindowEnabled(c)||c==hint_label||c==pair_detail_label||c==next_label||c==sectionNote||c==displayNote||c==settings_help||c==screens_empty?mutedColor:inkColor));
         return (LRESULT)(card?panelBrush:canvasBrush);
     }
     if((msg==WM_PAINT||msg==WM_PRINTCLIENT)&&!setup&&canvasBrush){
@@ -1383,6 +1413,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         if(!setup&&id==49){pairForm=!pairForm;if(!manual&&!pairForm)SetWindowTextW(out_ip,L"");if(!pairForm)SetWindowTextW(out_code,L"");apply_view();refresh();return 0;}
         if(!setup&&id==47){page=2;apply_view();result(call(R"({"op":"pair_start"})"));refresh();return 0;}
         if(!setup&&(id==48||id==55)){diagnostic=0;nextReport=0;page=4;apply_view();refresh(true);return 0;}
+        if(!setup&&id==57){SendMessageW(h,WM_COMMAND,40,0);return 0;}
         if(!setup&&id==39){
             if(MessageBoxW(window,L"已安裝虛擬顯示器或已接上第二台螢幕時，請在 Windows 顯示設定選擇「延伸」。開啟顯示設定？",L"設定延伸桌面",MB_OKCANCEL)==IDOK)
                 ShellExecuteW(window,L"open",L"ms-settings:display",nullptr,nullptr,SW_SHOWNORMAL);
