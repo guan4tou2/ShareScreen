@@ -187,7 +187,7 @@ struct SettingsExpanderCard<Badge: View, Content: View>: View {
                         .foregroundStyle(WorkspacePalette.ink)
                     Spacer(minLength: 12)
                     badge
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    Image(systemName: expanded ? WorkspaceUI.iconExpanded : WorkspaceUI.iconCollapsed)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(WorkspacePalette.muted)
                         .frame(width: 14)

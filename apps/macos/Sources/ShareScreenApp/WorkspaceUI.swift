@@ -267,4 +267,6 @@ enum WorkspaceUI {
     static let iconDiagnostics = "stethoscope"
     static let iconAbout = "shippingbox"
     static let iconNetwork = "cable.connector"
+    static let iconExpanded = "chevron.down"
+    static let iconCollapsed = "chevron.right"
 }

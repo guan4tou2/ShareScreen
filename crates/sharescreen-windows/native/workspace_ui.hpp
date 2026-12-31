@@ -322,4 +322,6 @@ inline constexpr auto iconFiles = L"\xE198";  // Phosphor clipboard-text
 inline constexpr auto iconDiagnostics = L"\xE7EA";  // Phosphor stethoscope
 inline constexpr auto iconAbout = L"\xE390";  // Phosphor package
 inline constexpr auto iconNetwork = L"\xEB56";  // Phosphor plugs
+inline constexpr auto iconExpanded = L"\xE136";  // Phosphor caret-down
+inline constexpr auto iconCollapsed = L"\xE13A";  // Phosphor caret-right
 }

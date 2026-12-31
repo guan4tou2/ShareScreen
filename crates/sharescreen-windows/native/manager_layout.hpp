@@ -47,15 +47,27 @@ inline std::vector<Span> hstack(int left, int width, int gap, int count) {
 // The settings page: General, Input, Display, Files, Diagnostics and About cards, in 96-DPI units.
 // Display holds only its note: "設定延伸桌面…" lives on Screens.
 enum SettingsSection { settingsGeneral, settingsInput, settingsDisplay, settingsFiles, settingsDiag, settingsAbout, settingsCount };
-inline constexpr int settingsCardHeight[settingsCount] = {150, 365, 104, 186, 182, 118};
+// Diagnostics is 198 so its button keeps the card padding below it (2026-12-31 Windows run).
+inline constexpr int settingsCardHeight[settingsCount] = {150, 365, 104, 186, 198, 118};
+// A collapsed card keeps only its title row, the same as the Mac's SettingsExpanderCard.
+inline constexpr int settingsCollapsedHeight = 58;
+// Cards that can collapse, as on the Mac: General and Files always stay open.
+inline constexpr bool settingsCollapsible[settingsCount] = {false, true, true, false, true, true};
+// The cards, open or collapsed; open[i] is ignored for cards that cannot collapse.
+inline Column settingsColumnFor(const bool (&open)[settingsCount]) {
+    auto height = [&](SettingsSection s) {
+        return settingsCollapsible[s] && !open[s] ? settingsCollapsedHeight : settingsCardHeight[s];
+    };
+    return vstack(104, {{height(settingsGeneral), 46},
+                        {height(settingsInput), 12},
+                        {height(settingsDisplay), 12},
+                        {height(settingsFiles), 12},
+                        {height(settingsDiag), 12},
+                        {height(settingsAbout), 12}});
+}
 inline const Column& settingsColumn() {
-    static const Column column = vstack(
-        104, {{settingsCardHeight[settingsGeneral], 46},
-              {settingsCardHeight[settingsInput], 12},
-              {settingsCardHeight[settingsDisplay], 12},
-              {settingsCardHeight[settingsFiles], 12},
-              {settingsCardHeight[settingsDiag], 12},
-              {settingsCardHeight[settingsAbout], 12}});
+    static constexpr bool all[settingsCount] = {true, true, true, true, true, true};
+    static const Column column = settingsColumnFor(all);
     return column;
 }
 inline int settingsTop(SettingsSection section) { return settingsColumn().tops[section]; }

@@ -16,8 +16,18 @@ int main() {
     assert(layout::settingsTop(layout::settingsDisplay) == 677);
     assert(layout::settingsTop(layout::settingsFiles) == 793);
     assert(layout::settingsTop(layout::settingsDiag) == 991);
-    assert(layout::settingsTop(layout::settingsAbout) == 1185);
-    assert(layout::settingsEnd() == 1315);
+    assert(layout::settingsTop(layout::settingsAbout) == 1201);
+    assert(layout::settingsEnd() == 1331);
+    // Collapsed cards keep their title row and pull the cards after them up.
+    {
+        const bool open[layout::settingsCount] = {false, true, false, true, false, false};
+        const auto column = layout::settingsColumnFor(open);
+        assert(column.tops[layout::settingsInput] == 300);  // General cannot collapse.
+        assert(column.tops[layout::settingsFiles] == 677 + layout::settingsCollapsedHeight + 12);
+        assert(column.tops[layout::settingsAbout] ==
+               column.tops[layout::settingsDiag] + layout::settingsCollapsedHeight + 12);
+        assert(column.end == column.tops[layout::settingsAbout] + layout::settingsCollapsedHeight + 12);
+    }
     // Cards never overlap.
     for (int i = 0; i + 1 < layout::settingsCount; ++i)
         assert(layout::settingsTop(layout::SettingsSection(i)) + layout::settingsCardHeight[i] <

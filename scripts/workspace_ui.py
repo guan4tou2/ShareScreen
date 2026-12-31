@@ -170,6 +170,8 @@ icons = [
     ("iconDiagnostics", "stethoscope", "stethoscope", 0xE7EA),
     ("iconAbout", "shippingbox", "package", 0xE390),
     ("iconNetwork", "cable.connector", "plugs", 0xEB56),
+    ("iconExpanded", "chevron.down", "caret-down", 0xE136),
+    ("iconCollapsed", "chevron.right", "caret-right", 0xE13A),
 ]
 if "--icons" in sys.argv:
     print(",".join(f"U+{code:04X}" for _, _, _, code in icons))
