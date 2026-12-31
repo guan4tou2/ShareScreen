@@ -17,7 +17,7 @@ struct PadColors {
 };
 PadColors padColors() {
     using namespace sharescreen::theme;
-    const auto choice = choose(appsUseLightTheme(), highContrastOn());
+    const auto choice = choose(highContrastOn());
     auto pick = [&](unsigned value, int system) {
         return choice.systemColors ? GetSysColor(system) : (COLORREF)rgb24(value);
     };
@@ -27,7 +27,7 @@ PadColors padColors() {
 }
 void darkTitleBar(HWND w) {
     using namespace sharescreen::theme;
-    BOOL dark = choose(appsUseLightTheme(), highContrastOn()).dark;
+    BOOL dark = choose(highContrastOn()).dark;
     if (auto dll = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
         using SetAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
         if (auto set = (SetAttribute)GetProcAddress(dll, "DwmSetWindowAttribute")) set(w, 20, &dark, sizeof(dark));

@@ -187,14 +187,12 @@ static COLORREF canvasColor,panelColor,inkColor,mutedColor,lineColor,accentColor
 static COLORREF wellColor,hoverColor,accentHoverColor,accentInkColor,accentTintColor,focusColor,
     dangerColor,dangerHoverColor,stateTint;
 static COLORREF rgb24(unsigned rgb){return (COLORREF)sharescreen::theme::rgb24(rgb);}
-// The colour set that matches Windows' app theme (0.15); high contrast still wins.
+// The one dark colour set, the same as the Mac; high contrast still wins.
 static const WorkspaceUI::Palette* palette=&WorkspaceUI::darkPalette;
-static bool systemLight(){return sharescreen::theme::appsUseLightTheme();}
 static void applyPalette(HWND h){
     HIGHCONTRASTW contrast{};contrast.cbSize=sizeof(contrast);
     systemContrast=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(contrast),&contrast,0)&&(contrast.dwFlags&HCF_HIGHCONTRASTON);
-    // Follows the Windows app theme, the same as the Mac app; high contrast still wins.
-    const auto choice=sharescreen::theme::choose(systemLight(),systemContrast);
+    const auto choice=sharescreen::theme::choose(systemContrast);
     palette=choice.palette;darkUI=choice.dark;
     auto color=[](unsigned value,int system){return systemContrast?GetSysColor(system):rgb24(value);};
     using namespace WorkspaceUI;

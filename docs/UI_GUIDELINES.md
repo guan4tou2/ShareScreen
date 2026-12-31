@@ -26,7 +26,7 @@
 
 1. 兩端都會顯示的文字，一律先加進 `items`，再由兩端引用。只在一端出現的文字（例如 Mac 權限、Windows 登入後啟動）可以留在該端的程式裡。
 2. 改完執行 `python3 scripts/workspace_ui.py` 重新產生檔案，再執行 `python3 scripts/workspace_ui.py --check` 確認產物與腳本一致。`verify.sh` 會跑同一項檢查。
-3. 顏色只用依用途命名的 token，不在程式裡寫色碼。系統高對比模式優先於兩套主題。
+3. 顏色只用依用途命名的 token，不在程式裡寫色碼。兩端只有一套深色色票；Windows 開啟系統高對比時改用系統色。
 
 ## 2. 視窗骨架
 
@@ -78,7 +78,8 @@
 ## 4. 視覺規則
 
 - **字級只有三種**：`fontCaption` 12、`fontBody` 14、`fontTitle` 24。粗體只用在標題。
-- **底色階梯**：`window` < `sidebar` < `card` < `well` < `hover`，由暗到亮（淺色主題由亮到暗）。每一階的差距要大到能看出滑鼠移過。不在程式裡寫色碼，也不用系統色（`.orange`、`.green`、`Color.red`、`.accentColor`）。
+- **單一深色主題（柔霧青）**：兩端統一使用同一套深色色票（不區分淺色／深色切換），Mac 透過 `.preferredColorScheme(.dark)` 鎖定原生控制項外觀，Windows 保留系統高對比模式優先覆蓋。
+- **底色階梯**：`window` < `sidebar` < `card` < `well` < `hover`，由暗到亮。每一階的差距要大到能看出滑鼠移過。不在程式裡寫色碼，也不用系統色（`.orange`、`.green`、`Color.red`、`.accentColor`）。
 - **顏色依用途使用**：
 
   | Token | 用途 | 不能用在 |
@@ -128,7 +129,7 @@
 
 ## 7. 無障礙
 
-- 對比由 `workspace_ui.py` 檢查；淺色主題、深色主題、系統高對比都要實際看過。
+- 對比由 `workspace_ui.py` 檢查；深色色票與 Windows 系統高對比都要實際看過。系統設成淺色時，兩端仍要顯示深色。
 - 每個可操作的元件都要有名稱：Mac 用 `accessibilityLabel`；Windows 自繪控制項用視窗文字或 MSAA 角色（參考 `paste_panel.hpp`、側邊欄分頁）。
 - 只靠鍵盤就能操作：分頁快捷鍵、Tab 順序、Esc 關閉對話框。
 - 動畫要遵守「減少動態效果」設定。
@@ -158,7 +159,7 @@
 
 1. 先確認改動屬於第 1 節的哪一個區塊；兩端共用的內容改在 `workspace_ui.py`。
 2. 一端改了版面或流程，另一端在同一個 PR 改，或在第 8 節記下差異與原因。
-3. 執行第 10 節的工具，產生兩端截圖，逐頁對照第 3 節。至少看深色與淺色兩種主題。
+3. 執行第 10 節的工具，產生兩端截圖，逐頁對照第 3 節。
 4. 檢查第 5 節的每一種狀態，以及第 4 節的禁止事項。
 5. 使用者看得到的變更寫進 `CHANGELOG.md` 的「未發佈」；沒有在實機看過就寫「尚未實機驗收」。
 6. 實機截圖與觀察寫進 `docs/hardware-runs/`。
@@ -172,7 +173,7 @@ cd apps/macos
 SHARESCREEN_UI_SNAPSHOT_DIR=/path/to/out swift test --filter UISnapshotTests
 ```
 
-- 產出 10 種狀態 × 深淺色共 20 張 `mac-{dark,light}-<狀態>.png`：`home`（未配對）、`home-pairing`（輸入配對碼中）、`home-paired`（已配對待連線）、`home-controlling`（鍵鼠控制中）、`home-extending`（延伸桌面使用中）、`home-issue`（錯誤橫幅）、`displays`（未連線卡片）、`displays-arranged`（多螢幕排列）、`settings`（收合後總覽）、`settings-diagnostics`（缺權限並展開診斷）。設定頁依內容高度輸出整頁。
+- 產出 10 種狀態共 10 張 `mac-dark-<狀態>.png`：`home`（未配對）、`home-pairing`（輸入配對碼中）、`home-paired`（已配對待連線）、`home-controlling`（鍵鼠控制中）、`home-extending`（延伸桌面使用中）、`home-issue`（錯誤橫幅）、`displays`（未連線卡片）、`displays-arranged`（多螢幕排列）、`settings`（收合後總覽）、`settings-diagnostics`（缺權限並展開診斷）。設定頁依內容高度輸出整頁。
 - Windows 截圖用相同的狀態名稱 `windows-<狀態>.png`，對照頁會放在同一列。
 - 使用測試用的空設定，所以畫面是「未配對」狀態，有些錯誤訊息（例如 `json malformed`）只出現在測試資料裡。
 - 沒有設定環境變數時，這個測試會略過，不影響 `verify.sh`。
@@ -190,10 +191,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\capture_windows_ui.p
 
 兩端的狀態不同時（例如一端已配對、另一端未配對），只比較版面結構與用詞，不比較顯示的內容。
 
-**對照頁**：把同一個資料夾的 Mac 與 Windows 截圖並排成一頁離線 HTML，可以依頁面篩選、切換深淺色、放大，點圖開大圖（Esc 關閉，左右鍵切換）；`--before` 再並排改版前的截圖。截圖和對照頁只放在本機，不提交。
+**對照頁**：把同一個資料夾的 Mac 與 Windows 截圖並排成一頁離線 HTML，可以依頁面篩選、放大，點圖開大圖（Esc 關閉，左右鍵切換）；`--before` 再並排改版前的截圖。截圖和對照頁只放在本機，不提交。
 
 ```sh
 python3 scripts/render_ui_gallery.py /path/to/out --before /path/to/baseline
 ```
 
-改視覺前先輸出一份基準，改完再輸出一份，用對照頁逐頁比較深色與淺色。
+改視覺前先輸出一份基準，改完再輸出一份，用對照頁逐頁比較。

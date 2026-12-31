@@ -1,6 +1,5 @@
 #pragma once
-// Which colour set the manager window uses (0.15): Windows' app theme picks light or dark,
-// and high contrast always wins over both.
+// Unified dark theme for the manager window; Windows high contrast always wins.
 #include <cwchar>
 #include <string>
 #include "workspace_ui.hpp"
@@ -10,9 +9,8 @@ struct Choice {
     bool dark;          // dark title bar and dark common controls
     bool systemColors;  // high contrast: use the system colours instead of the palette
 };
-inline Choice choose(bool appsUseLight, bool highContrast) {
-    return {appsUseLight ? &WorkspaceUI::lightPalette : &WorkspaceUI::darkPalette,
-            !highContrast && !appsUseLight, highContrast};
+inline Choice choose(bool highContrast) {
+    return {&WorkspaceUI::darkPalette, !highContrast, highContrast};
 }
 inline unsigned long rgb24(unsigned rgb) {  // 0xRRGGBB to a Windows COLORREF (0x00BBGGRR)
     return (unsigned long)((rgb >> 16) & 255) | ((unsigned long)((rgb >> 8) & 255) << 8) |
@@ -28,13 +26,6 @@ inline std::wstring sizeLabel(unsigned long long bytes) {
     return text;
 }
 #ifdef _WIN32
-// Windows' "app mode" setting; dark when it cannot be read.
-inline bool appsUseLightTheme() {
-    DWORD light = 0, size = sizeof(light);
-    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                        L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) == ERROR_SUCCESS &&
-           light != 0;
-}
 inline bool highContrastOn() {
     HIGHCONTRASTW contrast{};
     contrast.cbSize = sizeof(contrast);

@@ -9,42 +9,33 @@ enum WorkspacePalette {
             srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255, blue: CGFloat(rgb & 255) / 255,
             alpha: 1)
     }
-    /// The dark or light value, following the system appearance (0.15).
-    static func themed(_ dark: Int, _ light: Int) -> Color {
-        Color(
-            NSColor(name: nil) { appearance in
-                nsColor(isDark(appearance) ? dark : light)
-            })
+    /// One dark palette, the same as Windows: the colours do not follow the system appearance.
+    static func solid(_ rgb: Int) -> Color {
+        Color(nsColor(rgb))
     }
-    static func isDark(_ appearance: NSAppearance) -> Bool {
-        appearance.bestMatch(from: [
-            .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
-        ])
-        .map { [.darkAqua, .accessibilityHighContrastDarkAqua].contains($0) } ?? false
-    }
-    static let window = themed(WorkspaceUI.colorWindow, WorkspaceUI.colorWindowLight)
-    static let sidebar = themed(WorkspaceUI.colorSidebar, WorkspaceUI.colorSidebarLight)
-    static let card = themed(WorkspaceUI.colorCard, WorkspaceUI.colorCardLight)
-    static let hero = themed(WorkspaceUI.colorHero, WorkspaceUI.colorHeroLight)
-    static let well = themed(WorkspaceUI.colorWell, WorkspaceUI.colorWellLight)
-    static let hover = themed(WorkspaceUI.colorHover, WorkspaceUI.colorHoverLight)
-    static let line = themed(WorkspaceUI.colorLine, WorkspaceUI.colorLineLight)
-    static let ink = themed(WorkspaceUI.colorInk, WorkspaceUI.colorInkLight)
-    static let muted = themed(WorkspaceUI.colorMuted, WorkspaceUI.colorMutedLight)
-    static let accent = themed(WorkspaceUI.colorAccent, WorkspaceUI.colorAccentLight)
-    static let accentHover = themed(WorkspaceUI.colorAccentHover, WorkspaceUI.colorAccentHoverLight)
-    static let accentInk = themed(WorkspaceUI.colorAccentInk, WorkspaceUI.colorAccentInkLight)
-    static let accentTint = themed(WorkspaceUI.colorAccentTint, WorkspaceUI.colorAccentTintLight)
-    static let ok = themed(WorkspaceUI.colorOk, WorkspaceUI.colorOkLight)
-    static let okTint = themed(WorkspaceUI.colorOkTint, WorkspaceUI.colorOkTintLight)
-    static let warn = themed(WorkspaceUI.colorWarn, WorkspaceUI.colorWarnLight)
-    static let warnTint = themed(WorkspaceUI.colorWarnTint, WorkspaceUI.colorWarnTintLight)
-    static let danger = themed(WorkspaceUI.colorDanger, WorkspaceUI.colorDangerLight)
-    static let dangerHover = themed(WorkspaceUI.colorDangerHover, WorkspaceUI.colorDangerHoverLight)
-    static let dangerInk = themed(WorkspaceUI.colorDangerInk, WorkspaceUI.colorDangerInkLight)
-    static let dangerTint = themed(WorkspaceUI.colorDangerTint, WorkspaceUI.colorDangerTintLight)
-    static let focusRing = themed(WorkspaceUI.colorFocusRing, WorkspaceUI.colorFocusRingLight)
-    static let idle = themed(WorkspaceUI.colorIdle, WorkspaceUI.colorIdleLight)
+    static let window = solid(WorkspaceUI.colorWindow)
+    static let sidebar = solid(WorkspaceUI.colorSidebar)
+    static let card = solid(WorkspaceUI.colorCard)
+    static let hero = solid(WorkspaceUI.colorHero)
+    static let well = solid(WorkspaceUI.colorWell)
+    static let hover = solid(WorkspaceUI.colorHover)
+    static let line = solid(WorkspaceUI.colorLine)
+    static let ink = solid(WorkspaceUI.colorInk)
+    static let muted = solid(WorkspaceUI.colorMuted)
+    static let accent = solid(WorkspaceUI.colorAccent)
+    static let accentHover = solid(WorkspaceUI.colorAccentHover)
+    static let accentInk = solid(WorkspaceUI.colorAccentInk)
+    static let accentTint = solid(WorkspaceUI.colorAccentTint)
+    static let ok = solid(WorkspaceUI.colorOk)
+    static let okTint = solid(WorkspaceUI.colorOkTint)
+    static let warn = solid(WorkspaceUI.colorWarn)
+    static let warnTint = solid(WorkspaceUI.colorWarnTint)
+    static let danger = solid(WorkspaceUI.colorDanger)
+    static let dangerHover = solid(WorkspaceUI.colorDangerHover)
+    static let dangerInk = solid(WorkspaceUI.colorDangerInk)
+    static let dangerTint = solid(WorkspaceUI.colorDangerTint)
+    static let focusRing = solid(WorkspaceUI.colorFocusRing)
+    static let idle = solid(WorkspaceUI.colorIdle)
 }
 
 /// What a status is: picks its tinted background and its dot and text colour.
@@ -70,14 +61,15 @@ enum WorkspaceTone {
     }
 }
 
-/// The workspace follows the system appearance, the same as the Windows app (0.15). Buttons
-/// without a style of their own are secondary buttons.
+/// Unified dark workspace appearance shared with Windows; locks native macOS controls to dark
+/// so system pickers, text fields, and alerts match the fixed dark palette.
 struct WorkspaceTheme: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(WorkspacePalette.window)
             .tint(WorkspacePalette.accent)
             .buttonStyle(WorkspaceButtonStyle(.secondary))
+            .preferredColorScheme(.dark)
     }
 }
 

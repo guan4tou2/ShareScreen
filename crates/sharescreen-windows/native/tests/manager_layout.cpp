@@ -65,11 +65,10 @@ int main() {
     assert(layout::scale(10, 96) == 10 && layout::scale(10, 120) == 13 && layout::scale(10, 144) == 15);
     assert(layout::scale(1, 120) == 1 && layout::scale(2, 120) == 3 && layout::scale(-2, 120) == -3);
     assert(layout::scale(1037, 144) == 1556);
-    // Theme: app theme picks the palette, high contrast switches to system colours.
-    assert(theme::choose(true, false).palette == &WorkspaceUI::lightPalette);
-    assert(theme::choose(false, false).palette == &WorkspaceUI::darkPalette && theme::choose(false, false).dark);
-    assert(!theme::choose(false, true).dark && theme::choose(false, true).systemColors);
-    assert(!theme::choose(true, false).dark);
+    // Theme: one dark palette whatever Windows' app theme is; high contrast uses system colours.
+    assert(theme::choose(false).palette == &WorkspaceUI::darkPalette && theme::choose(false).dark);
+    assert(!theme::choose(false).systemColors);
+    assert(!theme::choose(true).dark && theme::choose(true).systemColors);
     assert(theme::rgb24(0x2F6FE0) == 0xE06F2Ful);
     // Task 5.3: the send confirmation names the real size.
     assert(theme::sizeLabel(0) == L"0 KB" && theme::sizeLabel(1) == L"1 KB");

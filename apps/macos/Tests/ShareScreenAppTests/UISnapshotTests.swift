@@ -4,7 +4,7 @@ import XCTest
 
 @testable import ShareScreenApp
 
-/// Renders key workspace states across Dark and Light appearances to PNG for visual review
+/// Renders key workspace states in the one dark theme to PNG for visual review
 /// and Mac/Windows comparison (docs/UI_GUIDELINES.md §10).
 /// Skipped unless SHARESCREEN_UI_SNAPSHOT_DIR names an output folder:
 /// `SHARESCREEN_UI_SNAPSHOT_DIR=/path swift test --filter UISnapshotTests`.
@@ -27,29 +27,27 @@ final class UISnapshotTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let scenarios = Self.scenarios()
-        for (appearance, theme) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
-            for scenario in scenarios {
-                setenv("SHARESCREEN_UI_TAB", scenario.tab, 1)
-                setenv("SHARESCREEN_UI_EXPAND_DIAGNOSTICS", scenario.expandDiagnostics ? "1" : "0", 1)
-                let app = Self.makeApp(directory: dir.path)
-                scenario.configure(app)
-                let page = Self.page(scenario, app: app).frame(width: 1000)
-                let fitted = NSHostingView(rootView: page.fixedSize(horizontal: false, vertical: true)).fittingSize
-                let height = scenario.height ?? max(780, fitted.height)
-                let size = NSRect(x: 0, y: 0, width: 1000, height: height)
-                let host = NSHostingView(rootView: page.frame(height: size.height))
-                let window = NSWindow(contentRect: size, styleMask: [.borderless], backing: .buffered, defer: false)
-                window.appearance = NSAppearance(named: appearance)
-                window.contentView = host
-                for _ in 0..<6 {
-                    RunLoop.main.run(until: Date().addingTimeInterval(0.03))
-                    host.layoutSubtreeIfNeeded()
-                }
-                let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                host.cacheDisplay(in: host.bounds, to: rep)
-                let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-                try png.write(to: URL(fileURLWithPath: out).appendingPathComponent("mac-\(theme)-\(scenario.name).png"))
+        for scenario in scenarios {
+            setenv("SHARESCREEN_UI_TAB", scenario.tab, 1)
+            setenv("SHARESCREEN_UI_EXPAND_DIAGNOSTICS", scenario.expandDiagnostics ? "1" : "0", 1)
+            let app = Self.makeApp(directory: dir.path)
+            scenario.configure(app)
+            let page = Self.page(scenario, app: app).frame(width: 1000)
+            let fitted = NSHostingView(rootView: page.fixedSize(horizontal: false, vertical: true)).fittingSize
+            let height = scenario.height ?? max(780, fitted.height)
+            let size = NSRect(x: 0, y: 0, width: 1000, height: height)
+            let host = NSHostingView(rootView: page.frame(height: size.height))
+            let window = NSWindow(contentRect: size, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentView = host
+            for _ in 0..<6 {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+                host.layoutSubtreeIfNeeded()
             }
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+            try png.write(to: URL(fileURLWithPath: out).appendingPathComponent("mac-dark-\(scenario.name).png"))
         }
         unsetenv("SHARESCREEN_UI_TAB")
         unsetenv("SHARESCREEN_UI_EXPAND_DIAGNOSTICS")

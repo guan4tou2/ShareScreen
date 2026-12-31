@@ -3,7 +3,7 @@
 Usage: python3 scripts/render_ui_gallery.py <folder> [--before <folder>]
 
 <folder> holds mac-<theme>-<page>.png from UISnapshotTests and, if present, windows-*.png
-from scripts/capture_windows_ui.ps1. Each section shows Dark and Light Mac states, matching
+from scripts/capture_windows_ui.ps1. Each section shows the dark Mac state (and light ones from older baselines), matching
 Windows captures, and --before baselines when given. Open index.html directly; no server
 is needed. Keep generated images and index.html out of the repository.
 """
@@ -81,7 +81,7 @@ def main() -> None:
         )
 
     style = """
-:root{color-scheme:dark;--bg:#14171F;--panel:#1A1F2C;--card:#212737;--well:#2A3145;--line:#3D465E;--ink:#F5F6F8;--muted:#A2A6B4;--accent:#2974FF;--accent-tint:#1B2D52;--accent-ink:#8ABFFF}
+:root{color-scheme:dark;--bg:#131719;--panel:#181D20;--card:#1F2529;--well:#283136;--line:#39454B;--ink:#F1F4F6;--muted:#A0ADB3;--accent:#226773;--accent-tint:#1B3238;--accent-ink:#82CDD4}
 *{box-sizing:border-box}
 body{margin:0;padding:24px 28px 64px;font:14px/1.5 -apple-system,"PingFang TC","Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
 header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;padding-bottom:18px;border-bottom:1px solid var(--line);margin-bottom:20px}

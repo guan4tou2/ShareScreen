@@ -52,27 +52,20 @@ for key, value in items.items():
     literal = json.dumps(value, ensure_ascii=False)
     swift += f"    static let {key}" + (": CGFloat" if isinstance(value,int) else "") + f" = {literal}\n"
     cpp += f"inline constexpr auto {key} = " + ("L" if isinstance(value,str) else "") + literal + ";\n"
-# Two themes with the same names. Names say what a colour is for; both apps pick the set that
-# matches the system appearance, and system high contrast still wins. Win32 draws without
-# alpha, so tints are solid colours. The design language (docs/UI_GUIDELINES.md 4):
+# One dark theme (柔霧青) on both platforms: neither app follows the system's light or dark
+# setting. Windows high contrast still wins. Win32 draws without alpha, so tints are solid colours.
+# The design language (docs/UI_GUIDELINES.md 4):
 # - surfaces step window < sidebar < card < well < hover, far enough apart to see a hover;
 # - accent fills the one primary button, accentTint + accentInk mark what is selected;
 # - ok / warn / dangerInk are status text and dots, each on its own *Tint background;
 # - danger and dangerHover only fill the stop button, with white text;
 # - focusRing outlines whatever has keyboard focus.
-dark = dict(window=0x14171F, sidebar=0x1A1E29, card=0x212634, hero=0x1C2130, well=0x2B3245,
-            ink=0xF5F6F8, muted=0xA2A6B4, line=0x3D465E, hover=0x333C52,
-            accent=0x1557E0, accentHover=0x1E6BFF, accentInk=0x7DB4FF, accentTint=0x162E57,
-            ok=0x22D67A, okTint=0x133829, warn=0xFFB020, warnTint=0x3D2D12,
-            danger=0xC82323, dangerHover=0xE03131, dangerInk=0xFF8A8A, dangerTint=0x421B21,
-            focusRing=0x5CA0FF, idle=0x858A99)
-light = dict(window=0xF1F4F9, sidebar=0xE6ECF5, card=0xFFFFFF, hero=0xF7F9FC, well=0xE1E8F5,
-             ink=0x181A20, muted=0x5E6472, line=0xC7D2E5, hover=0xD8E3F6,
-             accent=0x145BFF, accentHover=0x0B46DB, accentInk=0x0F4CE0, accentTint=0xD4E4FF,
-             ok=0x067A40, okTint=0xE3FAEE, warn=0xA85700, warnTint=0xFFF5E0,
-             danger=0xD92626, dangerHover=0xB91C1C, dangerInk=0xC81E1E, dangerTint=0xFDE8E8,
-             focusRing=0x145BFF, idle=0x7A7F8C)
-assert dark.keys() == light.keys()
+dark = dict(window=0x131719, sidebar=0x181D20, card=0x1F2529, hero=0x1A2024, well=0x283136,
+            ink=0xF1F4F6, muted=0xA0ADB3, line=0x39454B, hover=0x313C42,
+            accent=0x226773, accentHover=0x2A7886, accentInk=0x82CDD4, accentTint=0x1B3238,
+            ok=0x4DC48E, okTint=0x183328, warn=0xE0B55A, warnTint=0x362D19,
+            danger=0xB83B3B, dangerHover=0xCC4747, dangerInk=0xEB9595, dangerTint=0x3A1E22,
+            focusRing=0x61B1BA, idle=0x808C92)
 def luminance(rgb):
     def channel(c):
         c /= 255
@@ -84,7 +77,7 @@ def contrast(a, b):
 # WCAG AA: text 4.5:1 on every surface it is drawn on, including hovered and tinted ones;
 # white on every filled button state; the focus ring 3:1 against what it sits on (1.4.11).
 surfaces = ("window", "sidebar", "card", "hero", "well", "hover")
-for theme_name, theme in (("dark", dark), ("light", light)):
+for theme_name, theme in (("dark", dark),):
     for text, on in (("ink", surfaces + ("accentTint",)), ("muted", surfaces),
                      ("accentInk", ("accentTint", "card", "well", "window", "hover")),
                      ("ok", ("okTint", "card", "window")), ("warn", ("warnTint", "card", "window")),
@@ -102,10 +95,8 @@ for theme_name, theme in (("dark", dark), ("light", light)):
 for key in dark:
     name = "color" + key[0].upper() + key[1:]
     swift += f"    static let {name} = 0x{dark[key]:06X}\n"
-    swift += f"    static let {name}Light = 0x{light[key]:06X}\n"
 cpp += "struct Palette { unsigned " + ", ".join(dark) + "; };\n"
-for theme_name, theme in (("dark", dark), ("light", light)):
-    cpp += f"inline constexpr Palette {theme_name}Palette{{" + ", ".join(f"0x{theme[k]:06X}" for k in dark) + "};\n"
+cpp += "inline constexpr Palette darkPalette{" + ", ".join(f"0x{dark[k]:06X}" for k in dark) + "};\n"
 metrics = dict(radiusWindow=14, radiusCard=12, radiusControl=8, fontCaption=12, fontBody=14, fontTitle=24,
                cardPadding=20, sectionGap=16)
 for key, value in metrics.items():
