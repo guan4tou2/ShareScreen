@@ -23,7 +23,7 @@ struct WorkspaceView: View {
         HStack(spacing: 8) {
             WorkspaceSidebar(tab: $tab)
             VStack(alignment: .leading, spacing: 0) {
-                toolbar(presentation).padding(.horizontal, 12)
+                toolbar(presentation).padding(.horizontal, 20)
                 Group {
                     switch tab {
                     case .workspace:
@@ -34,14 +34,11 @@ struct WorkspaceView: View {
                             }.padding(20)
                         }
                     case .displays:
-                        page(WorkspaceUI.displays, action: AnyView(Button("識別 Mac 螢幕") { identifyScreens() })) {
-                            ArrangementEditor(app: app)
-                        }
+                        ScrollView { ArrangementEditor(app: app).padding(20) }
                     case .settings:
                         ScrollViewReader { proxy in
                             ScrollView {
                                 VStack(alignment: .leading, spacing: WorkspaceUI.sectionGap) {
-                                    PageTitle(WorkspaceUI.settings) { EmptyView() }
                                     SettingsTab(app: app)
                                     PageTitle(WorkspaceUI.diagnostics) { EmptyView() }
                                         .padding(.top, WorkspaceUI.sectionGap).id("diagnostics")
@@ -89,14 +86,19 @@ struct WorkspaceView: View {
     }
 
     /// A scrolling page with the shared title row.
-    private func page<Content: View>(
-        _ title: String, action: AnyView? = nil, @ViewBuilder content: () -> Content
-    ) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: WorkspaceUI.sectionGap) {
-                PageTitle(title) { action }
-                content()
-            }.padding(20)
+    private var pageTitle: String {
+        switch tab {
+        case .workspace: return WorkspaceUI.home
+        case .displays: return WorkspaceUI.displays
+        case .settings: return WorkspaceUI.settings
+        }
+    }
+
+    @ViewBuilder private var pageActions: some View {
+        switch tab {
+        case .workspace: StageRow(stages: stages)
+        case .displays: Button("識別 Mac 螢幕") { identifyScreens() }
+        case .settings: EmptyView()
         }
     }
 
@@ -104,15 +106,16 @@ struct WorkspaceView: View {
         if app.receiverVisible {
             let host = app.hostReceiver
             WorkspaceToolbar(
-                status: ReceiverHeader.label(host.phase),
+                title: pageTitle, status: ReceiverHeader.label(host.phase),
                 tone: host.phase == "connected" ? .active : host.phase == "idle" ? .neutral : .busy,
-                stopLabel: host.phase == "idle" ? nil : WorkspaceUI.stopSharing, stop: { host.stop() }
-            ) { showDiagnostics() }
+                stopLabel: host.phase == "idle" ? nil : WorkspaceUI.stopSharing, stop: { host.stop() },
+                openStatus: showDiagnostics
+            ) { pageActions }
         } else {
             WorkspaceToolbar(
-                status: presentation.badge, tone: presentation.tone, stopLabel: app.remoteStopLabel,
-                stop: app.stopRemoteActivity
-            ) { showDiagnostics() }
+                title: pageTitle, status: presentation.badge, tone: presentation.tone,
+                stopLabel: app.remoteStopLabel, stop: app.stopRemoteActivity, openStatus: showDiagnostics
+            ) { pageActions }
         }
     }
 
@@ -141,11 +144,6 @@ struct WorkspaceView: View {
 
     @ViewBuilder private func workspace(_ presentation: WorkspacePresentation) -> some View {
         VStack(alignment: .leading, spacing: WorkspaceUI.sectionGap) {
-            HStack(spacing: 16) {
-                Text(WorkspaceUI.home).font(.system(size: WorkspaceUI.fontTitle, weight: .semibold))
-                Spacer()
-                StageRow(stages: stages)
-            }
             ConnectionDiagram(
                 model: connectionModel, quality: app.receiverVisible ? nil : app.liveQuality,
                 openDetails: { openWindow(id: "connection-status") })

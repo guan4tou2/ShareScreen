@@ -139,7 +139,6 @@ struct WorkspaceSidebar: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(
             RoundedRectangle(cornerRadius: WorkspaceUI.radiusCard).fill(WorkspacePalette.sidebar)
-                .overlay(RoundedRectangle(cornerRadius: WorkspaceUI.radiusCard).stroke(WorkspacePalette.line))
         )
         .accessibilityElement(children: .contain)
         .accessibilityLabel("主要分頁")
@@ -174,19 +173,27 @@ private struct SidebarTabStyle: ButtonStyle {
 
 // MARK: - Toolbar
 
-struct WorkspaceToolbar: View {
+/// The one header row of every page, the same on Windows: the page title, the status pill
+/// (which opens the connection details), the page's own actions, and the stop button while
+/// anything runs (docs/UI_GUIDELINES.md 2).
+struct WorkspaceToolbar<Actions: View>: View {
+    let title: String
     let status: String
     let tone: WorkspacePresentation.Tone
     let stopLabel: String?
     let stop: () -> Void
     let openStatus: () -> Void
+    @ViewBuilder let actions: () -> Actions
     var body: some View {
         HStack(spacing: 12) {
+            Text(title).font(.system(size: WorkspaceUI.fontTitle, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
             Button(action: openStatus) { StatusPill(text: status, tone: tone.workspace) }
                 .buttonStyle(.plain)
                 .help(WorkspaceUI.details)
                 .accessibilityLabel("\(WorkspaceUI.details)：\(status)")
             Spacer()
+            actions()
             if let stopLabel {
                 Button(role: .destructive, action: stop) { Text(stopLabel) }
                     .buttonStyle(WorkspaceButtonStyle(.stop))
@@ -194,7 +201,7 @@ struct WorkspaceToolbar: View {
                     .accessibilityHint("立即釋放所有按鍵並交回本機控制")
             }
         }
-        .frame(height: 44)
+        .frame(height: 56)
     }
 }
 

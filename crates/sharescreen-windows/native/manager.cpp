@@ -255,6 +255,8 @@ static HWND roles[2],home_pair,screen_hint,detail_button,screens_empty;
 // Screens before a connection: nothing to arrange yet, so say why and where to go (docs/UI_GUIDELINES.md 5).
 static bool screensEmpty();
 static HWND badge,heroView,displayNote;
+// The header shows a line under the title only for an error, as the Mac shows its issue banner.
+static bool headerAlert=false;
 // Settings is one page of four cards, the same as the Mac app. Positions are 96-DPI units from
 // the top of the page, before scrolling.
 // Tops of the settings cards come from a flow column (manager_layout.hpp), not typed pixels.
@@ -544,14 +546,21 @@ static void relayout(){
         bool settingsItem=false;
         if(!setup){
             const int id=GetDlgCtrlID(p.c);
-            // Mac-style header: the status capsule is a small eyebrow at the top-left, the big
-            // page title sits under it, then the subtitle and the next-step hint. Everything is
-            // packed above the hero (y=HERO_TOP) so the Home diagram is not pushed down.
-            if(p.c==badge){x=S(20);y=S(6);height=S(20);}
-            if(p.c==page_title){y=S(28);width=S(312);}
-            if(p.c==state_label){y=S(56);height=S(18);width=S(312);}
-            if(p.c==next_label){y=S(74);height=S(22);}
-            if(p.c==detail_button&&session_busy){x=S(438);width=S(114);}
+            // One header row, the same as the Mac: the page title, the status pill right after
+            // it (a button that opens the connection details), and the stop button at the right.
+            // An error gets one line under the row.
+            if(p.c==page_title||p.c==badge){
+                HDC measure=GetDC(window);SIZE size{};
+                auto old=SelectObject(measure,p.c==badge?font:title);
+                auto label=text(p.c);GetTextExtentPoint32W(measure,label.c_str(),int(label.size()),&size);
+                if(p.c==badge){
+                    auto heading=text(page_title);SIZE titleSize{};SelectObject(measure,title);
+                    GetTextExtentPoint32W(measure,heading.c_str(),int(heading.size()),&titleSize);
+                    x=S(20)+titleSize.cx+S(12);y=S(21);width=size.cx+S(34);height=S(26);
+                }else{y=S(14);width=size.cx+S(8);height=S(40);}
+                SelectObject(measure,old);ReleaseDC(window,measure);
+            }
+            if(p.c==state_label){y=S(60);height=S(20);width=S(520);}
             if(id==34||id==35){x=S(id==34?20:386);y=S(180);width=S(354);height=S(WorkspaceUI::cardHeight);}
             if(id==45||id==46){x=S(id==45?23:176);y=S(150);width=S(150);height=S(30);}
             if(id==37){x=S(386);y=S(266);width=S(354);height=S(44);}
@@ -562,7 +571,7 @@ static void relayout(){
                 if(p.c==screen_hint){x=S(36);y=S(150);width=S(680);}
                 if(id==39){x=S(226);y=S(240);width=S(230);height=S(32);}
             }
-            if(p.c==btn_stop){x=S(564);y=S(13);width=S(176);height=S(34);}
+            if(p.c==btn_stop){x=S(564);y=S(17);width=S(176);height=S(34);}
             if(p.c==btn_start||p.c==btn_refresh)y=S(271);
             if(p.c==btn_refresh)x=S(362);
 
@@ -682,7 +691,9 @@ static void apply_view(){
     // Home opens Devices through the pairing code button.
     show(home_pair,page==0&&!session_busy&&!workspace_live);
     show(btn_stop,session_busy);
-    show(detail_button,true);
+    // The status pill opens the details, the same as the Mac, so there is no separate button.
+    show(detail_button,false);
+    show(state_label,setup||headerAlert);show(next_label,setup);
     show(heroView,page==0);
     show(screen_hint,page==1||(!page&&workspace_live));
     for(auto c:out_controls)show(c,outbound);
@@ -839,6 +850,7 @@ static void refresh(bool explicitReport=false){retime();auto status=call("{\"op\
     }
     bool paired=flag(status,"paired"),sharing=flag(status,"sharing"),stopping=flag(status,"stopping");
     bool fatal=flag(status,"fatal");
+    if(fatal!=headerAlert){headerAlert=fatal;apply_view();}
     // 狀態顏色：需要處理（橘）優先於共享中（綠），其餘用系統文字色。
     // 待機但尚未連上任何對端（可被連入卻還沒人連）也用橘色，與 Mac 一致，避免「等待連線」被誤讀為已就緒；
     // 綠色只保留給真的連上：out_connected（本機主控外連）或有進行中的會話（workspace_token 非空）。
@@ -952,7 +964,8 @@ static void refresh(bool explicitReport=false){retime();auto status=call("{\"op\
     const bool connected=flag(status,"out_connected");
     std::string phaseLabel=fatal?WorkspaceUI::utf8::phaseDisconnected:stopping?"停止中":changing?WorkspaceUI::utf8::phaseSwitching:pairing_open?WorkspaceUI::utf8::phasePairing:
         live?WorkspaceUI::utf8::phaseConnected:connected?WorkspaceUI::utf8::phaseControlling:busy?WorkspaceUI::utf8::phaseConnecting:sharing?WorkspaceUI::utf8::phaseWaiting:paired?WorkspaceUI::utf8::linkNone:WorkspaceUI::utf8::phaseUnpaired;
-    set(badge,phaseLabel);
+    {auto before=text(badge);set(badge,phaseLabel);
+     if(text(badge)!=before){relayout();accName(badge,(std::wstring(WorkspaceUI::details)+L"："+text(badge)).c_str());}}
     if(!fatal&&busy)set(state_label,connected?WorkspaceUI::utf8::readyToControl:WorkspaceUI::utf8::connectingDevice);
     if(!fatal&&live)set(state_label,changing?WorkspaceUI::utf8::switchingMode:mac?WorkspaceUI::utf8::macModeActive:WorkspaceUI::utf8::windowsMode);
     set(hint_label,connected?"Esc 暫停鍵鼠控制。關閉工作區會縮小到通知區。":live?"按「停止共享」即可恢復本機操作。關閉工作區不會中斷連線。":"關閉視窗會縮小到通知區，共享不會中斷。");
@@ -1177,7 +1190,8 @@ static void paintWorkspace(HDC dc,const RECT& client){
     const float radius=float(S(radiusCard)),line=float(S(1));
     {
         Gdiplus::Graphics g(dc);g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        roundShape(g,box(S(8),S(8),S(SIDE)-S(4),client.bottom-S(8)),radius,&side,lineColor,line);
+        // The sidebar is a filled panel without a border, the same as the Mac.
+        roundShape(g,box(S(8),S(8),S(SIDE)-S(4),client.bottom-S(8)),radius,&side,systemContrast?lineColor:side,line);
         const int shift=page==0?HERO_SHIFT:0;
         auto card=[&](int top,int bottom,bool filled){roundShape(g,box(left,S(top),right,S(bottom)),radius,filled?&panelColor:nullptr,lineColor,line);};
         if(page==3){
@@ -1261,7 +1275,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         }
         page_title=control(L"STATIC",WorkspaceUI::home,0,20,9,312,32,0,SS_NOPREFIX);SendMessageW(page_title,WM_SETFONT,(WPARAM)title,TRUE);
         SendMessageW(state_label,WM_SETFONT,(WPARAM)font,TRUE);
-        badge=control(L"STATIC",WorkspaceUI::linkNone,54,338,16,90,28,0,SS_OWNERDRAW);
+        badge=control(L"BUTTON",WorkspaceUI::linkNone,54,338,16,90,28,0,WS_TABSTOP);
         heroView=control(L"STATIC",L"",95,0,HERO_TOP,400,HERO_HEIGHT,0,SS_OWNERDRAW|SS_NOPREFIX);
         SetWindowTextW(heroView,heroText().c_str());
         const wchar_t* labels[]={WorkspaceUI::home,WorkspaceUI::displays,WorkspaceUI::devices,WorkspaceUI::settings,WorkspaceUI::diagnostics};
@@ -1450,7 +1464,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         }
         if(!setup&&id==49){pairForm=!pairForm;if(!manual&&!pairForm)SetWindowTextW(out_ip,L"");if(!pairForm)SetWindowTextW(out_code,L"");apply_view();refresh();return 0;}
         if(!setup&&id==47){page=2;apply_view();result(call(R"({"op":"pair_start"})"));refresh();return 0;}
-        if(!setup&&(id==48||id==55)){diagnostic=0;nextReport=0;page=4;apply_view();refresh(true);return 0;}
+        if(!setup&&(id==48||id==54||id==55)){diagnostic=0;nextReport=0;page=4;apply_view();refresh(true);return 0;}
         if(!setup&&id==57){SendMessageW(h,WM_COMMAND,40,0);return 0;}
         if(!setup&&id==39){
             if(MessageBoxW(window,L"已安裝虛擬顯示器或已接上第二台螢幕時，請在 Windows 顯示設定選擇「延伸」。開啟顯示設定？",L"設定延伸桌面",MB_OKCANCEL)==IDOK)
