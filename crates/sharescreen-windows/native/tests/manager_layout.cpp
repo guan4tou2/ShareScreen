@@ -9,29 +9,34 @@
 #include <vector>
 int main() {
     using namespace sharescreen;
-    // General, Input and Display keep the positions the window used before 0.15. Display lost
-    // its button (it is on Screens), so the cards after it move up by 46.
+    // The Mac's order: General, Files, Input, Display, About, Diagnostics, 12 apart.
     assert(layout::settingsTop(layout::settingsGeneral) == 104);
-    assert(layout::settingsTop(layout::settingsInput) == 300);
-    assert(layout::settingsTop(layout::settingsDisplay) == 677);
-    assert(layout::settingsTop(layout::settingsFiles) == 793);
-    assert(layout::settingsTop(layout::settingsDiag) == 991);
-    assert(layout::settingsTop(layout::settingsAbout) == 1201);
-    assert(layout::settingsEnd() == 1331);
+    assert(layout::settingsTop(layout::settingsFiles) == 266);
+    assert(layout::settingsTop(layout::settingsInput) == 464);
+    assert(layout::settingsTop(layout::settingsDisplay) == 841);
+    assert(layout::settingsTop(layout::settingsAbout) == 957);
+    assert(layout::settingsTop(layout::settingsDiag) == 1087);
+    assert(layout::settingsEnd() == 1297);
     // Collapsed cards keep their title row and pull the cards after them up.
     {
         const bool open[layout::settingsCount] = {false, true, false, true, false, false};
         const auto column = layout::settingsColumnFor(open);
-        assert(column.tops[layout::settingsInput] == 300);  // General cannot collapse.
-        assert(column.tops[layout::settingsFiles] == 677 + layout::settingsCollapsedHeight + 12);
-        assert(column.tops[layout::settingsAbout] ==
-               column.tops[layout::settingsDiag] + layout::settingsCollapsedHeight + 12);
-        assert(column.end == column.tops[layout::settingsAbout] + layout::settingsCollapsedHeight + 12);
+        assert(column.tops[layout::settingsFiles] == 266);  // General cannot collapse.
+        assert(column.tops[layout::settingsDisplay] == 841);
+        assert(column.tops[layout::settingsAbout] == 841 + layout::settingsCollapsedHeight + 12);
+        assert(column.tops[layout::settingsDiag] ==
+               column.tops[layout::settingsAbout] + layout::settingsCollapsedHeight + 12);
+        assert(column.end == column.tops[layout::settingsDiag] + layout::settingsCollapsedHeight + 12);
     }
-    // Cards never overlap.
-    for (int i = 0; i + 1 < layout::settingsCount; ++i)
-        assert(layout::settingsTop(layout::SettingsSection(i)) + layout::settingsCardHeight[i] <
-               layout::settingsTop(layout::SettingsSection(i + 1)));
+    // Cards follow each other 12 apart and never overlap.
+    {
+        const layout::SettingsSection order[] = {layout::settingsGeneral, layout::settingsFiles,
+                                                 layout::settingsInput, layout::settingsDisplay,
+                                                 layout::settingsAbout, layout::settingsDiag};
+        for (int i = 0; i + 1 < layout::settingsCount; ++i)
+            assert(layout::settingsTop(order[i]) + layout::settingsCardHeight[order[i]] + 12 ==
+                   layout::settingsTop(order[i + 1]));
+    }
     // Home rows reproduce the hand-typed positions they replace, and never overlap.
     assert(layout::homeTop(layout::homePeers) == 268 && layout::homeTop(layout::homeManual) == 316);
     assert(layout::homeTop(layout::homeAddress) == 363 && layout::homeTop(layout::homeInfo) == 406);

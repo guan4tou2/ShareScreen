@@ -57,6 +57,7 @@ static void speedSettings(HWND h,int pointer,int scroll,bool save){
     SetDlgItemTextW(h,84,label);
     swprintf(label,64,L"%.2g×",scroll/20.0);
     SetDlgItemTextW(h,85,label);
+    InvalidateRect(GetDlgItem(h,150+sharescreen::layout::settingsInput),nullptr,FALSE);  // its summary
     if(save&&RegSetKeyValueW(HKEY_CURRENT_USER,optionsPath,L"ControllerGain",REG_DWORD,&value,sizeof(value))!=ERROR_SUCCESS)
         SetDlgItemTextW(h,86,L"無法儲存，僅本次有效");
 }
@@ -509,9 +510,12 @@ static void drawRoleSegment(const DRAWITEMSTRUCT& item){
 }
 // The right part of a collapsible settings card's title row: a short summary while collapsed
 // and the chevron, the same as the Mac's SettingsExpanderCard.
+// Shown open or collapsed, as on the Mac. 畫面與延伸桌面 has none: the Windows card only points
+// to the Screens page, while the Mac's shows the quality it sends.
 static std::wstring settingsSummary(int section){
     if(section==layout::settingsDiag)return text(badge);
     if(section==layout::settingsAbout)return text(about_version);
+    if(section==layout::settingsInput)return L"游標 "+text(GetDlgItem(window,84))+L"，捲動 "+text(GetDlgItem(window,85));
     return L"";
 }
 static void drawSettingsToggle(const DRAWITEMSTRUCT& item){
@@ -537,7 +541,7 @@ static void drawSettingsToggle(const DRAWITEMSTRUCT& item){
  SelectObject(dc,font);
  RECT label=r;label.left=r.right-S(240);label.right-=S(30);
  SetTextColor(dc,hot?inkColor:mutedColor);
- auto summary=settingsOpen[section]?std::wstring():settingsSummary(section);
+ auto summary=settingsSummary(section);
  DrawTextW(dc,summary.c_str(),-1,&label,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);
  drawIcon(dc,settingsOpen[section]?WorkspaceUI::iconExpanded:WorkspaceUI::iconCollapsed,r.right-S(14),(r.top+r.bottom)/2,S(14),hot?inkColor:mutedColor);
  if(item.itemState&ODS_FOCUS)drawFocusRing(dc,r,S(WorkspaceUI::radiusControl*2),systemContrast);

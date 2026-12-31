@@ -9,11 +9,21 @@ struct SectionHeading: View {
     }
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: icon).foregroundStyle(WorkspacePalette.accent)
-                .frame(width: 30, height: 30)
-                .background(WorkspacePalette.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+            SectionIcon(icon)
             Text(title).font(.headline)
         }.accessibilityElement(children: .combine)
+    }
+}
+
+/// A card's icon on its tinted square, the same as the Windows settings cards. The accent fill
+/// on its own tint was too faint to see (2026-12-31 parity run).
+struct SectionIcon: View {
+    let name: String
+    init(_ name: String) { self.name = name }
+    var body: some View {
+        Image(systemName: name).foregroundStyle(WorkspacePalette.accentInk)
+            .frame(width: 26, height: 26)
+            .background(WorkspacePalette.accentTint, in: RoundedRectangle(cornerRadius: WorkspaceUI.radiusControl))
     }
 }
 

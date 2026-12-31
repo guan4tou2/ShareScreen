@@ -171,9 +171,7 @@ struct SettingsExpanderCard<Badge: View, Content: View>: View {
                 withAnimation(.easeInOut(duration: 0.16)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: icon)
-                        .foregroundStyle(WorkspacePalette.accentInk)
-                        .frame(width: 20)
+                    SectionIcon(icon)
                     Text(title)
                         .font(.headline)
                         .foregroundStyle(WorkspacePalette.ink)

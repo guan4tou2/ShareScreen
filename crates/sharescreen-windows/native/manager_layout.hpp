@@ -58,12 +58,18 @@ inline Column settingsColumnFor(const bool (&open)[settingsCount]) {
     auto height = [&](SettingsSection s) {
         return settingsCollapsible[s] && !open[s] ? settingsCollapsedHeight : settingsCardHeight[s];
     };
-    return vstack(104, {{height(settingsGeneral), 46},
-                        {height(settingsInput), 12},
-                        {height(settingsDisplay), 12},
-                        {height(settingsFiles), 12},
-                        {height(settingsDiag), 12},
-                        {height(settingsAbout), 12}});
+    // The Mac's order (it adds Mac 權限 after Files), every gap 12 (2026-12-31 parity run).
+    static constexpr SettingsSection order[settingsCount] = {settingsGeneral, settingsFiles, settingsInput,
+                                                             settingsDisplay, settingsAbout, settingsDiag};
+    Column column;
+    column.tops.assign(settingsCount, 0);
+    int at = 104;
+    for (auto s : order) {
+        column.tops[s] = at;
+        at += height(s) + 12;
+    }
+    column.end = at;
+    return column;
 }
 inline const Column& settingsColumn() {
     static constexpr bool all[settingsCount] = {true, true, true, true, true, true};
