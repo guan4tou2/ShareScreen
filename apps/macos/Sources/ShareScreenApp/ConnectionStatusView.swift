@@ -15,7 +15,9 @@ struct ConnectionStatusView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(adapter.name).fontWeight(.medium)
-                    if inventory.adapter(endpoint: endpoint)?.id == adapter.id { Text("目前使用").foregroundStyle(.green) }
+                    if inventory.adapter(endpoint: endpoint)?.id == adapter.id {
+                        Text("目前使用").foregroundStyle(WorkspacePalette.ok)
+                    }
                     Spacer()
                     Text("\(adapter.typeLabel)，\(adapter.up ? "已啟用":"未啟用")").foregroundStyle(.secondary)
                 }
@@ -199,7 +201,7 @@ struct ConnectionStatusView: View {
                         if let remote = app.networkSnapshot?.remote, app.connectionState == .connected {
                             adapters(remote, endpoint: app.networkSnapshot?.peer_endpoint)
                             if let age = app.networkSnapshot?.report_age_ms, age > 15_000 {
-                                Text("資訊已過期，等待\(app.peerName)更新").foregroundStyle(.orange)
+                                Text("資訊已過期，等待\(app.peerName)更新").foregroundStyle(WorkspacePalette.warn)
                             }
                             let groups = app.groupedLinkCandidates
                             ForEach(groups.likely) { candidate in candidateRow(candidate) }

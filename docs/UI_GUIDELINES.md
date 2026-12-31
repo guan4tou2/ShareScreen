@@ -78,11 +78,28 @@
 ## 4. 視覺規則
 
 - **字級只有三種**：`fontCaption` 12、`fontBody` 14、`fontTitle` 24。粗體只用在標題。
+- **底色階梯**：`window` < `sidebar` < `card` < `well` < `hover`，由暗到亮（淺色主題由亮到暗）。每一階的差距要大到能看出滑鼠移過。不在程式裡寫色碼，也不用系統色（`.orange`、`.green`、`Color.red`、`.accentColor`）。
 - **顏色依用途使用**：
-  - `ok`（綠色）只用在已完成、已連線、已授權。
-  - `warn`（橘色）用在未連線、示範資料、需要注意但不是錯誤的狀態。
-  - `danger`（紅色）用在錯誤與停止。
-  - 一般說明用 `muted`。
+
+  | Token | 用途 | 不能用在 |
+  |---|---|---|
+  | `accent`／`accentHover` | 主按鈕的填色與懸停，白字 | 文字 |
+  | `accentTint`＋`accentInk` | 選中的底色與它上面的文字、圖示、邊框 | 一般按鈕 |
+  | `ok`＋`okTint` | 已完成、已連線、已授權的狀態點與文字，放在 `okTint` 或卡片上 | 填滿按鈕 |
+  | `warn`＋`warnTint` | 未連線、待機、示範資料、缺權限 | 錯誤 |
+  | `dangerInk`＋`dangerTint` | 錯誤訊息的文字與底色 | 按鈕填色 |
+  | `danger`／`dangerHover` | 只用在「停止控制」「停止共享」這類緊急停止按鈕的填色，白字 | 文字、移除裝置、拒絕 |
+  | `muted` | 一般說明與停用的文字 | 狀態 |
+  | `focusRing` | 鍵盤焦點的 2 px 外框 | 裝飾 |
+
+  `workspace_ui.py` 會檢查每一組文字對底色至少 4.5:1（包含懸停與各種 Tint）、白字對每個按鈕填色至少 4.5:1、`focusRing` 對底色至少 3:1。新增組合時先加進檢查。
+- **按鈕**：
+  - 主按鈕：每頁最多一顆。`accent` 填色加白字，懸停改 `accentHover`。停用時改成 `well` 底加 `muted` 字，不用半透明。
+  - 次要按鈕：`well` 填色、1 px `line` 邊框、`ink` 文字。懸停時改 `hover` 底，邊框改 `accentInk`。
+  - 停止按鈕：`danger` 填色加白字，懸停改 `dangerHover`。移除裝置、拒絕配對用次要按鈕，再用確認對話框保護。
+- **選中**：側邊欄分頁、顯示模式、選取的螢幕都用 `accentTint` 底、1.5 px `accent` 邊框，圖示與標題用 `accentInk`。
+- **狀態**：頁首狀態膠囊、權限摘要、連線品質、錯誤橫幅都用「對應的 Tint 底色＋同色系的狀態點與文字」。狀態點不閃爍、不呼吸。
+- **焦點**：每個可用鍵盤聚焦的元件，聚焦時顯示 2 px `focusRing` 外框。
 - **圓角與間距**：`radiusWindow` 14、`radiusCard` 12、`radiusControl` 8、`cardPadding` 20、`sectionGap` 16。
 - **圖示**：Mac 用 SF Symbols，Windows 用 Phosphor Icons。對照表在 `workspace_ui.py` 的 `icons`，每個用途一列，寫明兩端各用哪個圖示；兩端都從這裡取，不要各自挑。Windows 只內嵌表中的字形：改了表就執行 `scripts/phosphor_subset.py <Phosphor.ttf>` 重新產生 `phosphor_icons.hpp`，`--check` 會發現兩邊不一致。授權在 `vendor/phosphor/`，打包時由 `collect_licenses.py` 帶進安裝包。
 - **禁止**：紫色漸層、套版三張功能卡、標題上方的小字分類、裝飾性的類別膠囊、行內用 `·` `•` 分隔、裝飾性箭頭、脈衝圖示、發光文字、裝飾性表情符號、假儀表板、大段文字牆、虛構人名。
@@ -169,3 +186,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\capture_windows_ui.p
 - 從 Mac 透過 hc 執行時，先用 `hc file write` 把腳本放到 Windows，再用 `hc exec` 執行，用 base64 把圖傳回來。
 
 兩端的狀態不同時（例如一端已配對、另一端未配對），只比較版面結構與用詞，不比較顯示的內容。
+
+**對照頁**：把同一個資料夾的 Mac 與 Windows 截圖並排成一頁離線 HTML，`--before` 再並排改版前的截圖。截圖和對照頁只放在本機，不提交。
+
+```sh
+python3 scripts/render_ui_gallery.py /path/to/out --before /path/to/baseline
+```
+
+改視覺前先輸出一份基準，改完再輸出一份，用對照頁逐頁比較深色與淺色。

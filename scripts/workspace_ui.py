@@ -48,17 +48,26 @@ for key, value in items.items():
     literal = json.dumps(value, ensure_ascii=False)
     swift += f"    static let {key}" + (": CGFloat" if isinstance(value,int) else "") + f" = {literal}\n"
     cpp += f"inline constexpr auto {key} = " + ("L" if isinstance(value,str) else "") + literal + ";\n"
-# Two themes with the same names (0.15). Names say what a colour is for; both apps pick the
-# set that matches the system appearance, and system high contrast still wins. Win32 draws
-# without alpha, so tints are pre-blended over the card colour.
-dark = dict(window=0x1C1D21, sidebar=0x22242A, card=0x262830, hero=0x22252E, well=0x2F323C,
-            ink=0xF5F6F8, muted=0x9CA0AE, line=0x3A3D48, hover=0x2C2F38,
-            accent=0x2F6FE0, accentHover=0x3B7BEB, accentInk=0xA8CAFF, accentTint=0x1E3A66,
-            ok=0x3DBE7A, warn=0xE0A030, danger=0xC93A3A, dangerInk=0xFFB3AD, idle=0x85858F)
-light = dict(window=0xF4F5F7, sidebar=0xECEEF2, card=0xFFFFFF, hero=0xF8F9FB, well=0xE6E9EF,
-             ink=0x181A20, muted=0x5E6472, line=0xD8DCE4, hover=0xE9ECF1,
-             accent=0x2563EB, accentHover=0x1D4ED8, accentInk=0x1D4ED8, accentTint=0xDCE7FD,
-             ok=0x1E8E50, warn=0xB7791F, danger=0xC62828, dangerInk=0xB42318, idle=0x7A7F8C)
+# Two themes with the same names. Names say what a colour is for; both apps pick the set that
+# matches the system appearance, and system high contrast still wins. Win32 draws without
+# alpha, so tints are solid colours. The design language (docs/UI_GUIDELINES.md 4):
+# - surfaces step window < sidebar < card < well < hover, far enough apart to see a hover;
+# - accent fills the one primary button, accentTint + accentInk mark what is selected;
+# - ok / warn / dangerInk are status text and dots, each on its own *Tint background;
+# - danger and dangerHover only fill the stop button, with white text;
+# - focusRing outlines whatever has keyboard focus.
+dark = dict(window=0x14171F, sidebar=0x1A1E29, card=0x212634, hero=0x1C2130, well=0x2B3245,
+            ink=0xF5F6F8, muted=0xA2A6B4, line=0x3D465E, hover=0x333C52,
+            accent=0x1557E0, accentHover=0x1E6BFF, accentInk=0x7DB4FF, accentTint=0x162E57,
+            ok=0x22D67A, okTint=0x133829, warn=0xFFB020, warnTint=0x3D2D12,
+            danger=0xC82323, dangerHover=0xE03131, dangerInk=0xFF8A8A, dangerTint=0x421B21,
+            focusRing=0x5CA0FF, idle=0x858A99)
+light = dict(window=0xF1F4F9, sidebar=0xE6ECF5, card=0xFFFFFF, hero=0xF7F9FC, well=0xE1E8F5,
+             ink=0x181A20, muted=0x5E6472, line=0xC7D2E5, hover=0xD8E3F6,
+             accent=0x145BFF, accentHover=0x0B46DB, accentInk=0x0F4CE0, accentTint=0xD4E4FF,
+             ok=0x067A40, okTint=0xE3FAEE, warn=0xA85700, warnTint=0xFFF5E0,
+             danger=0xD92626, dangerHover=0xB91C1C, dangerInk=0xC81E1E, dangerTint=0xFDE8E8,
+             focusRing=0x145BFF, idle=0x7A7F8C)
 assert dark.keys() == light.keys()
 def luminance(rgb):
     def channel(c):
@@ -68,20 +77,24 @@ def luminance(rgb):
 def contrast(a, b):
     high, low = sorted((luminance(a), luminance(b)), reverse=True)
     return (high + 0.05) / (low + 0.05)
-# WCAG AA for text: 4.5:1 on every surface it is drawn on. The dark accent stays #2F6FE0
-# rather than a lighter blue so white button text keeps 4.5:1.
+# WCAG AA: text 4.5:1 on every surface it is drawn on, including hovered and tinted ones;
+# white on every filled button state; the focus ring 3:1 against what it sits on (1.4.11).
+surfaces = ("window", "sidebar", "card", "hero", "well", "hover")
 for theme_name, theme in (("dark", dark), ("light", light)):
-    for text, surfaces in (("ink", ("window", "sidebar", "card", "hero", "well")),
-                           ("muted", ("window", "sidebar", "card", "hero", "well")),
-                           ("accentInk", ("accentTint", "card", "well", "window")),
-                           ("dangerInk", ("card", "well", "window"))):
-        for surface in surfaces:
+    for text, on in (("ink", surfaces + ("accentTint",)), ("muted", surfaces),
+                     ("accentInk", ("accentTint", "card", "well", "window", "hover")),
+                     ("ok", ("okTint", "card", "window")), ("warn", ("warnTint", "card", "window")),
+                     ("dangerInk", ("dangerTint", "card", "well", "window"))):
+        for surface in on:
             ratio = contrast(theme[text], theme[surface])
             if ratio < 4.5:
                 sys.exit(f"{theme_name} {text} on {surface} is {ratio:.2f}:1, below WCAG AA")
-    for fill in ("accent", "danger"):
+    for fill in ("accent", "accentHover", "danger", "dangerHover"):
         if contrast(0xFFFFFF, theme[fill]) < 4.5:
             sys.exit(f"{theme_name} white on {fill} is below WCAG AA")
+    for surface in ("window", "card", "well"):
+        if contrast(theme["focusRing"], theme[surface]) < 3:
+            sys.exit(f"{theme_name} focusRing on {surface} is below 3:1")
 for key in dark:
     name = "color" + key[0].upper() + key[1:]
     swift += f"    static let {name} = 0x{dark[key]:06X}\n"

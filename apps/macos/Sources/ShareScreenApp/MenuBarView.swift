@@ -89,12 +89,12 @@ struct MenuBarView: View {
         HStack {
             switch readiness.step {
             case .ready:
-                Button("開始鍵鼠控制") { app.startControl() }.buttonStyle(.borderedProminent)
+                Button("開始鍵鼠控制") { app.startControl() }.buttonStyle(WorkspaceButtonStyle(.primary))
             case .controlling:
-                Button("停止鍵鼠控制") { app.stopControl() }.buttonStyle(.borderedProminent)
+                Button("停止鍵鼠控制") { app.stopControl() }.buttonStyle(WorkspaceButtonStyle(.stop))
                     .help("Ctrl＋Option＋Escape 隨時停止；Ctrl＋Option＋L 鎖定游標所在電腦")
             case .connect:
-                Button(readiness.button) { app.connectAndControl() }.buttonStyle(.borderedProminent)
+                Button(readiness.button) { app.connectAndControl() }.buttonStyle(WorkspaceButtonStyle(.primary))
             default:
                 Button(readiness.button) { show("connection") }.disabled(readiness.busy)
             }

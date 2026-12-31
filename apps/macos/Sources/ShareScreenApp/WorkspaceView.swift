@@ -237,7 +237,7 @@ private struct IssueBanner: View {
     let action: () -> Void
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(WorkspacePalette.warn)
             VStack(alignment: .leading, spacing: 4) {
                 Text(issue.title).font(.headline)
                 Text(issue.detail).font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -246,21 +246,21 @@ private struct IssueBanner: View {
             Button(issue.action.rawValue, action: action)
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.orange.opacity(0.12)))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.orange.opacity(0.35)))
+        .background(RoundedRectangle(cornerRadius: WorkspaceUI.radiusCard).fill(WorkspacePalette.warnTint))
+        .overlay(RoundedRectangle(cornerRadius: WorkspaceUI.radiusCard).stroke(WorkspacePalette.warn.opacity(0.5)))
     }
 }
 
 extension WorkspacePresentation.Tone {
-    var color: Color {
+    var workspace: WorkspaceTone {
         switch self {
-        case .neutral: return .secondary
-        case .busy: return .accentColor
-        case .ready: return .green
-        case .active: return .accentColor
-        case .warning: return .orange
+        case .neutral: return .idle
+        case .busy, .active: return .accent
+        case .ready: return .ok
+        case .warning: return .warn
         }
     }
+    var color: Color { workspace.ink }
 }
 
 struct DashboardCard<Content: View>: View {

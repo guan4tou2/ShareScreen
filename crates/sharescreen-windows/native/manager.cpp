@@ -108,9 +108,26 @@ static bool startNotice=false;
 // A received file from an older Mac waits; only then do 另存檔案 and 略過 show.
 static bool legacyFile=false;
 static void result(const std::string& json){auto error=field(json,"error");auto message=field(json,"message");set(notice,error.empty()?message:error);}
+// Owner-drawn buttons get no hover state from Windows, so track the pointer per button and
+// repaint it on enter and leave: the hover colours of docs/UI_GUIDELINES.md 4.
+static HWND hotButton=nullptr;
+static LRESULT CALLBACK hoverProc(HWND h,UINT m,WPARAM w,LPARAM l){
+    auto old=(WNDPROC)GetPropW(h,L"ShareScreenHover");
+    if(m==WM_MOUSEMOVE&&hotButton!=h){
+        HWND prev=hotButton;hotButton=h;
+        TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,h,0};TrackMouseEvent(&track);
+        if(prev)InvalidateRect(prev,nullptr,FALSE);
+        InvalidateRect(h,nullptr,FALSE);
+    }
+    if(m==WM_MOUSELEAVE&&hotButton==h){hotButton=nullptr;InvalidateRect(h,nullptr,FALSE);}
+    if(m==WM_NCDESTROY){if(hotButton==h)hotButton=nullptr;RemovePropW(h,L"ShareScreenHover");SetWindowLongPtrW(h,GWLP_WNDPROC,(LONG_PTR)old);}
+    return CallWindowProcW(old,h,m,w,l);
+}
 static HWND control(const wchar_t* cls,const wchar_t* title,int id,int x,int y,int w,int h,int bottom,DWORD style=0){
     if(!setup&&!wcscmp(cls,L"BUTTON")&&(style&BS_TYPEMASK)==BS_PUSHBUTTON)style|=BS_OWNERDRAW;
-    HWND c=CreateWindowExW(wcscmp(cls,L"EDIT")==0?WS_EX_CLIENTEDGE:0,cls,title,WS_CHILD|WS_VISIBLE|style,x,y,w,h,window,(HMENU)(INT_PTR)id,GetModuleHandleW(nullptr),nullptr);SendMessageW(c,WM_SETFONT,(WPARAM)font,TRUE);placements.push_back({c,x,y,w,h,bottom,0});return c;}
+    HWND c=CreateWindowExW(wcscmp(cls,L"EDIT")==0?WS_EX_CLIENTEDGE:0,cls,title,WS_CHILD|WS_VISIBLE|style,x,y,w,h,window,(HMENU)(INT_PTR)id,GetModuleHandleW(nullptr),nullptr);SendMessageW(c,WM_SETFONT,(WPARAM)font,TRUE);
+    if(c&&(style&BS_TYPEMASK)==BS_OWNERDRAW&&!wcscmp(cls,L"BUTTON")){SetPropW(c,L"ShareScreenHover",(HANDLE)GetWindowLongPtrW(c,GWLP_WNDPROC));SetWindowLongPtrW(c,GWLP_WNDPROC,(LONG_PTR)hoverProc);}
+    placements.push_back({c,x,y,w,h,bottom,0});return c;}
 static std::wstring choose(bool save,bool data=false){wchar_t path[32768]={};OPENFILENAMEW file={};file.lStructSize=sizeof(file);file.hwndOwner=window;file.lpstrFilter=L"公開憑證 (*.pem)\0*.pem\0\0";if(data)file.lpstrFilter=L"所有檔案\0*.*\0\0";file.lpstrFile=path;file.nMaxFile=32768;file.lpstrDefExt=data?nullptr:L"pem";file.Flags=OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);return (save?GetSaveFileNameW(&file):GetOpenFileNameW(&file))?path:L"";}
 static bool copy(const std::wstring& s){
     if(!OpenClipboard(window))return false;
@@ -159,6 +176,9 @@ static constexpr int SIDE=224,HERO_TOP=100,HERO_HEIGHT=124,HERO_SHIFT=100;
 static sharescreen::Connection link;static int stageAt=0;static bool linkReceiver=false;
 static std::wstring heroText();
 static COLORREF canvasColor,panelColor,inkColor,mutedColor,lineColor,accentColor;
+// The rest of the design language (docs/UI_GUIDELINES.md 4), set with the theme.
+static COLORREF wellColor,hoverColor,accentHoverColor,accentInkColor,accentTintColor,focusColor,
+    dangerColor,dangerHoverColor,stateTint;
 static COLORREF rgb24(unsigned rgb){return (COLORREF)sharescreen::theme::rgb24(rgb);}
 // The colour set that matches Windows' app theme (0.15); high contrast still wins.
 static const WorkspaceUI::Palette* palette=&WorkspaceUI::darkPalette;
@@ -177,6 +197,11 @@ static void applyPalette(HWND h){
     mutedColor=color(palette->muted,COLOR_GRAYTEXT);
     lineColor=color(palette->line,COLOR_WINDOWTEXT);
     accentColor=color(palette->accent,COLOR_HIGHLIGHT);
+    wellColor=color(palette->well,COLOR_BTNFACE);hoverColor=color(palette->hover,COLOR_BTNFACE);
+    accentHoverColor=color(palette->accentHover,COLOR_HIGHLIGHT);accentInkColor=color(palette->accentInk,COLOR_HIGHLIGHT);
+    accentTintColor=color(palette->accentTint,COLOR_HIGHLIGHT);focusColor=color(palette->focusRing,COLOR_HIGHLIGHT);
+    dangerColor=color(palette->danger,COLOR_HIGHLIGHT);dangerHoverColor=color(palette->dangerHover,COLOR_HIGHLIGHT);
+    stateTint=wellColor;
     if(canvasBrush)DeleteObject(canvasBrush);
     if(panelBrush)DeleteObject(panelBrush);
     if(sideBrush)DeleteObject(sideBrush);
@@ -271,15 +296,26 @@ static void drawIcon(HDC dc,const wchar_t* glyph,int cx,int cy,int size,COLORREF
     DrawTextW(dc,glyph,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
     SelectObject(dc,old);DeleteObject(f);
 }
+// The 2 px keyboard focus outline in focusRing, inside the control so it is never clipped.
+static void drawFocusRing(HDC dc,RECT r,int radius,bool high){
+ if(high){InflateRect(&r,-S(3),-S(3));DrawFocusRect(dc,&r);return;}
+ auto pen=CreatePen(PS_INSIDEFRAME,S(2),focusColor);
+ auto oldPen=SelectObject(dc,pen);auto oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));
+ RoundRect(dc,r.left,r.top,r.right,r.bottom,radius,radius);
+ SelectObject(dc,oldPen);SelectObject(dc,oldBrush);DeleteObject(pen);
+}
 static void drawSidebarTab(const DRAWITEMSTRUCT& item){
  auto dc=item.hDC;RECT rect=item.rcItem;int saved=SaveDC(dc);
  const bool selected=sidebarTab(page)==int(item.CtlID);
  FillRect(dc,&rect,sideBrush);
- if(selected||(item.itemState&ODS_SELECTED)){
-   auto tint=CreateSolidBrush(systemContrast?accentColor:rgb24(palette->accentTint));
-   SelectObject(dc,tint);SelectObject(dc,GetStockObject(NULL_PEN));
+ // Selected: accentTint with a 1.5 px accent border; under the pointer: the hover colour.
+ const bool hot=!selected&&(hotButton==item.hwndItem||(item.itemState&ODS_SELECTED));
+ if(selected||hot){
+   auto tint=CreateSolidBrush(systemContrast?accentColor:selected?accentTintColor:hoverColor);
+   auto pen=selected&&!systemContrast?CreatePen(PS_INSIDEFRAME,std::max(2,S(3)/2),accentColor):nullptr;
+   SelectObject(dc,tint);SelectObject(dc,pen?(HGDIOBJ)pen:GetStockObject(NULL_PEN));
    RoundRect(dc,rect.left,rect.top,rect.right+1,rect.bottom+1,S(WorkspaceUI::radiusControl*2),S(WorkspaceUI::radiusControl*2));
-   RestoreDC(dc,saved);saved=SaveDC(dc);DeleteObject(tint);
+   RestoreDC(dc,saved);saved=SaveDC(dc);DeleteObject(tint);if(pen)DeleteObject(pen);
  }
  SetBkMode(dc,TRANSPARENT);SelectObject(dc,font);
  const COLORREF tabInk=systemContrast&&selected?GetSysColor(COLOR_HIGHLIGHTTEXT):selected?rgb24(palette->accentInk):inkColor;
@@ -295,7 +331,7 @@ static void drawSidebarTab(const DRAWITEMSTRUCT& item){
  SetTextColor(dc,mutedColor);
  auto key=L"Ctrl＋"+std::to_wstring(sidebarSlot(int(item.CtlID))+1);
  DrawTextW(dc,key.c_str(),-1,&label,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
- if(item.itemState&ODS_FOCUS){RECT focus=item.rcItem;InflateRect(&focus,-S(3),-S(3));DrawFocusRect(dc,&focus);}
+ if(item.itemState&ODS_FOCUS)drawFocusRing(dc,item.rcItem,S(WorkspaceUI::radiusControl*2),systemContrast);
  RestoreDC(dc,saved);
 }
 // One paired device on Home: a card with the name and the fingerprint start; the chosen one is tinted.
@@ -327,17 +363,20 @@ static void drawRoleSegment(const DRAWITEMSTRUCT& item){
  const bool disabled=item.itemState&ODS_DISABLED;
  auto well=CreateSolidBrush(systemContrast?canvasColor:rgb24(palette->well));
  FillRect(dc,&rect,well);DeleteObject(well);
- if(selected||(item.itemState&ODS_SELECTED)){
-   auto fill=CreateSolidBrush(selected?accentColor:lineColor);
-   SelectObject(dc,fill);SelectObject(dc,GetStockObject(NULL_PEN));
+ const bool hot=!selected&&!disabled&&(hotButton==item.hwndItem||(item.itemState&ODS_SELECTED));
+ if(selected||hot){
+   // The same selected look as the sidebar: accentTint, a 1.5 px accent border, accentInk.
+   auto fill=CreateSolidBrush(systemContrast?accentColor:selected?accentTintColor:hoverColor);
+   auto pen=selected&&!systemContrast?CreatePen(PS_INSIDEFRAME,std::max(2,S(3)/2),accentColor):nullptr;
+   SelectObject(dc,fill);SelectObject(dc,pen?(HGDIOBJ)pen:GetStockObject(NULL_PEN));
    RoundRect(dc,rect.left,rect.top,rect.right+1,rect.bottom+1,S(WorkspaceUI::radiusControl*2),S(WorkspaceUI::radiusControl*2));
-   RestoreDC(dc,saved);saved=SaveDC(dc);DeleteObject(fill);
+   RestoreDC(dc,saved);saved=SaveDC(dc);DeleteObject(fill);if(pen)DeleteObject(pen);
  }
  SetBkMode(dc,TRANSPARENT);SelectObject(dc,font);
- SetTextColor(dc,selected?(systemContrast?GetSysColor(COLOR_HIGHLIGHTTEXT):RGB(255,255,255)):disabled?mutedColor:inkColor);
+ SetTextColor(dc,selected?(systemContrast?GetSysColor(COLOR_HIGHLIGHTTEXT):accentInkColor):disabled?mutedColor:inkColor);
  auto label=text(item.hwndItem);
  DrawTextW(dc,label.c_str(),-1,&rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
- if(item.itemState&ODS_FOCUS){RECT focus=item.rcItem;InflateRect(&focus,-S(3),-S(3));DrawFocusRect(dc,&focus);}
+ if(item.itemState&ODS_FOCUS)drawFocusRing(dc,item.rcItem,S(WorkspaceUI::radiusControl*2),systemContrast);
  RestoreDC(dc,saved);
 }
 static bool drawWorkspaceButton(const DRAWITEMSTRUCT& item){
@@ -359,39 +398,34 @@ static bool drawWorkspaceButton(const DRAWITEMSTRUCT& item){
  int saved=SaveDC(dc);
  HIGHCONTRASTW contrast{};contrast.cbSize=sizeof(contrast);
  const bool high=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(contrast),&contrast,0)&&(contrast.dwFlags&HCF_HIGHCONTRASTON);
- // Task 5.3: the stop button in the header is red on every page, as on the Mac.
- if(id==2&&!high&&!(item.itemState&ODS_DISABLED)){
-   const bool pressed=item.itemState&ODS_SELECTED;
-   COLORREF red=rgb24(palette->danger);
-   if(pressed)red=RGB(GetRValue(red)*4/5,GetGValue(red)*4/5,GetBValue(red)*4/5);
-   FillRect(dc,&rect,canvasBrush);
-   auto brush=CreateSolidBrush(red);auto pen=CreatePen(PS_SOLID,S(1),red);
-   SelectObject(dc,brush);SelectObject(dc,pen);
-   RoundRect(dc,0,0,rect.right,rect.bottom,S(16),S(16));
-   SetBkMode(dc,TRANSPARENT);SetTextColor(dc,RGB(255,255,255));SelectObject(dc,font);
-   auto label=text(item.hwndItem);
-   DrawTextW(dc,label.c_str(),-1,&rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
-   if(item.itemState&ODS_FOCUS){InflateRect(&rect,-S(3),-S(3));DrawFocusRect(dc,&rect);}
-   RestoreDC(dc,saved);DeleteObject(brush);DeleteObject(pen);
-   return true;
- }
- const auto bg=(secondary&&((page==3&&id!=11&&id!=2&&id!=48)||(page==4&&(id==67||id==68))))?panelColor:canvasColor;
- const auto accent=pill&&!high?state_colour:accentColor;
- const bool solid=selected&&(!(role||mode||pill)||high);
- auto fill=solid?accent:((item.itemState&ODS_SELECTED)?lineColor:bg);
- if(!high&&selected&&(role||mode||pill)){
-   auto tint=[](int a,int b){return (a+9*b)/10;};
-   fill=RGB(tint(GetRValue(accent),GetRValue(bg)),tint(GetGValue(accent),GetGValue(bg)),tint(GetBValue(accent),GetBValue(bg)));
- }
+ const bool disabled=item.itemState&ODS_DISABLED,pressed=item.itemState&ODS_SELECTED;
+ const bool lit=!disabled&&(pressed||hotButton==item.hwndItem);
+ const bool stop=id==2;
+ // The buttons of docs/UI_GUIDELINES.md 4: primary is accent with white text, stop is danger
+ // with white text, secondary is the well with a line border, a selected choice is accentTint
+ // with an accent border, the header status is its tone on its tint. Disabled buttons are the
+ // well with muted text. High contrast keeps the system colours.
+ const auto bg=(secondary&&!stop&&((page==3&&id!=11&&id!=48)||(page==4&&(id==67||id==68))))?panelColor:canvasColor;
+ COLORREF fill,border,ink;int borderWidth=S(1);
+ if(high){
+   const bool solid=selected&&!(role||mode||pill);
+   fill=solid||(stop&&!disabled)?accentColor:pressed?lineColor:bg;border=selected?accentColor:lineColor;
+   ink=disabled&&!selected?mutedColor:(solid||(stop&&!disabled))?GetSysColor(COLOR_HIGHLIGHTTEXT):inkColor;
+ }else if(pill){fill=stateTint;border=stateTint;ink=state_colour;}
+ else if(disabled&&!(role||mode)){fill=wellColor;border=wellColor;ink=mutedColor;}
+ else if(stop){fill=lit?dangerHoverColor:dangerColor;border=fill;ink=RGB(255,255,255);}
+ else if(primary){fill=lit?accentHoverColor:accentColor;border=fill;ink=RGB(255,255,255);}
+ else if(selected){fill=accentTintColor;border=accentColor;ink=accentInkColor;borderWidth=std::max(2,S(3)/2);}
+ else{fill=lit?hoverColor:wellColor;border=lit?accentInkColor:lineColor;ink=disabled?mutedColor:inkColor;}
  FillRect(dc,&rect,bg==panelColor?panelBrush:canvasBrush);
  auto brush=CreateSolidBrush(fill);
- auto pen=CreatePen(PS_SOLID,S(1),selected?accent:((role||mode||secondary)?lineColor:bg));
+ auto pen=CreatePen(PS_INSIDEFRAME,borderWidth,border);
  SelectObject(dc,brush);SelectObject(dc,pen);
  const int radius=pill?rect.bottom:S(role||mode?24:16);
  RoundRect(dc,0,0,rect.right,rect.bottom,radius,radius);
  SetBkMode(dc,TRANSPARENT);
- SetTextColor(dc,((item.itemState&ODS_DISABLED)&&!selected)?mutedColor:(solid?(high?GetSysColor(COLOR_HIGHLIGHTTEXT):RGB(255,255,255)):(selected?(pill?accent:inkColor):inkColor)));
- SelectObject(dc,selected||role?head:font);
+ SetTextColor(dc,ink);
+ SelectObject(dc,(role||(mode&&selected))?head:font);
  auto label=text(item.hwndItem);
  if(role||mode){
    InflateRect(&rect,-S(16),-S(9));
@@ -399,10 +433,10 @@ static bool drawWorkspaceButton(const DRAWITEMSTRUCT& item){
    if(role)DrawTextW(dc,selected?L"◉":L"○",-1,&rect,DT_RIGHT|DT_SINGLELINE);
    SelectObject(dc,font);
    rect.top+=S(25);
-   if(!solid)SetTextColor(dc,inkColor);
+   SetTextColor(dc,selected&&!high?accentInkColor:disabled?mutedColor:inkColor);
    DrawTextW(dc,mode?(id==34?WorkspaceUI::windowsHint:WorkspaceUI::macHint):id==45?WorkspaceUI::controllerHint:WorkspaceUI::receiverHint,-1,&rect,DT_LEFT|DT_SINGLELINE|DT_END_ELLIPSIS);
- }else DrawTextW(dc,label.c_str(),-1,&rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
- if(item.itemState&ODS_FOCUS){RECT focus=item.rcItem;InflateRect(&focus,-S(4),-S(4));DrawFocusRect(dc,&focus);}
+ }else DrawTextW(dc,label.c_str(),-1,&rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+ if(item.itemState&ODS_FOCUS)drawFocusRing(dc,item.rcItem,radius,high);
  RestoreDC(dc,saved);DeleteObject(brush);DeleteObject(pen);return true;
 }
 static HWND pages[5],clipboard_note,transfer_state,screen_info,home_help,settings_help;
@@ -809,8 +843,12 @@ static void refresh(bool explicitReport=false){retime();auto status=call("{\"op\
     // 待機但尚未連上任何對端（可被連入卻還沒人連）也用橘色，與 Mac 一致，避免「等待連線」被誤讀為已就緒；
     // 綠色只保留給真的連上：out_connected（本機主控外連）或有進行中的會話（workspace_token 非空）。
     const bool peerLive=flag(status,"out_connected")||(sharing&&!stopping&&!field(status,"workspace_token").empty());
-    COLORREF colour=systemContrast?inkColor:(fatal||(sharing&&!stopping&&!peerLive))?(darkUI?RGB(255,184,106):RGB(175,77,8)):((sharing&&!stopping)?(darkUI?RGB(93,217,162):RGB(16,124,16)):inkColor);
-    if(colour!=state_colour){state_colour=colour;InvalidateRect(state_label,nullptr,TRUE);InvalidateRect(badge,nullptr,TRUE);}
+    // Status tones: warn on its tint while waiting or failing, ok on its tint once connected,
+    // muted on the well otherwise.
+    const bool warning=fatal||(sharing&&!stopping&&!peerLive),linked=sharing&&!stopping;
+    COLORREF colour=systemContrast?inkColor:warning?rgb24(palette->warn):linked?rgb24(palette->ok):mutedColor;
+    const COLORREF tint=systemContrast?panelColor:warning?rgb24(palette->warnTint):linked?rgb24(palette->okTint):wellColor;
+    if(colour!=state_colour||tint!=stateTint){state_colour=colour;stateTint=tint;InvalidateRect(state_label,nullptr,TRUE);InvalidateRect(badge,nullptr,TRUE);}
     // 通知區提示文字跟著狀態；視窗縮到通知區時滑鼠移上去就知道目前情況。
     {auto label=field(status,"state_label");if(label!=tray_state&&tray.hWnd){tray_state=label;auto tip=wide("ShareScreen — "+label);tip.resize(std::min<size_t>(tip.size(),120));wcscpy_s(tray.szTip,tip.c_str());tray.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;Shell_NotifyIconW(NIM_MODIFY,&tray);}}
     // 配對區塊只在配對進行中展開。

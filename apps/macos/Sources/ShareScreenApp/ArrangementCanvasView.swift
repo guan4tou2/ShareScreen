@@ -52,7 +52,7 @@ struct ArrangeView: View {
                         ForEach(app.blocks) { block in
                             let position = preview?.blocks.first(where: { $0.id == block.id }) ?? block
                             VStack(spacing: 6) {
-                                if block.demo { Text("示範螢幕").font(.caption2).foregroundStyle(.orange) }
+                                if block.demo { Text("示範螢幕").font(.caption2).foregroundStyle(WorkspacePalette.warn) }
                                 Image(systemName: app.displayIcon(for: block)).font(.title3)
                                 Text(app.displayName(for: block)).font(.headline).lineLimit(2).multilineTextAlignment(
                                     .center)
@@ -114,11 +114,13 @@ struct ArrangeView: View {
                                     to: CGPoint(
                                         x: (passage.x2 - Double(b.minX) + 160) * scale,
                                         y: (passage.y2 - Double(b.minY) + 160) * scale))
-                            }.stroke(Color.green, lineWidth: 4).allowsHitTesting(false)
+                            }.stroke(WorkspacePalette.ok, lineWidth: 4).allowsHitTesting(false)
                             Image(
                                 systemName: passage.x1 == passage.x2 ? "arrow.left.arrow.right" : "arrow.up.arrow.down"
                             )
-                            .font(.caption).foregroundStyle(.green).padding(3).background(.background, in: Circle())
+                            .font(.caption).foregroundStyle(WorkspacePalette.ok).padding(3).background(
+                                .background, in: Circle()
+                            )
                             .accessibilityLabel("可雙向跨越的共同邊界")
                             .position(
                                 x: ((passage.x1 + passage.x2) / 2 - Double(b.minX) + 160) * scale,
@@ -131,7 +133,7 @@ struct ArrangeView: View {
                             ForEach(app.nearGaps) { gap in
                                 if let mid = ArrangementGaps.midpoint(gap, in: app.blocks) {
                                     Button("貼齊此邊") { app.closeGap(gap) }
-                                        .controlSize(.small).buttonStyle(.borderedProminent)
+                                        .buttonStyle(WorkspaceButtonStyle(.primary))
                                         .help(app.gapMessage(gap))
                                         .accessibilityLabel("貼齊此邊：" + app.gapMessage(gap))
                                         .position(
@@ -155,7 +157,8 @@ struct ArrangeView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(app.nearGaps) { gap in
                             Label(app.gapMessage(gap), systemImage: "exclamationmark.triangle")
-                                .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                                .font(.caption).foregroundStyle(WorkspacePalette.warn).fixedSize(
+                                    horizontal: false, vertical: true)
                         }
                     }.padding(.horizontal, 16)
                 }.frame(maxHeight: min(96, CGFloat(app.nearGaps.count) * 44))
@@ -200,7 +203,7 @@ struct ArrangementEditor: View {
                         : "未連線，對方螢幕為示範"
                 )
                 .font(.caption)
-                .foregroundColor(app.connectionState == .connected ? .secondary : .orange)
+                .foregroundColor(app.connectionState == .connected ? WorkspacePalette.muted : WorkspacePalette.warn)
             }
             .padding([.leading, .trailing], 16)
             ViewThatFits(in: .horizontal) {
@@ -220,8 +223,8 @@ struct ArrangementEditor: View {
             if let err = app.inlineError {
                 HStack {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundColor(.red)
-                    Text("無法套用：\(err)").foregroundColor(.red)
+                        .foregroundColor(WorkspacePalette.dangerInk)
+                    Text("無法套用：\(err)").foregroundColor(WorkspacePalette.dangerInk)
                     Spacer()
                 }
                 .padding(.horizontal, 16)
@@ -259,7 +262,7 @@ private struct ScreenFrame: View {
     let highlighted: Bool
     var body: some View {
         let extending = app.isExtending(block)
-        let border: Color = highlighted || extending ? .accentColor : Color.secondary.opacity(0.6)
+        let border: Color = highlighted || extending ? WorkspacePalette.accent : WorkspacePalette.line
         RoundedRectangle(cornerRadius: 8).fill(ScreenStyle.fill(local: app.isLocal(block)))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(border, lineWidth: extending ? 3 : 2))
     }
@@ -275,7 +278,7 @@ private struct CursorDot: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.2)) { _ in
             let point = app.input.point
-            Circle().fill(Color.accentColor.opacity(0.85)).frame(width: 10, height: 10)
+            Circle().fill(WorkspacePalette.accent).frame(width: 10, height: 10)
                 .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 1.5))
                 .position(x: (point.x - origin.x + 160) * scale, y: (point.y - origin.y + 160) * scale)
         }
@@ -295,7 +298,7 @@ private struct ScreenBadges: View {
                 .accessibilityHidden(true)
             if app.isExtending(block) {
                 Text(app.displayStream.profile.label).font(.caption).padding(.horizontal, 6)
-                    .background(Capsule().fill(Color.accentColor.opacity(0.2))).padding(6)
+                    .background(Capsule().fill(WorkspacePalette.accentTint)).padding(6)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
         }.allowsHitTesting(false)

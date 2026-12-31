@@ -165,7 +165,7 @@ struct DevicesTab: View {
                         host.prepare(app)
                         host.begin(app, pair: true)
                     }.disabled(!available || !host.free)
-                    Button(WorkspaceUI.enterCode, action: pair).buttonStyle(.borderedProminent)
+                    Button(WorkspaceUI.enterCode, action: pair).buttonStyle(WorkspaceButtonStyle(.primary))
                         .disabled(!available || !host.free)
                 }
             }
@@ -209,7 +209,7 @@ struct DevicesTab: View {
                             }
                             Spacer()
                             if current {
-                                Text("使用中").foregroundStyle(Color.accentColor)
+                                Text("使用中").foregroundStyle(WorkspacePalette.accentInk)
                             } else {
                                 Button(app.connectionState == .disconnected ? "選取" : "切換並連線") {
                                     app.switchDevice(id)

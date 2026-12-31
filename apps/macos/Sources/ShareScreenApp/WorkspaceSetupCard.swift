@@ -35,7 +35,7 @@ struct SetupCard: View {
                 Text(readiness.explanation).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button(readiness.button, action: performNextStep)
-                        .buttonStyle(.borderedProminent).tint(WorkspacePalette.accent).keyboardShortcut(.defaultAction)
+                        .buttonStyle(WorkspaceButtonStyle(.primary)).keyboardShortcut(.defaultAction)
                         .disabled(readiness.busy)
                     if app.connectionState != .disconnected {
                         Button("中斷連線") { app.disconnect() }
@@ -223,7 +223,7 @@ private struct SetupStepRow: View {
     }
     @ViewBuilder private var icon: some View {
         switch step.state {
-        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(WorkspacePalette.ok)
         case .busy: ProgressView().controlSize(.small)
         case .current: Image(systemName: "arrow.right.circle.fill").foregroundStyle(WorkspacePalette.accent)
         case .pending: Image(systemName: "circle").foregroundStyle(.secondary)

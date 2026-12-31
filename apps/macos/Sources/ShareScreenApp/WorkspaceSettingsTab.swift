@@ -199,7 +199,7 @@ struct SettingsTab: View {
     private func permissionRow(_ name: String, detail: String, granted: Bool, capture: Bool) -> some View {
         HStack {
             Image(systemName: granted ? "checkmark.circle.fill" : "lock.fill")
-                .foregroundStyle(granted ? Color.green : Color.orange).frame(width: 18)
+                .foregroundStyle(granted ? WorkspacePalette.ok : WorkspacePalette.warn).frame(width: 18)
             VStack(alignment: .leading, spacing: 3) {
                 Text(name + (granted ? "，已授權" : "，待授權"))
                 Hint(detail)
@@ -274,7 +274,7 @@ struct AdvancedTab: View {
             default:
                 DiagnosticOverview(app: app)
                 HStack {
-                    Button("連線詳情", action: openStatus).buttonStyle(.borderedProminent).tint(WorkspacePalette.accent)
+                    Button("連線詳情", action: openStatus).buttonStyle(WorkspaceButtonStyle(.primary))
                     Button(WorkspaceUI.inspectDebug) { section = 2 }
                 }
             }

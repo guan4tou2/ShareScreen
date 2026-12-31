@@ -88,7 +88,7 @@ struct DiagnosticOverview: View {
                 }.fixedSize(horizontal: false, vertical: true)
                 Divider()
                 if let issue = app.workspaceIssue {
-                    Label(issue.title, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Label(issue.title, systemImage: "exclamationmark.triangle").foregroundStyle(WorkspacePalette.warn)
                     Hint(issue.detail)
                 } else if active {
                     Text(app.displayStream.profile.label).font(.callout)
@@ -104,41 +104,5 @@ struct DiagnosticOverview: View {
                 Text(app.peerVersionMessage).font(.callout).foregroundStyle(.secondary)
             }
         }.onReceive(app.telemetry) { _ in tick &+= 1 }
-    }
-}
-
-enum WorkspacePalette {
-    static func color(_ rgb: Int) -> Color { Color(nsColor(rgb)) }
-    static func nsColor(_ rgb: Int) -> NSColor {
-        NSColor(
-            srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255, blue: CGFloat(rgb & 255) / 255,
-            alpha: 1)
-    }
-    /// The dark or light value, following the system appearance (0.15).
-    static func themed(_ dark: Int, _ light: Int) -> Color {
-        Color(
-            NSColor(name: nil) { appearance in
-                nsColor(isDark(appearance) ? dark : light)
-            })
-    }
-    static func isDark(_ appearance: NSAppearance) -> Bool {
-        appearance.bestMatch(from: [
-            .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
-        ])
-        .map { [.darkAqua, .accessibilityHighContrastDarkAqua].contains($0) } ?? false
-    }
-    static let accent = themed(WorkspaceUI.colorAccent, WorkspaceUI.colorAccentLight)
-    static let accentInk = themed(WorkspaceUI.colorAccentInk, WorkspaceUI.colorAccentInkLight)
-    static let window = themed(WorkspaceUI.colorWindow, WorkspaceUI.colorWindowLight)
-    static let card = themed(WorkspaceUI.colorCard, WorkspaceUI.colorCardLight)
-    static let line = themed(WorkspaceUI.colorLine, WorkspaceUI.colorLineLight)
-}
-
-/// The workspace follows the system appearance, the same as the Windows app (0.15).
-struct WorkspaceTheme: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .background(WorkspacePalette.window)
-            .tint(WorkspacePalette.accent)
     }
 }
