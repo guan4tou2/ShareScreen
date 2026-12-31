@@ -22,7 +22,11 @@ options = subset.Options()
 options.hinting = False
 options.desubroutinize = True
 options.layout_features = []
-options.name_IDs = [1, 2]  # family and style: Windows finds the font by its family name
+# Keep every name record: GDI did not match a private font that had only family and style
+# (2026-12-31 Windows run: the icons drew nothing).
+options.name_IDs = ["*"]
+options.name_languages = ["*"]
+options.name_legacy = True
 font = TTFont(sys.argv[1])
 subsetter = subset.Subsetter(options)
 subsetter.populate(unicodes=points)

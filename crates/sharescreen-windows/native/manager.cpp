@@ -591,12 +591,13 @@ static void relayout(){
         // Cut settings controls at the edges of the scrolling area, so they never cover the
         // page header or the footer. The cut is set before the move, and the move copies no
         // old pixels: otherwise a control scrolled under the header leaves its picture there.
-        // A control scrolled all the way out moves outside the window instead of taking an
-        // empty region: the window still leaves out its whole rectangle when it repaints, so
-        // the header or footer under an empty-region control kept old pixels (2026-12-31 run).
-        // It stays visible, so Tab still reaches it and revealSetting scrolls it back.
+        // A control that is not wholly inside the scrolling area moves outside the window. A
+        // window region does not help: the window still leaves out the control's whole
+        // rectangle when it repaints, so the part cut off kept old pixels over the header or
+        // footer (2026-12-31 Windows runs, for empty and for partial regions). The control
+        // stays visible, so Tab still reaches it and revealSetting scrolls it into view.
         const bool clipped=contains(clippedControls,p.c);
-        if(settingsItem&&(y+height<=viewTop||y>=viewBottom)){y=-S(4000)-height;settingsItem=false;}
+        if(settingsItem&&(y<viewTop||y+height>viewBottom)){y=-S(4000)-height;settingsItem=false;}
         if(settingsItem){
             const int top=std::max(0,viewTop-y),bottom=std::max(top,std::min(height,viewBottom-y));
             if(top==0&&bottom==height){
