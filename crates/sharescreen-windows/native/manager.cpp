@@ -362,6 +362,22 @@ static void subclass(HWND c,WNDPROC proc){
 static bool isEdit(HWND c){wchar_t cls[8]{};return c&&GetClassNameW(c,cls,8)&&!lstrcmpiW(cls,L"Edit");}
 // The six-digit code box shows its digits in 3 + 3 slots, the same as the Mac. It stays a
 // normal edit box, so typing, paste and screen readers see one field with the digits.
+// The address box's hint, in the muted text colour: the system cue banner draws it in a fixed
+// grey that is too faint on the dark field (2026-12-31 Windows run, #575757, about 1.9:1).
+static LRESULT CALLBACK cueProc(HWND h,UINT m,WPARAM w,LPARAM l){
+    if(m==WM_PAINT&&GetWindowTextLengthW(h)==0&&GetFocus()!=h){
+        PAINTSTRUCT ps{};HDC dc=BeginPaint(h,&ps);RECT r;GetClientRect(h,&r);
+        FillRect(dc,&r,fieldBrush?fieldBrush:panelBrush);
+        RECT text{};SendMessageW(h,EM_GETRECT,0,(LPARAM)&text);
+        SetBkMode(dc,TRANSPARENT);SetTextColor(dc,mutedColor);SelectObject(dc,(HFONT)SendMessageW(h,WM_GETFONT,0,0));
+        DrawTextW(dc,L"已配對可留空，自動偵測",-1,&text,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);
+        EndPaint(h,&ps);return 0;
+    }
+    if(m==WM_NCDESTROY){LRESULT r=callOld(h,m,w,l);RemovePropW(h,L"ShareScreenOldProc");return r;}
+    LRESULT r=callOld(h,m,w,l);
+    if(m==WM_SETFOCUS||m==WM_KILLFOCUS||m==WM_SETTEXT)InvalidateRect(h,nullptr,TRUE);
+    return r;
+}
 static LRESULT CALLBACK codeSlotsProc(HWND h,UINT m,WPARAM w,LPARAM l){
     if(m==WM_ERASEBKGND)return 1;
     if(m==WM_PAINT){
@@ -495,8 +511,24 @@ static void drawSettingsToggle(const DRAWITEMSTRUCT& item){
  const int section=int(item.CtlID)-150;
  auto dc=item.hDC;RECT r=item.rcItem;const int saved=SaveDC(dc);
  const bool hot=hotButton==item.hwndItem||(item.itemState&ODS_SELECTED);
- FillRect(dc,&r,panelBrush);SetBkMode(dc,TRANSPARENT);SelectObject(dc,font);
- RECT label=r;label.right-=S(30);
+ FillRect(dc,&r,panelBrush);SetBkMode(dc,TRANSPARENT);
+ // The icon and title the card's static title shows when the card cannot collapse.
+ const HWND titles[]={sectionTitle,sectionInput,sectionDisplay,sectionFiles,sectionDiag,sectionAbout};
+ const wchar_t* glyphs[]={WorkspaceUI::iconGeneral,WorkspaceUI::iconInput,WorkspaceUI::iconDisplay,WorkspaceUI::iconFiles,WorkspaceUI::iconDiagnostics,WorkspaceUI::iconAbout};
+ {
+  const int cx=r.left+S(16),cy=(r.top+r.bottom)/2,half=S(13);
+  auto tint=CreateSolidBrush(systemContrast?canvasColor:rgb24(palette->accentTint));
+  SelectObject(dc,tint);SelectObject(dc,GetStockObject(NULL_PEN));
+  RoundRect(dc,cx-half,cy-half,cx+half+1,cy+half+1,S(WorkspaceUI::radiusControl),S(WorkspaceUI::radiusControl));
+  DeleteObject(tint);
+  drawIcon(dc,glyphs[section],cx,cy,S(16),systemContrast?inkColor:rgb24(palette->accentInk));
+  RECT name=r;name.left+=S(36);name.right-=S(240);
+  SelectObject(dc,head);SetTextColor(dc,inkColor);
+  const auto label=text(titles[section]);
+  DrawTextW(dc,label.c_str(),-1,&name,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);
+ }
+ SelectObject(dc,font);
+ RECT label=r;label.left=r.right-S(240);label.right-=S(30);
  SetTextColor(dc,hot?inkColor:mutedColor);
  auto summary=settingsOpen[section]?std::wstring():settingsSummary(section);
  DrawTextW(dc,summary.c_str(),-1,&label,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);
@@ -603,9 +635,10 @@ static void accSettingsToggles(){
     const HWND titles[]={sectionTitle,sectionInput,sectionDisplay,sectionFiles,sectionDiag,sectionAbout};
     for(int i=0;i<layout::settingsCount;++i){
         HWND c=GetDlgItem(window,150+i);if(!c)continue;
-        accName(c,text(titles[i]).c_str());
+        // The Win32 button has no UIA ExpandCollapse pattern; say the state in the name too.
+        accName(c,(text(titles[i])+(settingsOpen[i]?L"，已展開":L"，已收合")).c_str());
         VARIANT v;VariantInit(&v);v.vt=VT_I4;
-        v.lVal=ROLE_SYSTEM_PUSHBUTTON;accProps->SetHwndProp(c,OBJID_CLIENT,CHILDID_SELF,PROPID_ACC_ROLE,v);
+        v.lVal=ROLE_SYSTEM_OUTLINEBUTTON;accProps->SetHwndProp(c,OBJID_CLIENT,CHILDID_SELF,PROPID_ACC_ROLE,v);
         v.lVal=(settingsOpen[i]?STATE_SYSTEM_EXPANDED:STATE_SYSTEM_COLLAPSED)|STATE_SYSTEM_FOCUSABLE|(IsWindowVisible(c)?0:STATE_SYSTEM_INVISIBLE);
         accProps->SetHwndProp(c,OBJID_CLIENT,CHILDID_SELF,PROPID_ACC_STATE,v);
     }
@@ -695,8 +728,8 @@ static bool settingsSlot(HWND c,int& x,int& y,int& w,int& h){
     if(c==diag_summary)return at(SET_DIAG+50,36,680,92);
     if(id==55)return at(SET_DIAG+150,36,230,32);
     if(c==sectionAbout)return at(SET_ABOUT+17,72,300,24);
-    // The right part of a collapsible card's title row: its summary and the chevron.
-    if(id>=150&&id<150+layout::settingsCount)return at(settingsTops[id-150]+12,380,340,34);
+    // A collapsible card's whole title row: icon, title, summary and chevron, as on the Mac.
+    if(id>=150&&id<150+layout::settingsCount)return at(settingsTops[id-150]+9,36,684,40);
     if(c==about_version)return at(SET_ABOUT+52,36,460,24);
     return false;
 }
@@ -880,6 +913,14 @@ static void revealSetting(HWND c){
     if(y-settingsScroll<viewTop)scrollSettings(y-viewTop-12);
     else if(y+h-settingsScroll>viewBottom)scrollSettings(y+h-viewBottom+12);
 }
+// Scroll an opened card into view: its bottom if it fits, otherwise its title row at the top.
+static void revealCard(int section){
+    RECT r{};GetClientRect(window,&r);int top,bottom;settingsView(r,top,bottom);
+    const int viewTop=MulDiv(top,96,int(dpi)),viewBottom=MulDiv(bottom,96,int(dpi));
+    const int cardTop=settingsTops[section],cardBottom=cardTop+settingsHeights[section];
+    if(cardBottom-settingsScroll<=viewBottom)return;
+    scrollSettings(std::min(cardBottom-viewBottom+12,cardTop-viewTop-12));
+}
 static void updateAnimation();
 static void apply_view(){
     if(setup)return;
@@ -959,6 +1000,9 @@ static void apply_view(){
         HWND toggle=GetDlgItem(window,150+i);
         show(toggle,settings&&layout::settingsCollapsible[i]);InvalidateRect(toggle,nullptr,FALSE);
     }
+    // The toggle draws these cards' icon and title itself, so the static titles stay hidden.
+    {const HWND titles[]={sectionTitle,sectionInput,sectionDisplay,sectionFiles,sectionDiag,sectionAbout};
+     for(int i=0;i<layout::settingsCount;++i)if(layout::settingsCollapsible[i])show(titles[i],false);}
     // A collapsed card keeps only its title row; what it holds is hidden, so Tab skips it.
     if(settings)for(auto& p:placements)if(settingsCollapsedMember(p.c))show(p.c,false);
     relayout();InvalidateRect(window,nullptr,TRUE);
@@ -1454,7 +1498,7 @@ static void paintWorkspace(HDC dc,const RECT& client){
         const wchar_t* glyphs[]={iconGeneral,iconInput,iconDisplay,iconFiles,iconDiagnostics,iconAbout};
         auto tint=CreateSolidBrush(systemContrast?canvasColor:rgb24(palette->accentTint));
         for(int i=0;i<6;++i){
-            if(!titles[i])continue;
+            if(!titles[i]||!IsWindowVisible(titles[i]))continue;
             RECT at{};GetWindowRect(titles[i],&at);MapWindowPoints(nullptr,window,(POINT*)&at,2);
             const int cx=at.left-S(20),cy=(at.top+at.bottom)/2,half=S(13);
             SelectObject(dc,tint);SelectObject(dc,GetStockObject(NULL_PEN));
@@ -1593,7 +1637,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         pair_deny=control(L"BUTTON",WorkspaceUI::denyDevice,15,200,298,110,34,0,WS_TABSTOP);quick_controls.push_back(pair_deny);
         btn_pair_cancel=control(L"BUTTON",WorkspaceUI::cancelPairing,13,610,298,130,34,0,WS_TABSTOP);quick_controls.push_back(btn_pair_cancel);
         out_controls.push_back(control(L"STATIC",WorkspaceUI::peerAddress,0,20,215,155,26,0));
-        out_ip=control(L"EDIT",L"",0,180,210,300,32,0,WS_TABSTOP|ES_AUTOHSCROLL);out_controls.push_back(out_ip);SendMessageW(out_ip,EM_SETLIMITTEXT,15,0);SendMessageW(out_ip,0x1501,TRUE,(LPARAM)L"已配對可留空，自動偵測");
+        out_ip=control(L"EDIT",L"",0,180,210,300,32,0,WS_TABSTOP|ES_AUTOHSCROLL);out_controls.push_back(out_ip);SendMessageW(out_ip,EM_SETLIMITTEXT,15,0);subclass(out_ip,cueProc);
         out_controls.push_back(control(L"STATIC",WorkspaceUI::sixDigitCode,0,20,259,155,26,0));
         out_code=control(L"EDIT",L"",0,180,254,300,32,0,WS_TABSTOP|ES_NUMBER);out_controls.push_back(out_code);SendMessageW(out_code,EM_SETLIMITTEXT,6,0);
         subclass(out_code,codeSlotsProc);
@@ -1703,7 +1747,12 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         if(!setup&&id>=150&&id<150+layout::settingsCount){
             const int section=id-150;settingsOpen[section]=!settingsOpen[section];settingsColumnNow();
             settingsScroll=std::clamp(settingsScroll,0,settingsMax());
-            apply_view();InvalidateRect(GetDlgItem(h,id),nullptr,FALSE);return 0;
+            // Tab order follows the new positions (2026-12-31 Windows run: 開啟完整診斷… came
+            // after the next card's title), and an opened card scrolls into view.
+            settingsTabOrder();
+            apply_view();InvalidateRect(GetDlgItem(h,id),nullptr,FALSE);
+            if(settingsOpen[section])revealCard(section);
+            return 0;
         }
         if(!setup&&id==49){pairForm=!pairForm;if(!manual&&!pairForm)SetWindowTextW(out_ip,L"");if(!pairForm)SetWindowTextW(out_code,L"");apply_view();refresh();return 0;}
         if(!setup&&id==47){page=2;apply_view();result(call(R"({"op":"pair_start"})"));refresh();return 0;}
