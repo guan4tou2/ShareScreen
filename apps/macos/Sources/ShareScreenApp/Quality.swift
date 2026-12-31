@@ -326,18 +326,15 @@ struct QualitySettings: View {
                         Text("30 fps").tag(30)
                         Text("60 fps").tag(60)
                     }.pickerStyle(.segmented)
-                    Picker(
+                    WorkspaceMenuPicker(
                         "編碼方式",
                         selection: Binding(
                             get: { stream.profile.inter == true && !stream.profile.hevc ? 1 : 0 },
                             set: { choice in
                                 stream.profile.hevc = choice == 0
                                 stream.profile.inter = true
-                            })
-                    ) {
-                        Text("自動，優先 HEVC").tag(0)
-                        Text("H.264 低延遲").tag(1)
-                    }
+                            }),
+                        options: [(0, "自動，優先 HEVC"), (1, "H.264 低延遲")])
                     Toggle(
                         "HiDPI 文字",
                         isOn: Binding(

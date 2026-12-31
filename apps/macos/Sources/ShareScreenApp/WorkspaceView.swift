@@ -14,8 +14,9 @@ struct WorkspaceView: View {
     @State private var tab = WorkspaceView.initialTab
     @State private var showPairing = false
     @State private var showDevices = false
-    /// Counts clicks on the status in the toolbar; each one scrolls Settings to Diagnostics.
+    /// Counts clicks on the status in the toolbar; each one expands and scrolls Settings to Diagnostics.
     @State private var revealDiagnostics = 0
+    @State private var showDiagnosticsCard = WorkspaceView.initialExpandDiagnostics
     private let permissionTimer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -23,7 +24,7 @@ struct WorkspaceView: View {
         HStack(spacing: 8) {
             WorkspaceSidebar(tab: $tab)
             VStack(alignment: .leading, spacing: 0) {
-                toolbar(presentation).padding(.horizontal, 12)
+                toolbar(presentation).padding(.horizontal, 20)
                 Group {
                     switch tab {
                     case .workspace:
@@ -34,27 +35,40 @@ struct WorkspaceView: View {
                             }.padding(20)
                         }
                     case .displays:
-                        page(WorkspaceUI.displays, action: AnyView(Button("識別 Mac 螢幕") { identifyScreens() })) {
-                            ArrangementEditor(app: app)
+                        ScrollView {
+                            Group {
+                                if app.connectionState == .connected || app.controlling {
+                                    ArrangementEditor(app: app)
+                                } else {
+                                    ScreensEmptyCard { tab = .workspace }
+                                }
+                            }.padding(20)
                         }
                     case .settings:
                         ScrollViewReader { proxy in
                             ScrollView {
                                 VStack(alignment: .leading, spacing: WorkspaceUI.sectionGap) {
-                                    PageTitle(WorkspaceUI.settings) { EmptyView() }
                                     SettingsTab(app: app)
-                                    PageTitle(WorkspaceUI.diagnostics) { EmptyView() }
-                                        .padding(.top, WorkspaceUI.sectionGap).id("diagnostics")
-                                    AdvancedTab(app: app, pairAnother: startPairing) {
-                                        openWindow(id: "connection-status")
+                                    SettingsExpanderCard(
+                                        WorkspaceUI.diagnostics, icon: WorkspaceUI.iconDiagnostics,
+                                        summary: presentation.badge, expanded: $showDiagnosticsCard
+                                    ) {
+                                        AdvancedTab(app: app, pairAnother: startPairing) {
+                                            openWindow(id: "connection-status")
+                                        }
                                     }
+                                    .id("diagnostics")
                                 }.padding(20)
                             }
                             .onChange(of: revealDiagnostics) { _ in
+                                showDiagnosticsCard = true
                                 withAnimation { proxy.scrollTo("diagnostics", anchor: .top) }
                             }
                             .onAppear {
-                                if revealDiagnostics > 0 { proxy.scrollTo("diagnostics", anchor: .top) }
+                                if revealDiagnostics > 0 {
+                                    showDiagnosticsCard = true
+                                    proxy.scrollTo("diagnostics", anchor: .top)
+                                }
                             }
                         }
                     }
@@ -89,14 +103,19 @@ struct WorkspaceView: View {
     }
 
     /// A scrolling page with the shared title row.
-    private func page<Content: View>(
-        _ title: String, action: AnyView? = nil, @ViewBuilder content: () -> Content
-    ) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: WorkspaceUI.sectionGap) {
-                PageTitle(title) { action }
-                content()
-            }.padding(20)
+    private var pageTitle: String {
+        switch tab {
+        case .workspace: return WorkspaceUI.home
+        case .displays: return WorkspaceUI.displays
+        case .settings: return WorkspaceUI.settings
+        }
+    }
+
+    @ViewBuilder private var pageActions: some View {
+        switch tab {
+        case .workspace: StageRow(stages: stages)
+        case .displays: Button("識別 Mac 螢幕") { identifyScreens() }
+        case .settings: EmptyView()
         }
     }
 
@@ -104,15 +123,16 @@ struct WorkspaceView: View {
         if app.receiverVisible {
             let host = app.hostReceiver
             WorkspaceToolbar(
-                status: ReceiverHeader.label(host.phase),
+                title: pageTitle, status: ReceiverHeader.label(host.phase),
                 tone: host.phase == "connected" ? .active : host.phase == "idle" ? .neutral : .busy,
-                stopLabel: host.phase == "idle" ? nil : WorkspaceUI.stopSharing, stop: { host.stop() }
-            ) { showDiagnostics() }
+                stopLabel: host.phase == "idle" ? nil : WorkspaceUI.stopSharing, stop: { host.stop() },
+                openStatus: showDiagnostics
+            ) { pageActions }
         } else {
             WorkspaceToolbar(
-                status: presentation.badge, tone: presentation.tone, stopLabel: app.remoteStopLabel,
-                stop: app.stopRemoteActivity
-            ) { showDiagnostics() }
+                title: pageTitle, status: presentation.badge, tone: presentation.tone,
+                stopLabel: app.remoteStopLabel, stop: app.stopRemoteActivity, openStatus: showDiagnostics
+            ) { pageActions }
         }
     }
 
@@ -141,11 +161,6 @@ struct WorkspaceView: View {
 
     @ViewBuilder private func workspace(_ presentation: WorkspacePresentation) -> some View {
         VStack(alignment: .leading, spacing: WorkspaceUI.sectionGap) {
-            HStack(spacing: 16) {
-                Text(WorkspaceUI.home).font(.system(size: WorkspaceUI.fontTitle, weight: .semibold))
-                Spacer()
-                StageRow(stages: stages)
-            }
             ConnectionDiagram(
                 model: connectionModel, quality: app.receiverVisible ? nil : app.liveQuality,
                 openDetails: { openWindow(id: "connection-status") })
@@ -195,6 +210,14 @@ struct WorkspaceView: View {
         #endif
     }
 
+    private static var initialExpandDiagnostics: Bool {
+        #if DEBUG
+            return ProcessInfo.processInfo.environment["SHARESCREEN_UI_EXPAND_DIAGNOSTICS"] == "1"
+        #else
+            return false
+        #endif
+    }
+
     private func startPairing() {
         showPairing = true
         tab = .workspace
@@ -237,7 +260,7 @@ private struct IssueBanner: View {
     let action: () -> Void
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(WorkspacePalette.warn)
             VStack(alignment: .leading, spacing: 4) {
                 Text(issue.title).font(.headline)
                 Text(issue.detail).font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -246,19 +269,33 @@ private struct IssueBanner: View {
             Button(issue.action.rawValue, action: action)
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.orange.opacity(0.12)))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.orange.opacity(0.35)))
+        .background(RoundedRectangle(cornerRadius: WorkspaceUI.radiusCard).fill(WorkspacePalette.warnTint))
+        .overlay(RoundedRectangle(cornerRadius: WorkspaceUI.radiusCard).stroke(WorkspacePalette.warn.opacity(0.5)))
     }
 }
 
 extension WorkspacePresentation.Tone {
-    var color: Color {
+    var workspace: WorkspaceTone {
         switch self {
-        case .neutral: return .secondary
-        case .busy: return .accentColor
-        case .ready: return .green
-        case .active: return .accentColor
-        case .warning: return .orange
+        case .neutral: return .idle
+        case .busy, .active: return .accent
+        case .ready: return .ok
+        case .warning: return .warn
+        }
+    }
+    var color: Color { workspace.ink }
+}
+
+/// The Screens page before a connection: the same card as Windows, since an arrangement only
+/// takes effect once both computers are connected.
+struct ScreensEmptyCard: View {
+    let goHome: () -> Void
+    var body: some View {
+        DashboardCard {
+            Text(WorkspaceUI.screensEmptyTitle).font(.system(size: WorkspaceUI.fontBody, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+            Hint(WorkspaceUI.screensEmptyBody)
+            Button(WorkspaceUI.goHomeConnect, action: goHome)
         }
     }
 }

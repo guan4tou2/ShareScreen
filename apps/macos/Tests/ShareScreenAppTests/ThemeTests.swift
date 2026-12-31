@@ -4,7 +4,8 @@ import XCTest
 
 @testable import ShareScreenApp
 
-/// Task 4.1: the workspace palette follows the system appearance.
+/// Unified dark theme ("Soft Mist Teal" / 柔霧青): every surface resolves to the same palette
+/// regardless of the system appearance.
 final class ThemeTests: XCTestCase {
     private func resolved(_ color: Color, _ name: NSAppearance.Name) -> Int {
         var rgb = 0
@@ -16,23 +17,17 @@ final class ThemeTests: XCTestCase {
         }
         return rgb
     }
-    func testEachSurfaceHasADarkAndALightValue() {
-        let pairs: [(Color, Int, Int)] = [
-            (WorkspacePalette.window, WorkspaceUI.colorWindow, WorkspaceUI.colorWindowLight),
-            (WorkspacePalette.card, WorkspaceUI.colorCard, WorkspaceUI.colorCardLight),
-            (WorkspacePalette.accent, WorkspaceUI.colorAccent, WorkspaceUI.colorAccentLight),
-            (WorkspacePalette.sidebar, WorkspaceUI.colorSidebar, WorkspaceUI.colorSidebarLight),
-            (WorkspacePalette.accentTint, WorkspaceUI.colorAccentTint, WorkspaceUI.colorAccentTintLight),
+    func testUnifiedPaletteAcrossAppearances() {
+        let pairs: [(Color, Int)] = [
+            (WorkspacePalette.window, WorkspaceUI.colorWindow),
+            (WorkspacePalette.card, WorkspaceUI.colorCard),
+            (WorkspacePalette.accent, WorkspaceUI.colorAccent),
+            (WorkspacePalette.sidebar, WorkspaceUI.colorSidebar),
+            (WorkspacePalette.accentTint, WorkspaceUI.colorAccentTint),
         ]
-        for (color, dark, light) in pairs {
-            XCTAssertNotEqual(dark, light)
-            XCTAssertEqual(resolved(color, .darkAqua), dark)
-            XCTAssertEqual(resolved(color, .aqua), light)
+        for (color, expected) in pairs {
+            XCTAssertEqual(resolved(color, .darkAqua), expected)
+            XCTAssertEqual(resolved(color, .aqua), expected)
         }
-    }
-    func testHighContrastKeepsItsLightness() {
-        XCTAssertTrue(WorkspacePalette.isDark(NSAppearance(named: .accessibilityHighContrastDarkAqua)!))
-        XCTAssertFalse(WorkspacePalette.isDark(NSAppearance(named: .accessibilityHighContrastAqua)!))
-        XCTAssertFalse(WorkspacePalette.isDark(NSAppearance(named: .aqua)!))
     }
 }

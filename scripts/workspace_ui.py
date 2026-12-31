@@ -30,6 +30,10 @@ items.update(showCode="顯示配對碼", enterCode="輸入對方的配對碼", r
 items.update(workspaceTitle="ShareScreen 工作區", sixDigitCode="六位配對碼", peerAddress="對方 IPv4 位址", manualAddress="找不到電腦？手動輸入對方位址", pairedDevices="已配對裝置", pairAnother="配對其他裝置", checkUpdates="檢查更新", quitApp="結束 ShareScreen", arrangeTitle="螢幕排列", adjustArrangement="調整排列", chooseFile="選擇檔案", phaseDisconnected="已中斷", phaseSwitching="切換中", phasePairing="配對中", phaseConnected="已連線", phaseControlling="控制中", phaseConnecting="連線中", phaseWaiting="等待連線", phaseUnpaired="未配對", notConnectedToDevice="尚未連線到裝置", readyToControl="已連線，可以開始控制", connectingDevice="正在連線到裝置", switchingMode="正在切換顯示模式", macModeActive="延伸桌面使用中", metricsWaiting="等待接收端回報目前的延伸畫面。", metricsIdle="開啟延伸桌面後即可量測畫面。", allowPeerModes="允許對方切換顯示模式")
 # The same switches in both Settings pages (docs/UI_GUIDELINES.md 3).
 items.update(loginLaunch="登入後自動開啟 ShareScreen", statusHints="狀態提示", statusHintsHint="在螢幕上方短暫顯示狀態")
+# The Screens page before a connection, the same card on both platforms.
+items.update(screensEmptyTitle="螢幕排列：連線到裝置後即可調整螢幕",
+             screensEmptyBody="連線後可以拖曳排列兩台電腦的螢幕，游標會從相鄰的邊緣跨到對方。先到首頁連線到已配對的裝置。",
+             goHomeConnect="到首頁連線")
 # Connection diagram on Home: the same words on the line between the two computers.
 items.update(thisComputer="這台電腦", noDevice="尚未選擇裝置", noDeviceHint="在下方選擇",
              linkNone="未連線", linkNoneHint="選擇裝置後開始配對", linkIdleHint="按「連線到裝置」",
@@ -48,18 +52,20 @@ for key, value in items.items():
     literal = json.dumps(value, ensure_ascii=False)
     swift += f"    static let {key}" + (": CGFloat" if isinstance(value,int) else "") + f" = {literal}\n"
     cpp += f"inline constexpr auto {key} = " + ("L" if isinstance(value,str) else "") + literal + ";\n"
-# Two themes with the same names (0.15). Names say what a colour is for; both apps pick the
-# set that matches the system appearance, and system high contrast still wins. Win32 draws
-# without alpha, so tints are pre-blended over the card colour.
-dark = dict(window=0x1C1D21, sidebar=0x22242A, card=0x262830, hero=0x22252E, well=0x2F323C,
-            ink=0xF5F6F8, muted=0x9CA0AE, line=0x3A3D48, hover=0x2C2F38,
-            accent=0x2F6FE0, accentHover=0x3B7BEB, accentInk=0xA8CAFF, accentTint=0x1E3A66,
-            ok=0x3DBE7A, warn=0xE0A030, danger=0xC93A3A, dangerInk=0xFFB3AD, idle=0x85858F)
-light = dict(window=0xF4F5F7, sidebar=0xECEEF2, card=0xFFFFFF, hero=0xF8F9FB, well=0xE6E9EF,
-             ink=0x181A20, muted=0x5E6472, line=0xD8DCE4, hover=0xE9ECF1,
-             accent=0x2563EB, accentHover=0x1D4ED8, accentInk=0x1D4ED8, accentTint=0xDCE7FD,
-             ok=0x1E8E50, warn=0xB7791F, danger=0xC62828, dangerInk=0xB42318, idle=0x7A7F8C)
-assert dark.keys() == light.keys()
+# One dark theme (柔霧青) on both platforms: neither app follows the system's light or dark
+# setting. Windows high contrast still wins. Win32 draws without alpha, so tints are solid colours.
+# The design language (docs/UI_GUIDELINES.md 4):
+# - surfaces step window < sidebar < card < well < hover, far enough apart to see a hover;
+# - accent fills the one primary button, accentTint + accentInk mark what is selected;
+# - ok / warn / dangerInk are status text and dots, each on its own *Tint background;
+# - danger and dangerHover only fill the stop button, with white text;
+# - focusRing outlines whatever has keyboard focus.
+dark = dict(window=0x131719, sidebar=0x181D20, card=0x1F2529, hero=0x1A2024, well=0x283136,
+            ink=0xF1F4F6, muted=0xA0ADB3, line=0x39454B, hover=0x313C42,
+            accent=0x226773, accentHover=0x2A7886, accentInk=0x82CDD4, accentTint=0x1B3238,
+            ok=0x4DC48E, okTint=0x183328, warn=0xE0B55A, warnTint=0x362D19,
+            danger=0xB83B3B, dangerHover=0xCC4747, dangerInk=0xEB9595, dangerTint=0x3A1E22,
+            focusRing=0x61B1BA, idle=0x808C92)
 def luminance(rgb):
     def channel(c):
         c /= 255
@@ -68,27 +74,29 @@ def luminance(rgb):
 def contrast(a, b):
     high, low = sorted((luminance(a), luminance(b)), reverse=True)
     return (high + 0.05) / (low + 0.05)
-# WCAG AA for text: 4.5:1 on every surface it is drawn on. The dark accent stays #2F6FE0
-# rather than a lighter blue so white button text keeps 4.5:1.
-for theme_name, theme in (("dark", dark), ("light", light)):
-    for text, surfaces in (("ink", ("window", "sidebar", "card", "hero", "well")),
-                           ("muted", ("window", "sidebar", "card", "hero", "well")),
-                           ("accentInk", ("accentTint", "card", "well", "window")),
-                           ("dangerInk", ("card", "well", "window"))):
-        for surface in surfaces:
+# WCAG AA: text 4.5:1 on every surface it is drawn on, including hovered and tinted ones;
+# white on every filled button state; the focus ring 3:1 against what it sits on (1.4.11).
+surfaces = ("window", "sidebar", "card", "hero", "well", "hover")
+for theme_name, theme in (("dark", dark),):
+    for text, on in (("ink", surfaces + ("accentTint",)), ("muted", surfaces),
+                     ("accentInk", ("accentTint", "card", "well", "window", "hover")),
+                     ("ok", ("okTint", "card", "window")), ("warn", ("warnTint", "card", "window")),
+                     ("dangerInk", ("dangerTint", "card", "well", "window"))):
+        for surface in on:
             ratio = contrast(theme[text], theme[surface])
             if ratio < 4.5:
                 sys.exit(f"{theme_name} {text} on {surface} is {ratio:.2f}:1, below WCAG AA")
-    for fill in ("accent", "danger"):
+    for fill in ("accent", "accentHover", "danger", "dangerHover"):
         if contrast(0xFFFFFF, theme[fill]) < 4.5:
             sys.exit(f"{theme_name} white on {fill} is below WCAG AA")
+    for surface in ("window", "card", "well"):
+        if contrast(theme["focusRing"], theme[surface]) < 3:
+            sys.exit(f"{theme_name} focusRing on {surface} is below 3:1")
 for key in dark:
     name = "color" + key[0].upper() + key[1:]
     swift += f"    static let {name} = 0x{dark[key]:06X}\n"
-    swift += f"    static let {name}Light = 0x{light[key]:06X}\n"
 cpp += "struct Palette { unsigned " + ", ".join(dark) + "; };\n"
-for theme_name, theme in (("dark", dark), ("light", light)):
-    cpp += f"inline constexpr Palette {theme_name}Palette{{" + ", ".join(f"0x{theme[k]:06X}" for k in dark) + "};\n"
+cpp += "inline constexpr Palette darkPalette{" + ", ".join(f"0x{dark[k]:06X}" for k in dark) + "};\n"
 metrics = dict(radiusWindow=14, radiusCard=12, radiusControl=8, fontCaption=12, fontBody=14, fontTitle=24,
                cardPadding=20, sectionGap=16)
 for key, value in metrics.items():
@@ -153,6 +161,8 @@ icons = [
     ("iconDiagnostics", "stethoscope", "stethoscope", 0xE7EA),
     ("iconAbout", "shippingbox", "package", 0xE390),
     ("iconNetwork", "cable.connector", "plugs", 0xEB56),
+    ("iconExpanded", "chevron.down", "caret-down", 0xE136),
+    ("iconCollapsed", "chevron.right", "caret-right", 0xE13A),
 ]
 if "--icons" in sys.argv:
     print(",".join(f"U+{code:04X}" for _, _, _, code in icons))

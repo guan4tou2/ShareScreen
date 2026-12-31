@@ -26,7 +26,7 @@
 
 1. 兩端都會顯示的文字，一律先加進 `items`，再由兩端引用。只在一端出現的文字（例如 Mac 權限、Windows 登入後啟動）可以留在該端的程式裡。
 2. 改完執行 `python3 scripts/workspace_ui.py` 重新產生檔案，再執行 `python3 scripts/workspace_ui.py --check` 確認產物與腳本一致。`verify.sh` 會跑同一項檢查。
-3. 顏色只用依用途命名的 token，不在程式裡寫色碼。系統高對比模式優先於兩套主題。
+3. 顏色只用依用途命名的 token，不在程式裡寫色碼。兩端只有一套深色色票；Windows 開啟系統高對比時改用系統色。
 
 ## 2. 視窗骨架
 
@@ -34,9 +34,9 @@
 
 | 區域 | 內容 | Mac | Windows |
 |---|---|---|---|
-| 側邊欄 | 首頁、螢幕、設定三個分頁 | ⌘1–⌘3 | Ctrl+1–3 |
+| 側邊欄 | 首頁、螢幕、設定三個分頁；填色面板，不加外框 | ⌘1–⌘3 | Ctrl+1–3 |
 | 側邊欄底部 | 這台電腦的名稱，下面寫「這台電腦」 | 有 | 有 |
-| 頁首 | 頁面標題、連線狀態膠囊 | 有 | 有 |
+| 頁首 | 單列：頁面標題、緊接在右的狀態膠囊（按下開啟連線詳情）、本頁動作、進行中時最右邊的停止按鈕。錯誤時標題下方多一行說明 | 有 | 有 |
 | 內容 | 卡片，由上往下排 | `ScrollView` | 設定頁用滑鼠滾輪與 Page Up／Page Down 捲動 |
 | 頁尾 | 只有 Windows：關閉視窗的說明與「結束 ShareScreen」 | 無（選單列結束） | 有 |
 
@@ -58,7 +58,7 @@
 1. 排列畫布：拖曳螢幕方塊、自動貼齊、縮放。
 2. 點選螢幕後的資訊（名稱、尺寸、延伸設定）。
 3. 套用、取消、還原預設、重新偵測。
-4. 未連線時，對方螢幕標成示範。
+4. 未連線時，兩端都只顯示同一張說明卡片（`screensEmptyTitle`、`screensEmptyBody`）與「到首頁連線」，不顯示排列畫布；Windows 另有「設定延伸桌面…」。
 
 ### 設定
 
@@ -73,16 +73,34 @@
 | 共用剪貼簿開關 | Mac | 由 Mac 主控端決定；Windows 只說明現況 |
 | 頁尾「結束 ShareScreen」 | Windows | Mac 從選單列結束 |
 
-兩端都有的開關要用 `workspace_ui.py` 的同一個名稱，例如 `loginLaunch`「登入後自動開啟 ShareScreen」與 `statusHints`「狀態提示」。
+兩端的開關外觀相同：文字在左，緊接著開關，開啟時是 `accent` 軌道，關閉時是 `line` 軌道。Windows 以自繪的勾選框呈現，系統仍把它當勾選框朗讀。兩端都有的開關要用 `workspace_ui.py` 的同一個名稱，例如 `loginLaunch`「登入後自動開啟 ShareScreen」與 `statusHints`「狀態提示」。
 
 ## 4. 視覺規則
 
 - **字級只有三種**：`fontCaption` 12、`fontBody` 14、`fontTitle` 24。粗體只用在標題。
+- **單一深色主題（柔霧青）**：兩端統一使用同一套深色色票（不區分淺色／深色切換），Mac 透過 `.preferredColorScheme(.dark)` 鎖定原生控制項外觀，Windows 保留系統高對比模式優先覆蓋。
+- **底色階梯**：`window` < `sidebar` < `card` < `well` < `hover`，由暗到亮。每一階的差距要大到能看出滑鼠移過。不在程式裡寫色碼，也不用系統色（`.orange`、`.green`、`Color.red`、`.accentColor`）。
 - **顏色依用途使用**：
-  - `ok`（綠色）只用在已完成、已連線、已授權。
-  - `warn`（橘色）用在未連線、示範資料、需要注意但不是錯誤的狀態。
-  - `danger`（紅色）用在錯誤與停止。
-  - 一般說明用 `muted`。
+
+  | Token | 用途 | 不能用在 |
+  |---|---|---|
+  | `accent`／`accentHover` | 主按鈕的填色與懸停，白字 | 文字 |
+  | `accentTint`＋`accentInk` | 選中的底色與它上面的文字、圖示、邊框 | 一般按鈕 |
+  | `ok`＋`okTint` | 已完成、已連線、已授權的狀態點與文字，放在 `okTint` 或卡片上 | 填滿按鈕 |
+  | `warn`＋`warnTint` | 未連線、待機、示範資料、缺權限 | 錯誤 |
+  | `dangerInk`＋`dangerTint` | 錯誤訊息的文字與底色 | 按鈕填色 |
+  | `danger`／`dangerHover` | 只用在「停止控制」「停止共享」這類緊急停止按鈕的填色，白字 | 文字、移除裝置、拒絕 |
+  | `muted` | 一般說明與停用的文字 | 狀態 |
+  | `focusRing` | 鍵盤焦點的 2 px 外框 | 裝飾 |
+
+  `workspace_ui.py` 會檢查每一組文字對底色至少 4.5:1（包含懸停與各種 Tint）、白字對每個按鈕填色至少 4.5:1、`focusRing` 對底色至少 3:1。新增組合時先加進檢查。
+- **按鈕**：
+  - 主按鈕：每頁最多一顆。`accent` 填色加白字，懸停改 `accentHover`。停用時改成 `well` 底加 `muted` 字，不用半透明。
+  - 次要按鈕：`well` 填色、1 px `line` 邊框、`ink` 文字。懸停時改 `hover` 底，邊框改 `accentInk`。
+  - 停止按鈕：`danger` 填色加白字，懸停改 `dangerHover`。移除裝置、拒絕配對用次要按鈕，再用確認對話框保護。
+- **選中**：側邊欄分頁、顯示模式、選取的螢幕都用 `accentTint` 底、1.5 px `accent` 邊框，圖示與標題用 `accentInk`。
+- **狀態**：頁首狀態膠囊、權限摘要、連線品質、錯誤橫幅都用「對應的 Tint 底色＋同色系的狀態點與文字」。狀態點不閃爍、不呼吸。
+- **焦點**：每個可用鍵盤聚焦的元件，聚焦時顯示 2 px `focusRing` 外框。
 - **圓角與間距**：`radiusWindow` 14、`radiusCard` 12、`radiusControl` 8、`cardPadding` 20、`sectionGap` 16。
 - **圖示**：Mac 用 SF Symbols，Windows 用 Phosphor Icons。對照表在 `workspace_ui.py` 的 `icons`，每個用途一列，寫明兩端各用哪個圖示；兩端都從這裡取，不要各自挑。Windows 只內嵌表中的字形：改了表就執行 `scripts/phosphor_subset.py <Phosphor.ttf>` 重新產生 `phosphor_icons.hpp`，`--check` 會發現兩邊不一致。授權在 `vendor/phosphor/`，打包時由 `collect_licenses.py` 帶進安裝包。
 - **禁止**：紫色漸層、套版三張功能卡、標題上方的小字分類、裝飾性的類別膠囊、行內用 `·` `•` 分隔、裝飾性箭頭、脈衝圖示、發光文字、裝飾性表情符號、假儀表板、大段文字牆、虛構人名。
@@ -111,7 +129,7 @@
 
 ## 7. 無障礙
 
-- 對比由 `workspace_ui.py` 檢查；淺色主題、深色主題、系統高對比都要實際看過。
+- 對比由 `workspace_ui.py` 檢查；深色色票與 Windows 系統高對比都要實際看過。系統設成淺色時，兩端仍要顯示深色。
 - 每個可操作的元件都要有名稱：Mac 用 `accessibilityLabel`；Windows 自繪控制項用視窗文字或 MSAA 角色（參考 `paste_panel.hpp`、側邊欄分頁）。
 - 只靠鍵盤就能操作：分頁快捷鍵、Tab 順序、Esc 關閉對話框。
 - 動畫要遵守「減少動態效果」設定。
@@ -134,12 +152,14 @@
 | 10 | 同一個開關兩端名稱不同：登入啟動、狀態提示；這些文字沒有放進 `workspace_ui.py` | 兩端 | 已修正：改用 `loginLaunch`、`statusHints`，Windows 實機已確認（[12-31](hardware-runs/2026-12-31.md)） |
 | 11 | 「螢幕」頁未連線時只有一個按鈕，下方大片空白；Mac 未連線時顯示示範排列 | Windows | 已修正：顯示空狀態卡片，說明連線後才能排列，並提供「到首頁連線」與「設定延伸桌面…」，2026-12-31 實機確認 |
 | 12 | 設定頁兩個滑桿的無障礙名稱是目前數值（「1.0×」），不是「游標移動」「捲動」；「慢／標準／快」沒有說明是速度 | Windows | 已修正：明確設定 MSAA 名稱，2026-12-31 以 UI Automation 確認 |
+| 13 | 設定頁卡片可收合：「連線與啟動」「共用剪貼簿與檔案」固定展開；「鍵盤與滑鼠」預設展開；「畫面與延伸桌面」「診斷」「安裝與版本」預設收成一列，收合時右側顯示摘要與箭頭；Mac 另有「Mac 權限」，全部授權時收合 | 兩端 | 已同步：Windows 以 `settingsColumnFor` 依展開狀態重算卡片位置，收合卡片內的控制項隱藏、Tab 跳過。Mac 按頁首狀態膠囊會展開並捲到「診斷」；Windows 的膠囊仍開啟獨立的診斷頁。尚未實機驗收 |
+| 14 | 配對碼以 3＋3 分段格顯示；朗讀程式只看到一個輸入欄；可以貼上整段數字；配對碼錯誤時清空並把游標放回輸入欄 | 兩端 | 已同步：Mac 在輸入欄上方加分段格；Windows 的輸入欄直接畫成分段格（版面沒有多一列的空間）。尚未實機驗收 |
 
 ## 9. 改介面時的流程
 
 1. 先確認改動屬於第 1 節的哪一個區塊；兩端共用的內容改在 `workspace_ui.py`。
 2. 一端改了版面或流程，另一端在同一個 PR 改，或在第 8 節記下差異與原因。
-3. 執行第 10 節的工具，產生兩端截圖，逐頁對照第 3 節。至少看深色與淺色兩種主題。
+3. 執行第 10 節的工具，產生兩端截圖，逐頁對照第 3 節。
 4. 檢查第 5 節的每一種狀態，以及第 4 節的禁止事項。
 5. 使用者看得到的變更寫進 `CHANGELOG.md` 的「未發佈」；沒有在實機看過就寫「尚未實機驗收」。
 6. 實機截圖與觀察寫進 `docs/hardware-runs/`。
@@ -153,7 +173,8 @@ cd apps/macos
 SHARESCREEN_UI_SNAPSHOT_DIR=/path/to/out swift test --filter UISnapshotTests
 ```
 
-- 產出 `mac-{dark,light}-{home,displays,settings}.png`；設定頁依內容高度輸出整頁。
+- 產出 10 種狀態共 10 張 `mac-dark-<狀態>.png`：`home`（未配對）、`home-pairing`（輸入配對碼中）、`home-paired`（已配對待連線）、`home-controlling`（鍵鼠控制中）、`home-extending`（延伸桌面使用中）、`home-issue`（錯誤橫幅）、`displays`（未連線卡片）、`displays-arranged`（多螢幕排列）、`settings`（收合後總覽）、`settings-diagnostics`（缺權限並展開診斷）。設定頁依內容高度輸出整頁。
+- Windows 截圖用相同的狀態名稱 `windows-<狀態>.png`，對照頁會放在同一列。
 - 使用測試用的空設定，所以畫面是「未配對」狀態，有些錯誤訊息（例如 `json malformed`）只出現在測試資料裡。
 - 沒有設定環境變數時，這個測試會略過，不影響 `verify.sh`。
 - Debug 版也可以用 `SHARESCREEN_UI_TAB=displays|settings` 讓 App 開在指定分頁。
@@ -169,3 +190,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\capture_windows_ui.p
 - 從 Mac 透過 hc 執行時，先用 `hc file write` 把腳本放到 Windows，再用 `hc exec` 執行，用 base64 把圖傳回來。
 
 兩端的狀態不同時（例如一端已配對、另一端未配對），只比較版面結構與用詞，不比較顯示的內容。
+
+**對照頁**：把同一個資料夾的 Mac 與 Windows 截圖並排成一頁離線 HTML，可以依頁面篩選、放大，點圖開大圖（Esc 關閉，左右鍵切換）；`--before` 再並排改版前的截圖。截圖和對照頁只放在本機，不提交。
+
+```sh
+python3 scripts/render_ui_gallery.py /path/to/out --before /path/to/baseline
+```
+
+改視覺前先輸出一份基準，改完再輸出一份，用對照頁逐頁比較。

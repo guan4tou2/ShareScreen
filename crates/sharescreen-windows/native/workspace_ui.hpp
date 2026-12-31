@@ -110,6 +110,9 @@ inline constexpr auto allowPeerModes = L"允許對方切換顯示模式";
 inline constexpr auto loginLaunch = L"登入後自動開啟 ShareScreen";
 inline constexpr auto statusHints = L"狀態提示";
 inline constexpr auto statusHintsHint = L"在螢幕上方短暫顯示狀態";
+inline constexpr auto screensEmptyTitle = L"螢幕排列：連線到裝置後即可調整螢幕";
+inline constexpr auto screensEmptyBody = L"連線後可以拖曳排列兩台電腦的螢幕，游標會從相鄰的邊緣跨到對方。先到首頁連線到已配對的裝置。";
+inline constexpr auto goHomeConnect = L"到首頁連線";
 inline constexpr auto thisComputer = L"這台電腦";
 inline constexpr auto noDevice = L"尚未選擇裝置";
 inline constexpr auto noDeviceHint = L"在下方選擇";
@@ -139,9 +142,8 @@ inline constexpr auto stageConnect = L"連線";
 inline constexpr auto stageControl = L"控制";
 inline constexpr auto stageShare = L"共享";
 inline constexpr auto stageControlled = L"被控制";
-struct Palette { unsigned window, sidebar, card, hero, well, ink, muted, line, hover, accent, accentHover, accentInk, accentTint, ok, warn, danger, dangerInk, idle; };
-inline constexpr Palette darkPalette{0x1C1D21, 0x22242A, 0x262830, 0x22252E, 0x2F323C, 0xF5F6F8, 0x9CA0AE, 0x3A3D48, 0x2C2F38, 0x2F6FE0, 0x3B7BEB, 0xA8CAFF, 0x1E3A66, 0x3DBE7A, 0xE0A030, 0xC93A3A, 0xFFB3AD, 0x85858F};
-inline constexpr Palette lightPalette{0xF4F5F7, 0xECEEF2, 0xFFFFFF, 0xF8F9FB, 0xE6E9EF, 0x181A20, 0x5E6472, 0xD8DCE4, 0xE9ECF1, 0x2563EB, 0x1D4ED8, 0x1D4ED8, 0xDCE7FD, 0x1E8E50, 0xB7791F, 0xC62828, 0xB42318, 0x7A7F8C};
+struct Palette { unsigned window, sidebar, card, hero, well, ink, muted, line, hover, accent, accentHover, accentInk, accentTint, ok, okTint, warn, warnTint, danger, dangerHover, dangerInk, dangerTint, focusRing, idle; };
+inline constexpr Palette darkPalette{0x131719, 0x181D20, 0x1F2529, 0x1A2024, 0x283136, 0xF1F4F6, 0xA0ADB3, 0x39454B, 0x313C42, 0x226773, 0x2A7886, 0x82CDD4, 0x1B3238, 0x4DC48E, 0x183328, 0xE0B55A, 0x362D19, 0xB83B3B, 0xCC4747, 0xEB9595, 0x3A1E22, 0x61B1BA, 0x808C92};
 inline constexpr int radiusWindow = 14;
 inline constexpr int radiusCard = 12;
 inline constexpr int radiusControl = 8;
@@ -269,6 +271,9 @@ inline constexpr auto allowPeerModes = "允許對方切換顯示模式";
 inline constexpr auto loginLaunch = "登入後自動開啟 ShareScreen";
 inline constexpr auto statusHints = "狀態提示";
 inline constexpr auto statusHintsHint = "在螢幕上方短暫顯示狀態";
+inline constexpr auto screensEmptyTitle = "螢幕排列：連線到裝置後即可調整螢幕";
+inline constexpr auto screensEmptyBody = "連線後可以拖曳排列兩台電腦的螢幕，游標會從相鄰的邊緣跨到對方。先到首頁連線到已配對的裝置。";
+inline constexpr auto goHomeConnect = "到首頁連線";
 inline constexpr auto thisComputer = "這台電腦";
 inline constexpr auto noDevice = "尚未選擇裝置";
 inline constexpr auto noDeviceHint = "在下方選擇";
@@ -316,4 +321,6 @@ inline constexpr auto iconFiles = L"\xE198";  // Phosphor clipboard-text
 inline constexpr auto iconDiagnostics = L"\xE7EA";  // Phosphor stethoscope
 inline constexpr auto iconAbout = L"\xE390";  // Phosphor package
 inline constexpr auto iconNetwork = L"\xEB56";  // Phosphor plugs
+inline constexpr auto iconExpanded = L"\xE136";  // Phosphor caret-down
+inline constexpr auto iconCollapsed = L"\xE13A";  // Phosphor caret-right
 }

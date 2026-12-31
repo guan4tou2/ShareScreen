@@ -79,13 +79,14 @@ extension WorkspaceLayoutTests {
                     let content = HStack(spacing: 8) {
                         WorkspaceSidebar(tab: .constant(.workspace))
                         VStack(spacing: 16) {
-                            WorkspaceToolbar(status: "已連線", tone: .ready, stopLabel: "停止控制", stop: {}, openStatus: {})
-                            HStack {
-                                StandbyBanner(app: app, host: app.hostReceiver)
-                                Spacer()
+                            WorkspaceToolbar(
+                                title: WorkspaceUI.home, status: "已連線", tone: .ready, stopLabel: "停止控制", stop: {},
+                                openStatus: {}
+                            ) {
                                 StageRow(
                                     stages: StageProgress.controller(paired: true, connected: true, controlling: false))
                             }
+                            StandbyBanner(app: app, host: app.hostReceiver)
                             ConnectionDiagram(model: model)
                         }
                     }.frame(width: width + 220).padding(8).modifier(WorkspaceTheme())

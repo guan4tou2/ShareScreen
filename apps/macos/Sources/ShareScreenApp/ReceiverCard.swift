@@ -305,17 +305,17 @@ struct ReceiverCard: View {
                     Toggle("本次也允許對方傳送畫面", isOn: $host.video)
                         .help("Mac 主控時顯示為這台 Mac 的延伸桌面，Windows 主控時顯示為分享畫面視窗")
                     HStack {
-                        Button(WorkspaceUI.startSharing) { confirm = true }.buttonStyle(.borderedProminent).disabled(
-                            host.selected.isEmpty || host.address.isEmpty
-                        )
-                        .confirmationDialog("允許所選裝置操作主螢幕？", isPresented: $confirm, titleVisibility: .visible) {
-                            Button("取消", role: .cancel) {}
-                            Button("僅允許本次") { host.begin(app, pair: false) }
-                        } message: {
-                            Text(
-                                (host.video ? "畫面與鍵鼠控制" : "僅鍵鼠控制，不接收畫面") + "，" + app.deviceLabel(host.selected)
-                                    + "。允許後請勿開啟敏感資料。")
-                        }
+                        Button(WorkspaceUI.startSharing) { confirm = true }
+                            .buttonStyle(WorkspaceButtonStyle(.primary))
+                            .disabled(host.selected.isEmpty || host.address.isEmpty)
+                            .confirmationDialog("允許所選裝置操作主螢幕？", isPresented: $confirm, titleVisibility: .visible) {
+                                Button("取消", role: .cancel) {}
+                                Button("僅允許本次") { host.begin(app, pair: false) }
+                            } message: {
+                                Text(
+                                    (host.video ? "畫面與鍵鼠控制" : "僅鍵鼠控制，不接收畫面") + "，" + app.deviceLabel(host.selected)
+                                        + "。允許後請勿開啟敏感資料。")
+                            }
                     }
                 }
                 Hint(host.peers.isEmpty ? "首次使用請顯示配對碼，讓對方輸入本機位址與配對碼。" : "選擇裝置並開始共享，對方必須在兩分鐘內連入。")
@@ -370,7 +370,7 @@ struct PairingCodeView: View {
             Text("「\(host.name)」要求配對").font(.headline)
             Hint(WorkspaceUI.receiverApproveHint)
             HStack {
-                Button(WorkspaceUI.allowDevice) { host.decide(true) }.buttonStyle(.borderedProminent)
+                Button(WorkspaceUI.allowDevice) { host.decide(true) }.buttonStyle(WorkspaceButtonStyle(.primary))
                 Button(WorkspaceUI.denyDevice) { host.decide(false) }
             }
         }
@@ -388,7 +388,7 @@ struct StandbyBanner: View {
                 Label("「\(requester)」要求控制", systemImage: "person.badge.key").font(.headline)
                 Hint("允許後，對方在 1 分鐘內重新連線即可控制這台 Mac。")
                 HStack {
-                    Button(WorkspaceUI.allowDevice) { host.answer(true) }.buttonStyle(.borderedProminent)
+                    Button(WorkspaceUI.allowDevice) { host.answer(true) }.buttonStyle(WorkspaceButtonStyle(.primary))
                     Button(WorkspaceUI.denyDevice) { host.answer(false) }
                 }
             }

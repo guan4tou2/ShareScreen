@@ -57,6 +57,7 @@ static void speedSettings(HWND h,int pointer,int scroll,bool save){
     SetDlgItemTextW(h,84,label);
     swprintf(label,64,L"%.2g×",scroll/20.0);
     SetDlgItemTextW(h,85,label);
+    InvalidateRect(GetDlgItem(h,150+sharescreen::layout::settingsInput),nullptr,FALSE);  // its summary
     if(save&&RegSetKeyValueW(HKEY_CURRENT_USER,optionsPath,L"ControllerGain",REG_DWORD,&value,sizeof(value))!=ERROR_SUCCESS)
         SetDlgItemTextW(h,86,L"無法儲存，僅本次有效");
 }
@@ -76,7 +77,7 @@ static HFONT font,head,big,title; // 一般／小標（粗體）／配對碼大�
 // zone 1 的控制項排在配對／進階區塊下方，區塊收合時整組上移（見 block_shift）。
 struct Placed{HWND c;int x,y,w,h,bottom,zone;};static std::vector<Placed> placements;static int S(int v){return MulDiv(v,(int)dpi,96);}
 // page_title names the open page, like the Mac header; state_label below it says what the connection is doing.
-static HWND page_title,state_label,next_label,summary_label,btn_start,btn_stop,btn_refresh,startup,notice,hint_label,pair_title,status_hud;
+static HWND page_title,state_label,next_label,summary_label,btn_start,btn_stop,btn_refresh,startup,hint_label,pair_title,status_hud;
 static HWND peers,btn_revoke;
 static std::vector<std::pair<std::wstring,std::wstring>> outCards; // 首頁已配對裝置卡片：名稱、指紋前 8 碼
 static HWND pair_code_edit,btn_pair_show,btn_pair_enter,btn_pair_cancel,pair_peer_label,pair_status_label,pair_detail_label,pair_allow,pair_deny,diag_edit;
@@ -94,6 +95,8 @@ using sharescreen::rpc::quote;
 using sharescreen::rpc::view;using sharescreen::rpc::field;using sharescreen::rpc::flag;
 static std::wstring text(HWND h){int n=GetWindowTextLengthW(h);std::wstring s(n+1,0);GetWindowTextW(h,s.data(),n+1);s.resize(n);return s;}
 // 文字沒變就不重設：狀態每秒輪詢一次，重設相同文字會讓標籤每秒閃一下。
+static void relayout();
+static HWND notice;
 static void set(HWND h,const std::string& s){
     auto next=wide(s);
     // A multi-line edit box breaks lines only at "\r\n".
@@ -101,16 +104,37 @@ static void set(HWND h,const std::string& s){
         wchar_t cls[8]{};GetClassNameW(h,cls,8);
         if(!lstrcmpiW(cls,L"Edit")){std::wstring lines;for(size_t i=0;i<next.size();i++){if(next[i]==L'\n'&&(i==0||next[i-1]!=L'\r'))lines+=L'\r';lines+=next[i];}next=lines;}
     }
-    if(text(h)!=next)SetWindowTextW(h,next.c_str());
+    if(text(h)!=next){
+        const bool wasEmpty=text(h).empty();SetWindowTextW(h,next.c_str());
+        // The notice row takes room only while it says something.
+        if(h==notice&&wasEmpty!=next.empty())relayout();
+    }
 }
 // The reply to "開始共享" stays in the notice only until the receiver reports its own state.
 static bool startNotice=false;
 // A received file from an older Mac waits; only then do 另存檔案 and 略過 show.
 static bool legacyFile=false;
 static void result(const std::string& json){auto error=field(json,"error");auto message=field(json,"message");set(notice,error.empty()?message:error);}
+// Owner-drawn buttons get no hover state from Windows, so track the pointer per button and
+// repaint it on enter and leave: the hover colours of docs/UI_GUIDELINES.md 4.
+static HWND hotButton=nullptr;
+static LRESULT CALLBACK hoverProc(HWND h,UINT m,WPARAM w,LPARAM l){
+    auto old=(WNDPROC)GetPropW(h,L"ShareScreenHover");
+    if(m==WM_MOUSEMOVE&&hotButton!=h){
+        HWND prev=hotButton;hotButton=h;
+        TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,h,0};TrackMouseEvent(&track);
+        if(prev)InvalidateRect(prev,nullptr,FALSE);
+        InvalidateRect(h,nullptr,FALSE);
+    }
+    if(m==WM_MOUSELEAVE&&hotButton==h){hotButton=nullptr;InvalidateRect(h,nullptr,FALSE);}
+    if(m==WM_NCDESTROY){if(hotButton==h)hotButton=nullptr;RemovePropW(h,L"ShareScreenHover");SetWindowLongPtrW(h,GWLP_WNDPROC,(LONG_PTR)old);}
+    return CallWindowProcW(old,h,m,w,l);
+}
 static HWND control(const wchar_t* cls,const wchar_t* title,int id,int x,int y,int w,int h,int bottom,DWORD style=0){
     if(!setup&&!wcscmp(cls,L"BUTTON")&&(style&BS_TYPEMASK)==BS_PUSHBUTTON)style|=BS_OWNERDRAW;
-    HWND c=CreateWindowExW(wcscmp(cls,L"EDIT")==0?WS_EX_CLIENTEDGE:0,cls,title,WS_CHILD|WS_VISIBLE|style,x,y,w,h,window,(HMENU)(INT_PTR)id,GetModuleHandleW(nullptr),nullptr);SendMessageW(c,WM_SETFONT,(WPARAM)font,TRUE);placements.push_back({c,x,y,w,h,bottom,0});return c;}
+    HWND c=CreateWindowExW(wcscmp(cls,L"EDIT")==0&&setup?WS_EX_CLIENTEDGE:0,cls,title,WS_CHILD|WS_VISIBLE|style,x,y,w,h,window,(HMENU)(INT_PTR)id,GetModuleHandleW(nullptr),nullptr);SendMessageW(c,WM_SETFONT,(WPARAM)font,TRUE);
+    if(c&&(style&BS_TYPEMASK)==BS_OWNERDRAW&&!wcscmp(cls,L"BUTTON")){SetPropW(c,L"ShareScreenHover",(HANDLE)GetWindowLongPtrW(c,GWLP_WNDPROC));SetWindowLongPtrW(c,GWLP_WNDPROC,(LONG_PTR)hoverProc);}
+    placements.push_back({c,x,y,w,h,bottom,0});return c;}
 static std::wstring choose(bool save,bool data=false){wchar_t path[32768]={};OPENFILENAMEW file={};file.lStructSize=sizeof(file);file.hwndOwner=window;file.lpstrFilter=L"公開憑證 (*.pem)\0*.pem\0\0";if(data)file.lpstrFilter=L"所有檔案\0*.*\0\0";file.lpstrFile=path;file.nMaxFile=32768;file.lpstrDefExt=data?nullptr:L"pem";file.Flags=OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);return (save?GetSaveFileNameW(&file):GetOpenFileNameW(&file))?path:L"";}
 static bool copy(const std::wstring& s){
     if(!OpenClipboard(window))return false;
@@ -153,21 +177,23 @@ static int diagnostic=0;
 static std::wstring reportText;
 static ULONGLONG nextReport=0;
 static bool darkUI=false,systemContrast=false;
-static HBRUSH canvasBrush=nullptr,panelBrush=nullptr,sideBrush=nullptr;
+static HBRUSH canvasBrush=nullptr,panelBrush=nullptr,sideBrush=nullptr,fieldBrush=nullptr;
+static COLORREF fieldColor;
 // Sidebar width and the extra room Home gives the connection diagram, in 96-dpi pixels.
 static constexpr int SIDE=224,HERO_TOP=100,HERO_HEIGHT=124,HERO_SHIFT=100;
 static sharescreen::Connection link;static int stageAt=0;static bool linkReceiver=false;
 static std::wstring heroText();
 static COLORREF canvasColor,panelColor,inkColor,mutedColor,lineColor,accentColor;
+// The rest of the design language (docs/UI_GUIDELINES.md 4), set with the theme.
+static COLORREF wellColor,hoverColor,accentHoverColor,accentInkColor,accentTintColor,focusColor,
+    dangerColor,dangerHoverColor,stateTint;
 static COLORREF rgb24(unsigned rgb){return (COLORREF)sharescreen::theme::rgb24(rgb);}
-// The colour set that matches Windows' app theme (0.15); high contrast still wins.
+// The one dark colour set, the same as the Mac; high contrast still wins.
 static const WorkspaceUI::Palette* palette=&WorkspaceUI::darkPalette;
-static bool systemLight(){return sharescreen::theme::appsUseLightTheme();}
 static void applyPalette(HWND h){
     HIGHCONTRASTW contrast{};contrast.cbSize=sizeof(contrast);
     systemContrast=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(contrast),&contrast,0)&&(contrast.dwFlags&HCF_HIGHCONTRASTON);
-    // Follows the Windows app theme, the same as the Mac app; high contrast still wins.
-    const auto choice=sharescreen::theme::choose(systemLight(),systemContrast);
+    const auto choice=sharescreen::theme::choose(systemContrast);
     palette=choice.palette;darkUI=choice.dark;
     auto color=[](unsigned value,int system){return systemContrast?GetSysColor(system):rgb24(value);};
     using namespace WorkspaceUI;
@@ -177,9 +203,16 @@ static void applyPalette(HWND h){
     mutedColor=color(palette->muted,COLOR_GRAYTEXT);
     lineColor=color(palette->line,COLOR_WINDOWTEXT);
     accentColor=color(palette->accent,COLOR_HIGHLIGHT);
+    wellColor=color(palette->well,COLOR_BTNFACE);hoverColor=color(palette->hover,COLOR_BTNFACE);
+    accentHoverColor=color(palette->accentHover,COLOR_HIGHLIGHT);accentInkColor=color(palette->accentInk,COLOR_HIGHLIGHT);
+    accentTintColor=color(palette->accentTint,COLOR_HIGHLIGHT);focusColor=color(palette->focusRing,COLOR_HIGHLIGHT);
+    dangerColor=color(palette->danger,COLOR_HIGHLIGHT);dangerHoverColor=color(palette->dangerHover,COLOR_HIGHLIGHT);
+    stateTint=wellColor;
     if(canvasBrush)DeleteObject(canvasBrush);
     if(panelBrush)DeleteObject(panelBrush);
     if(sideBrush)DeleteObject(sideBrush);
+    if(fieldBrush)DeleteObject(fieldBrush);
+    fieldColor=color(palette->well,COLOR_WINDOW);fieldBrush=CreateSolidBrush(fieldColor);
     canvasBrush=CreateSolidBrush(canvasColor);panelBrush=CreateSolidBrush(panelColor);
     sideBrush=CreateSolidBrush(color(palette->sidebar,COLOR_WINDOW));
     if(auto dll=LoadLibraryExW(L"dwmapi.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32)){
@@ -230,12 +263,26 @@ static HWND roles[2],home_pair,screen_hint,detail_button,screens_empty;
 // Screens before a connection: nothing to arrange yet, so say why and where to go (docs/UI_GUIDELINES.md 5).
 static bool screensEmpty();
 static HWND badge,heroView,displayNote;
+// The header shows a line under the title only for an error, as the Mac shows its issue banner.
+static bool headerAlert=false;
 // Settings is one page of four cards, the same as the Mac app. Positions are 96-DPI units from
 // the top of the page, before scrolling.
 // Tops of the settings cards come from a flow column (manager_layout.hpp), not typed pixels.
-static const int SET_GENERAL=layout::settingsTop(layout::settingsGeneral),SET_INPUT=layout::settingsTop(layout::settingsInput),
-    SET_DISPLAY=layout::settingsTop(layout::settingsDisplay),SET_FILES=layout::settingsTop(layout::settingsFiles),
-    SET_DIAG=layout::settingsTop(layout::settingsDiag),SET_ABOUT=layout::settingsTop(layout::settingsAbout),SET_END=layout::settingsEnd();
+// Cards can collapse as on the Mac (layout::settingsCollapsible): 鍵盤與滑鼠 starts open,
+// 畫面與延伸桌面, 診斷 and 安裝與版本 start collapsed. The tops follow what is open.
+static bool settingsOpen[layout::settingsCount]={true,true,false,true,false,false};
+static int settingsTops[layout::settingsCount],settingsHeights[layout::settingsCount];
+static int SET_GENERAL,SET_INPUT,SET_DISPLAY,SET_FILES,SET_DIAG,SET_ABOUT,SET_END;
+static void settingsColumnNow(){
+    const auto column=layout::settingsColumnFor(settingsOpen);
+    for(int i=0;i<layout::settingsCount;++i){
+        settingsTops[i]=column.tops[i];
+        settingsHeights[i]=layout::settingsCollapsible[i]&&!settingsOpen[i]?layout::settingsCollapsedHeight:layout::settingsCardHeight[i];
+    }
+    SET_GENERAL=settingsTops[0];SET_INPUT=settingsTops[1];SET_DISPLAY=settingsTops[2];
+    SET_FILES=settingsTops[3];SET_DIAG=settingsTops[4];SET_ABOUT=settingsTops[5];SET_END=column.end;
+}
+static const bool settingsColumnReady=(settingsColumnNow(),true);
 static int settingsScroll=0;
 static std::vector<HWND> clippedControls;
 static HWND lastFocus=nullptr;
@@ -271,15 +318,133 @@ static void drawIcon(HDC dc,const wchar_t* glyph,int cx,int cy,int size,COLORREF
     DrawTextW(dc,glyph,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
     SelectObject(dc,old);DeleteObject(f);
 }
+static bool inHomeCard(HWND c);
+// The well and border a text box draws in: its slot. The box itself sits inside it, so the
+// text has room and a one-line box is vertically centred (2026-12-31 Windows run).
+static std::vector<std::pair<HWND,RECT>> fieldFrames;
+static bool isSwitch(int id){return id==4||id==98||(id>=50&&id<=52);}
+static void drawSwitch(const NMCUSTOMDRAW& draw){
+    HWND c=draw.hdr.hwndFrom;HDC dc=draw.hdc;RECT r=draw.rc;
+    const bool on=SendMessageW(c,BM_GETCHECK,0,0)==BST_CHECKED,enabled=IsWindowEnabled(c);
+    const bool hot=enabled&&(draw.uItemState&CDIS_HOT),focused=draw.uItemState&CDIS_FOCUS;
+    FillRect(dc,&r,panelBrush);
+    SetBkMode(dc,TRANSPARENT);auto oldFont=SelectObject(dc,(HFONT)SendMessageW(c,WM_GETFONT,0,0));
+    SetTextColor(dc,enabled?inkColor:mutedColor);
+    auto label=text(c);RECT textBox=r;SIZE size{};
+    GetTextExtentPoint32W(dc,label.c_str(),int(label.size()),&size);
+    DrawTextW(dc,label.c_str(),-1,&textBox,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+    SelectObject(dc,oldFont);
+    const int w=S(36),h=S(20),x=std::min<int>(r.left+size.cx+S(10),r.right-w-S(3)),y=(r.top+r.bottom-h)/2;
+    Gdiplus::Graphics g(dc);g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    const COLORREF track=!enabled?wellColor:on?(hot?accentHoverColor:accentColor):lineColor;
+    const COLORREF edge=!enabled?lineColor:on?track:(hot?accentInkColor:lineColor);
+    Gdiplus::GraphicsPath path;const float d=float(h);
+    path.AddArc(float(x),float(y),d,d,90,180);path.AddArc(float(x+w-h),float(y),d,d,270,180);path.CloseFigure();
+    Gdiplus::SolidBrush fill(gp(track));g.FillPath(&fill,&path);
+    Gdiplus::Pen pen(gp(edge),float(S(1)));g.DrawPath(&pen,&path);
+    const float knob=float(h-S(4)),kx=float(on?x+w-h+S(2):x+S(2));
+    Gdiplus::SolidBrush ball(gp(enabled?(on?RGB(255,255,255):inkColor):mutedColor));g.FillEllipse(&ball,kx,float(y+S(2)),knob,knob);
+    if(focused){
+        Gdiplus::GraphicsPath ring;const float e=float(S(2)),rd=d+2*e;
+        ring.AddArc(x-e,y-e,rd,rd,90,180);ring.AddArc(x+w-h-e,y-e,rd,rd,270,180);ring.CloseFigure();
+        Gdiplus::Pen focus(gp(focusColor),float(S(2)));g.DrawPath(&focus,&ring);
+    }
+}
+// Subclass a control without comctl32 (the agent imports no comctl32, see build.rs): the
+// previous window procedure is kept in a property and called through.
+static LRESULT callOld(HWND h,UINT m,WPARAM w,LPARAM l){
+    return CallWindowProcW((WNDPROC)GetPropW(h,L"ShareScreenOldProc"),h,m,w,l);
+}
+static void subclass(HWND c,WNDPROC proc){
+    if(!c)return;
+    SetPropW(c,L"ShareScreenOldProc",(HANDLE)GetWindowLongPtrW(c,GWLP_WNDPROC));
+    SetWindowLongPtrW(c,GWLP_WNDPROC,(LONG_PTR)proc);
+}
+static bool isEdit(HWND c){wchar_t cls[8]{};return c&&GetClassNameW(c,cls,8)&&!lstrcmpiW(cls,L"Edit");}
+// The six-digit code box shows its digits in 3 + 3 slots, the same as the Mac. It stays a
+// normal edit box, so typing, paste and screen readers see one field with the digits.
+// The address box's hint, in the muted text colour: the system cue banner draws it in a fixed
+// grey that is too faint on the dark field (2026-12-31 Windows run, #575757, about 1.9:1).
+static LRESULT CALLBACK cueProc(HWND h,UINT m,WPARAM w,LPARAM l){
+    // Shown until something is typed, focused or not, like the Mac's placeholder. The caret is
+    // hidden between BeginPaint and EndPaint, so it still shows over the hint.
+    if(m==WM_PAINT&&GetWindowTextLengthW(h)==0){
+        PAINTSTRUCT ps{};HDC dc=BeginPaint(h,&ps);RECT r;GetClientRect(h,&r);
+        FillRect(dc,&r,fieldBrush?fieldBrush:panelBrush);
+        RECT text{};SendMessageW(h,EM_GETRECT,0,(LPARAM)&text);
+        SetBkMode(dc,TRANSPARENT);SetTextColor(dc,mutedColor);SelectObject(dc,(HFONT)SendMessageW(h,WM_GETFONT,0,0));
+        DrawTextW(dc,L"已配對可留空，自動偵測",-1,&text,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);
+        EndPaint(h,&ps);return 0;
+    }
+    if(m==WM_NCDESTROY){LRESULT r=callOld(h,m,w,l);RemovePropW(h,L"ShareScreenOldProc");return r;}
+    LRESULT r=callOld(h,m,w,l);
+    // Typing into an empty box draws only the new character: repaint so the hint goes away.
+    switch(m){
+    case WM_SETFOCUS:case WM_KILLFOCUS:case WM_SETTEXT:case WM_CHAR:case WM_KEYDOWN:
+    case WM_PASTE:case WM_CUT:case WM_CLEAR:case WM_UNDO:case EM_REPLACESEL:
+        InvalidateRect(h,nullptr,TRUE);break;
+    }
+    return r;
+}
+static LRESULT CALLBACK codeSlotsProc(HWND h,UINT m,WPARAM w,LPARAM l){
+    if(m==WM_ERASEBKGND)return 1;
+    if(m==WM_PAINT){
+        PAINTSTRUCT ps{};HDC dc=BeginPaint(h,&ps);RECT r;GetClientRect(h,&r);
+        FillRect(dc,&r,panelBrush);
+        const std::wstring code=[&]{wchar_t b[8]{};GetWindowTextW(h,b,8);return std::wstring(b);}();
+        const bool focused=GetFocus()==h;
+        const int gap=S(6),split=S(10),slot=(int(r.right)-5*gap-split)/6,height=int(r.bottom);
+        Gdiplus::Graphics g(dc);g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        SetBkMode(dc,TRANSPARENT);SelectObject(dc,title);
+        for(int i=0;i<6;++i){
+            const int x=i*(slot+gap)+(i>=3?split:0);
+            const bool filled=i<int(code.size()),active=focused&&i==int(code.size());
+            const COLORREF fill=filled?accentTintColor:wellColor;
+            Gdiplus::GraphicsPath path;const float d=float(S(WorkspaceUI::radiusControl*2));
+            Gdiplus::RectF b(float(x)+1,1,float(slot)-2,float(height)-2);
+            path.AddArc(b.X,b.Y,d,d,180,90);path.AddArc(b.X+b.Width-d,b.Y,d,d,270,90);
+            path.AddArc(b.X+b.Width-d,b.Y+b.Height-d,d,d,0,90);path.AddArc(b.X,b.Y+b.Height-d,d,d,90,90);path.CloseFigure();
+            Gdiplus::SolidBrush brush(gp(fill));g.FillPath(&brush,&path);
+            Gdiplus::Pen pen(gp(filled||active?accentColor:lineColor),float(active?S(2):S(1)));g.DrawPath(&pen,&path);
+            if(filled){
+                RECT cell{x,0,x+slot,height};SetTextColor(dc,inkColor);
+                DrawTextW(dc,code.substr(i,1).c_str(),1,&cell,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+            }
+        }
+        EndPaint(h,&ps);return 0;
+    }
+    if(m==WM_NCDESTROY){LRESULT r=callOld(h,m,w,l);RemovePropW(h,L"ShareScreenOldProc");return r;}
+    LRESULT result=callOld(h,m,w,l);
+    // The box draws typed text and selections straight away, outside WM_PAINT: paint the
+    // slots again over it, and keep the caret hidden since the active slot shows where it is.
+    switch(m){
+    case WM_CHAR:case WM_KEYDOWN:case WM_PASTE:case WM_CUT:case WM_CLEAR:case WM_UNDO:case WM_SETTEXT:
+    case EM_REPLACESEL:case WM_LBUTTONDOWN:case WM_LBUTTONUP:case WM_MOUSEMOVE:case WM_SETFOCUS:case WM_KILLFOCUS:
+        if(m==WM_SETFOCUS)HideCaret(h);
+        InvalidateRect(h,nullptr,FALSE);UpdateWindow(h);break;
+    }
+    return result;
+}
+// The 2 px keyboard focus outline in focusRing, inside the control so it is never clipped.
+static void drawFocusRing(HDC dc,RECT r,int radius,bool high){
+ if(high){InflateRect(&r,-S(3),-S(3));DrawFocusRect(dc,&r);return;}
+ auto pen=CreatePen(PS_INSIDEFRAME,S(2),focusColor);
+ auto oldPen=SelectObject(dc,pen);auto oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));
+ RoundRect(dc,r.left,r.top,r.right,r.bottom,radius,radius);
+ SelectObject(dc,oldPen);SelectObject(dc,oldBrush);DeleteObject(pen);
+}
 static void drawSidebarTab(const DRAWITEMSTRUCT& item){
  auto dc=item.hDC;RECT rect=item.rcItem;int saved=SaveDC(dc);
  const bool selected=sidebarTab(page)==int(item.CtlID);
  FillRect(dc,&rect,sideBrush);
- if(selected||(item.itemState&ODS_SELECTED)){
-   auto tint=CreateSolidBrush(systemContrast?accentColor:rgb24(palette->accentTint));
-   SelectObject(dc,tint);SelectObject(dc,GetStockObject(NULL_PEN));
+ // Selected: accentTint with a 1.5 px accent border; under the pointer: the hover colour.
+ const bool hot=!selected&&(hotButton==item.hwndItem||(item.itemState&ODS_SELECTED));
+ if(selected||hot){
+   auto tint=CreateSolidBrush(systemContrast?accentColor:selected?accentTintColor:hoverColor);
+   auto pen=selected&&!systemContrast?CreatePen(PS_INSIDEFRAME,std::max(2,S(3)/2),accentColor):nullptr;
+   SelectObject(dc,tint);SelectObject(dc,pen?(HGDIOBJ)pen:GetStockObject(NULL_PEN));
    RoundRect(dc,rect.left,rect.top,rect.right+1,rect.bottom+1,S(WorkspaceUI::radiusControl*2),S(WorkspaceUI::radiusControl*2));
-   RestoreDC(dc,saved);saved=SaveDC(dc);DeleteObject(tint);
+   RestoreDC(dc,saved);saved=SaveDC(dc);DeleteObject(tint);if(pen)DeleteObject(pen);
  }
  SetBkMode(dc,TRANSPARENT);SelectObject(dc,font);
  const COLORREF tabInk=systemContrast&&selected?GetSysColor(COLOR_HIGHLIGHTTEXT):selected?rgb24(palette->accentInk):inkColor;
@@ -295,7 +460,7 @@ static void drawSidebarTab(const DRAWITEMSTRUCT& item){
  SetTextColor(dc,mutedColor);
  auto key=L"Ctrl＋"+std::to_wstring(sidebarSlot(int(item.CtlID))+1);
  DrawTextW(dc,key.c_str(),-1,&label,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
- if(item.itemState&ODS_FOCUS){RECT focus=item.rcItem;InflateRect(&focus,-S(3),-S(3));DrawFocusRect(dc,&focus);}
+ if(item.itemState&ODS_FOCUS)drawFocusRing(dc,item.rcItem,S(WorkspaceUI::radiusControl*2),systemContrast);
  RestoreDC(dc,saved);
 }
 // One paired device on Home: a card with the name and the fingerprint start; the chosen one is tinted.
@@ -327,23 +492,66 @@ static void drawRoleSegment(const DRAWITEMSTRUCT& item){
  const bool disabled=item.itemState&ODS_DISABLED;
  auto well=CreateSolidBrush(systemContrast?canvasColor:rgb24(palette->well));
  FillRect(dc,&rect,well);DeleteObject(well);
- if(selected||(item.itemState&ODS_SELECTED)){
-   auto fill=CreateSolidBrush(selected?accentColor:lineColor);
-   SelectObject(dc,fill);SelectObject(dc,GetStockObject(NULL_PEN));
+ const bool hot=!selected&&!disabled&&(hotButton==item.hwndItem||(item.itemState&ODS_SELECTED));
+ if(selected||hot){
+   // The same selected look as the sidebar: accentTint, a 1.5 px accent border, accentInk.
+   auto fill=CreateSolidBrush(systemContrast?accentColor:selected?accentTintColor:hoverColor);
+   auto pen=selected&&!systemContrast?CreatePen(PS_INSIDEFRAME,std::max(2,S(3)/2),accentColor):nullptr;
+   SelectObject(dc,fill);SelectObject(dc,pen?(HGDIOBJ)pen:GetStockObject(NULL_PEN));
    RoundRect(dc,rect.left,rect.top,rect.right+1,rect.bottom+1,S(WorkspaceUI::radiusControl*2),S(WorkspaceUI::radiusControl*2));
-   RestoreDC(dc,saved);saved=SaveDC(dc);DeleteObject(fill);
+   RestoreDC(dc,saved);saved=SaveDC(dc);DeleteObject(fill);if(pen)DeleteObject(pen);
  }
  SetBkMode(dc,TRANSPARENT);SelectObject(dc,font);
- SetTextColor(dc,selected?(systemContrast?GetSysColor(COLOR_HIGHLIGHTTEXT):RGB(255,255,255)):disabled?mutedColor:inkColor);
+ SetTextColor(dc,selected?(systemContrast?GetSysColor(COLOR_HIGHLIGHTTEXT):accentInkColor):disabled?mutedColor:inkColor);
  auto label=text(item.hwndItem);
  DrawTextW(dc,label.c_str(),-1,&rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
- if(item.itemState&ODS_FOCUS){RECT focus=item.rcItem;InflateRect(&focus,-S(3),-S(3));DrawFocusRect(dc,&focus);}
+ if(item.itemState&ODS_FOCUS)drawFocusRing(dc,item.rcItem,S(WorkspaceUI::radiusControl*2),systemContrast);
+ RestoreDC(dc,saved);
+}
+// The right part of a collapsible settings card's title row: a short summary while collapsed
+// and the chevron, the same as the Mac's SettingsExpanderCard.
+// Shown open or collapsed, as on the Mac. 畫面與延伸桌面 has none: the Windows card only points
+// to the Screens page, while the Mac's shows the quality it sends.
+static std::wstring settingsSummary(int section){
+    if(section==layout::settingsDiag)return text(badge);
+    if(section==layout::settingsAbout)return text(about_version);
+    if(section==layout::settingsInput)return L"游標 "+text(GetDlgItem(window,84))+L"，捲動 "+text(GetDlgItem(window,85));
+    return L"";
+}
+static void drawSettingsToggle(const DRAWITEMSTRUCT& item){
+ const int section=int(item.CtlID)-150;
+ auto dc=item.hDC;RECT r=item.rcItem;const int saved=SaveDC(dc);
+ const bool hot=hotButton==item.hwndItem||(item.itemState&ODS_SELECTED);
+ FillRect(dc,&r,panelBrush);SetBkMode(dc,TRANSPARENT);
+ // The icon and title the card's static title shows when the card cannot collapse.
+ const HWND titles[]={sectionTitle,sectionInput,sectionDisplay,sectionFiles,sectionDiag,sectionAbout};
+ const wchar_t* glyphs[]={WorkspaceUI::iconGeneral,WorkspaceUI::iconInput,WorkspaceUI::iconDisplay,WorkspaceUI::iconFiles,WorkspaceUI::iconDiagnostics,WorkspaceUI::iconAbout};
+ {
+  const int cx=r.left+S(16),cy=(r.top+r.bottom)/2,half=S(13);
+  auto tint=CreateSolidBrush(systemContrast?canvasColor:rgb24(palette->accentTint));
+  SelectObject(dc,tint);SelectObject(dc,GetStockObject(NULL_PEN));
+  RoundRect(dc,cx-half,cy-half,cx+half+1,cy+half+1,S(WorkspaceUI::radiusControl),S(WorkspaceUI::radiusControl));
+  DeleteObject(tint);
+  drawIcon(dc,glyphs[section],cx,cy,S(16),systemContrast?inkColor:rgb24(palette->accentInk));
+  RECT name=r;name.left+=S(36);name.right-=S(240);
+  SelectObject(dc,head);SetTextColor(dc,inkColor);
+  const auto label=text(titles[section]);
+  DrawTextW(dc,label.c_str(),-1,&name,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);
+ }
+ SelectObject(dc,font);
+ RECT label=r;label.left=r.right-S(240);label.right-=S(30);
+ SetTextColor(dc,hot?inkColor:mutedColor);
+ auto summary=settingsSummary(section);
+ DrawTextW(dc,summary.c_str(),-1,&label,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);
+ drawIcon(dc,settingsOpen[section]?WorkspaceUI::iconExpanded:WorkspaceUI::iconCollapsed,r.right-S(14),(r.top+r.bottom)/2,S(14),hot?inkColor:mutedColor);
+ if(item.itemState&ODS_FOCUS)drawFocusRing(dc,r,S(WorkspaceUI::radiusControl*2),systemContrast);
  RestoreDC(dc,saved);
 }
 static bool drawWorkspaceButton(const DRAWITEMSTRUCT& item){
  const auto id=item.CtlID;
  if(id>=40&&id<=44){drawSidebarTab(item);return true;}
  if(id==45||id==46){drawRoleSegment(item);return true;}
+ if(id>=150&&id<150+layout::settingsCount){drawSettingsToggle(item);return true;}
  bool mode=id==34||id==35;
  bool primary=id==1||id==27||id==38;
  bool pill=id==54;
@@ -359,39 +567,34 @@ static bool drawWorkspaceButton(const DRAWITEMSTRUCT& item){
  int saved=SaveDC(dc);
  HIGHCONTRASTW contrast{};contrast.cbSize=sizeof(contrast);
  const bool high=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(contrast),&contrast,0)&&(contrast.dwFlags&HCF_HIGHCONTRASTON);
- // Task 5.3: the stop button in the header is red on every page, as on the Mac.
- if(id==2&&!high&&!(item.itemState&ODS_DISABLED)){
-   const bool pressed=item.itemState&ODS_SELECTED;
-   COLORREF red=rgb24(palette->danger);
-   if(pressed)red=RGB(GetRValue(red)*4/5,GetGValue(red)*4/5,GetBValue(red)*4/5);
-   FillRect(dc,&rect,canvasBrush);
-   auto brush=CreateSolidBrush(red);auto pen=CreatePen(PS_SOLID,S(1),red);
-   SelectObject(dc,brush);SelectObject(dc,pen);
-   RoundRect(dc,0,0,rect.right,rect.bottom,S(16),S(16));
-   SetBkMode(dc,TRANSPARENT);SetTextColor(dc,RGB(255,255,255));SelectObject(dc,font);
-   auto label=text(item.hwndItem);
-   DrawTextW(dc,label.c_str(),-1,&rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
-   if(item.itemState&ODS_FOCUS){InflateRect(&rect,-S(3),-S(3));DrawFocusRect(dc,&rect);}
-   RestoreDC(dc,saved);DeleteObject(brush);DeleteObject(pen);
-   return true;
- }
- const auto bg=(secondary&&((page==3&&id!=11&&id!=2&&id!=48)||(page==4&&(id==67||id==68))))?panelColor:canvasColor;
- const auto accent=pill&&!high?state_colour:accentColor;
- const bool solid=selected&&(!(role||mode||pill)||high);
- auto fill=solid?accent:((item.itemState&ODS_SELECTED)?lineColor:bg);
- if(!high&&selected&&(role||mode||pill)){
-   auto tint=[](int a,int b){return (a+9*b)/10;};
-   fill=RGB(tint(GetRValue(accent),GetRValue(bg)),tint(GetGValue(accent),GetGValue(bg)),tint(GetBValue(accent),GetBValue(bg)));
- }
+ const bool disabled=item.itemState&ODS_DISABLED,pressed=item.itemState&ODS_SELECTED;
+ const bool lit=!disabled&&(pressed||hotButton==item.hwndItem);
+ const bool stop=id==2;
+ // The buttons of docs/UI_GUIDELINES.md 4: primary is accent with white text, stop is danger
+ // with white text, secondary is the well with a line border, a selected choice is accentTint
+ // with an accent border, the header status is its tone on its tint. Disabled buttons are the
+ // well with muted text. High contrast keeps the system colours.
+ const auto bg=(secondary&&!stop&&((page==3&&id!=11&&id!=48)||(page==4&&(id==67||id==68))||inHomeCard(item.hwndItem)))?panelColor:canvasColor;
+ COLORREF fill,border,ink;int borderWidth=S(1);
+ if(high){
+   const bool solid=selected&&!(role||mode||pill);
+   fill=solid||(stop&&!disabled)?accentColor:pressed?lineColor:bg;border=selected?accentColor:lineColor;
+   ink=disabled&&!selected?mutedColor:(solid||(stop&&!disabled))?GetSysColor(COLOR_HIGHLIGHTTEXT):inkColor;
+ }else if(pill){fill=stateTint;border=stateTint;ink=state_colour;}
+ else if(disabled&&!(role||mode)){fill=wellColor;border=wellColor;ink=mutedColor;}
+ else if(stop){fill=lit?dangerHoverColor:dangerColor;border=fill;ink=RGB(255,255,255);}
+ else if(primary){fill=lit?accentHoverColor:accentColor;border=fill;ink=RGB(255,255,255);}
+ else if(selected){fill=accentTintColor;border=accentColor;ink=accentInkColor;borderWidth=std::max(2,S(3)/2);}
+ else{fill=lit?hoverColor:wellColor;border=lit?accentInkColor:lineColor;ink=disabled?mutedColor:inkColor;}
  FillRect(dc,&rect,bg==panelColor?panelBrush:canvasBrush);
  auto brush=CreateSolidBrush(fill);
- auto pen=CreatePen(PS_SOLID,S(1),selected?accent:((role||mode||secondary)?lineColor:bg));
+ auto pen=CreatePen(PS_INSIDEFRAME,borderWidth,border);
  SelectObject(dc,brush);SelectObject(dc,pen);
  const int radius=pill?rect.bottom:S(role||mode?24:16);
  RoundRect(dc,0,0,rect.right,rect.bottom,radius,radius);
  SetBkMode(dc,TRANSPARENT);
- SetTextColor(dc,((item.itemState&ODS_DISABLED)&&!selected)?mutedColor:(solid?(high?GetSysColor(COLOR_HIGHLIGHTTEXT):RGB(255,255,255)):(selected?(pill?accent:inkColor):inkColor)));
- SelectObject(dc,selected||role?head:font);
+ SetTextColor(dc,ink);
+ SelectObject(dc,(role||(mode&&selected))?head:font);
  auto label=text(item.hwndItem);
  if(role||mode){
    InflateRect(&rect,-S(16),-S(9));
@@ -399,10 +602,10 @@ static bool drawWorkspaceButton(const DRAWITEMSTRUCT& item){
    if(role)DrawTextW(dc,selected?L"◉":L"○",-1,&rect,DT_RIGHT|DT_SINGLELINE);
    SelectObject(dc,font);
    rect.top+=S(25);
-   if(!solid)SetTextColor(dc,inkColor);
+   SetTextColor(dc,selected&&!high?accentInkColor:disabled?mutedColor:inkColor);
    DrawTextW(dc,mode?(id==34?WorkspaceUI::windowsHint:WorkspaceUI::macHint):id==45?WorkspaceUI::controllerHint:WorkspaceUI::receiverHint,-1,&rect,DT_LEFT|DT_SINGLELINE|DT_END_ELLIPSIS);
- }else DrawTextW(dc,label.c_str(),-1,&rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
- if(item.itemState&ODS_FOCUS){RECT focus=item.rcItem;InflateRect(&focus,-S(4),-S(4));DrawFocusRect(dc,&focus);}
+ }else DrawTextW(dc,label.c_str(),-1,&rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+ if(item.itemState&ODS_FOCUS)drawFocusRing(dc,item.rcItem,radius,high);
  RestoreDC(dc,saved);DeleteObject(brush);DeleteObject(pen);return true;
 }
 static HWND pages[5],clipboard_note,transfer_state,screen_info,home_help,settings_help;
@@ -419,7 +622,42 @@ static void accRole(HWND c,long role,bool selected){
     v.lVal=pick|(IsWindowEnabled(c)?STATE_SYSTEM_FOCUSABLE:STATE_SYSTEM_UNAVAILABLE)|(IsWindowVisible(c)?0:STATE_SYSTEM_INVISIBLE);
     accProps->SetHwndProp(c,OBJID_CLIENT,CHILDID_SELF,PROPID_ACC_STATE,v);
 }
+static bool settingsSlot(HWND c,int& x,int& y,int& w,int& h);
+// Tab goes down the settings page in reading order (2026-12-31 Windows run: it went to
+// 檢查更新 first), so chain the settings controls by their slot, top to bottom.
+static void settingsTabOrder(){
+    std::vector<std::pair<std::pair<int,int>,HWND>> order;
+    for(auto& p:placements){int x=0,y=0,w=-1,h=0;if(settingsSlot(p.c,x,y,w,h))order.push_back({{y,x},p.c});}
+    std::stable_sort(order.begin(),order.end(),[](auto& a,auto& b){return a.first<b.first;});
+    HWND after=GetDlgItem(window,44);
+    for(auto& o:order){SetWindowPos(o.second,after,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);after=o.second;}
+}
+// A read-only multi-line box asks for Tab and then does nothing with it, so focus could not
+// leave the diagnostics box (2026-12-31 Windows run). Let Tab move on.
+static LRESULT CALLBACK passTabProc(HWND h,UINT m,WPARAM w,LPARAM l){
+    LRESULT r=callOld(h,m,w,l);
+    if(m==WM_NCDESTROY)RemovePropW(h,L"ShareScreenOldProc");
+    if(m==WM_GETDLGCODE)r&=~(DLGC_WANTTAB|DLGC_WANTALLKEYS);
+    return r;
+}
+// A card toggle reads as its card's title and whether the card is open, like the Mac's.
+static void accSettingsToggles(){
+    if(!accProps)return;
+    const HWND titles[]={sectionTitle,sectionInput,sectionDisplay,sectionFiles,sectionDiag,sectionAbout};
+    for(int i=0;i<layout::settingsCount;++i){
+        HWND c=GetDlgItem(window,150+i);if(!c)continue;
+        // The Win32 button has no UIA ExpandCollapse pattern; say the state in the name too.
+        // It stays a push button: as an outline button UIA showed a Pane with no Invoke
+        // (2026-12-31 Windows run of c9e254c).
+        accName(c,(text(titles[i])+(settingsOpen[i]?L"，已展開":L"，已收合")).c_str());
+        VARIANT v;VariantInit(&v);v.vt=VT_I4;
+        v.lVal=ROLE_SYSTEM_PUSHBUTTON;accProps->SetHwndProp(c,OBJID_CLIENT,CHILDID_SELF,PROPID_ACC_ROLE,v);
+        v.lVal=(settingsOpen[i]?STATE_SYSTEM_EXPANDED:STATE_SYSTEM_COLLAPSED)|STATE_SYSTEM_FOCUSABLE|(IsWindowVisible(c)?0:STATE_SYSTEM_INVISIBLE);
+        accProps->SetHwndProp(c,OBJID_CLIENT,CHILDID_SELF,PROPID_ACC_STATE,v);
+    }
+}
 static void updateAccessibility(){
+    accSettingsToggles();
     if(!accProps)return;
     unsigned long long sig=page|diagnostic<<6|(unsigned long long)receive_selected<<9|(unsigned long long)workspace_live<<10|(unsigned long long)macSelected<<11;
     int bit=12;
@@ -454,16 +692,38 @@ static bool contains(const std::vector<HWND>& group, HWND c){
 }
 static bool visibleBit(HWND c){return c&&(GetWindowLongPtrW(c,GWL_STYLE)&WS_VISIBLE)!=0;}
 // Where a control sits on the settings page: 96-DPI units, unscrolled. x and w stay -1 to keep them.
+// Which settings card a control sits in, -1 for none. Titles count as their card.
+static int settingsSectionOf(HWND c){
+    if(!c)return -1;
+    const int id=GetDlgCtrlID(c);
+    if(c==sectionTitle||c==startup||c==status_hud||c==sectionNote)return layout::settingsGeneral;
+    if(c==sectionInput||(id>=76&&id<=86)||(id>=50&&id<=52)||c==settings_help)return layout::settingsInput;
+    if(c==sectionDisplay||c==displayNote)return layout::settingsDisplay;
+    if(c==sectionFiles||c==clipboard_note||c==transfer_state||(id>=30&&id<=32))return layout::settingsFiles;
+    if(c==sectionDiag||c==diag_summary||id==55)return layout::settingsDiag;
+    if(c==sectionAbout||c==about_version||c==check_update)return layout::settingsAbout;
+    if(id>=150&&id<150+layout::settingsCount)return id-150;
+    return -1;
+}
+// The control stays on screen when its card is collapsed: the card's title and its toggle.
+static bool settingsHeader(HWND c){
+    const int id=GetDlgCtrlID(c);
+    return c==sectionTitle||c==sectionInput||c==sectionDisplay||c==sectionFiles||c==sectionDiag||c==sectionAbout||(id>=150&&id<150+layout::settingsCount);
+}
+static bool settingsCollapsedMember(HWND c){
+    const int s=settingsSectionOf(c);
+    return s>=0&&layout::settingsCollapsible[s]&&!settingsOpen[s]&&!settingsHeader(c);
+}
 static bool settingsSlot(HWND c,int& x,int& y,int& w,int& h){
     if(!c)return false;
     const int id=GetDlgCtrlID(c);
     auto at=[&](int top,int nx,int nw,int nh){y=top;if(nx>=0)x=nx;if(nw>=0)w=nw;if(nh>=0)h=nh;return true;};
     if(c==sectionTitle)return at(SET_GENERAL+17,72,650,24);
-    if(c==startup)return at(SET_GENERAL+56,36,460,26);
+    if(c==startup)return at(SET_GENERAL+92,36,460,26);
     if(c==check_update)return at(SET_ABOUT+50,540,175,34);
-    if(c==status_hud)return at(SET_GENERAL+92,36,460,26);
+    if(c==status_hud)return at(SET_GENERAL+56,36,460,26);
     if(c==sectionNote)return at(SET_GENERAL+122,36,680,24);
-    if(c==sectionInput)return at(SET_INPUT+17,72,650,24);
+    if(c==sectionInput)return at(SET_INPUT+17,72,300,24);
     if(id>=76&&id<=79)return at(SET_INPUT+47,-1,-1,29);
     if(id==86)return at(SET_INPUT+51,-1,-1,24);
     if(id==82||id==84)return at(SET_INPUT+84,-1,-1,23);
@@ -471,26 +731,47 @@ static bool settingsSlot(HWND c,int& x,int& y,int& w,int& h){
     if(id==80||id==81)return at(SET_INPUT+(id==80?108:173),-1,-1,34);
     if(id>=50&&id<=52)return at(SET_INPUT+(id==51?218:id==50?251:284),36,680,30);
     if(c==settings_help)return at(SET_INPUT+317,36,680,42);
-    if(c==sectionDisplay)return at(SET_DISPLAY+17,72,650,24);
+    if(c==sectionDisplay)return at(SET_DISPLAY+17,72,300,24);
     if(c==displayNote)return at(SET_DISPLAY+50,36,680,44);
     if(c==sectionFiles)return at(SET_FILES+17,72,650,24);
     if(c==clipboard_note)return at(SET_FILES+52,36,680,26);
     if(c==transfer_state)return at(SET_FILES+88,36,680,42);
     if(id>=30&&id<=32)return at(SET_FILES+140,id==30?36:id==31?200:364,150,32);
-    if(c==sectionDiag)return at(SET_DIAG+17,72,650,24);
+    if(c==sectionDiag)return at(SET_DIAG+17,72,300,24);
     if(c==diag_summary)return at(SET_DIAG+50,36,680,92);
     if(id==55)return at(SET_DIAG+150,36,230,32);
-    if(c==sectionAbout)return at(SET_ABOUT+17,72,650,24);
+    if(c==sectionAbout)return at(SET_ABOUT+17,72,300,24);
+    // A collapsible card's whole title row: icon, title, summary and chevron, as on the Mac.
+    if(id>=150&&id<150+layout::settingsCount)return at(settingsTops[id-150]+9,36,684,40);
     if(c==about_version)return at(SET_ABOUT+52,36,460,24);
     return false;
 }
 static bool isSetting(HWND c){int x=-1,y=0,w=-1,h=0;return settingsSlot(c,x,y,w,h);}
 // The part of the window the settings cards scroll in, in pixels: below the page header and
 // above the footer text and buttons.
+// The footer hint shares the button row while 另存檔案 and 略過 are hidden, which is almost
+// always; they only appear for a file from an older Mac.
+static bool footerInline(){return !visibleBit(GetDlgItem(window,31));}
+// Home: the diagram has a fixed height; the card under it starts right below it.
+static int heroShift(){return workspace_live?HERO_SHIFT:14;}
+static int homeCardTop(){return (workspace_live?140:226)+heroShift();}
+// With a typed address the status line sits where 顯示配對碼 is (2026-12-31 Windows run of
+// b39562c: the two overlapped). Its default text repeats the address box's hint, so it only
+// shows for a real message, and then 顯示配對碼 and the card move down a row.
+static bool outMessage=false;
+static bool manualInfoRow(){return manual&&!pairForm&&outMessage;}
+static int homeCardBottom(){return (workspace_live?461:(pairForm?506:460+(manualInfoRow()?52:0)))+heroShift();}
+static bool inHomeCard(HWND c){
+    if(page!=0||!c)return false;
+    RECT box;GetWindowRect(c,&box);MapWindowPoints(nullptr,window,(POINT*)&box,2);
+    return box.top>=S(homeCardTop())&&box.bottom<=S(homeCardBottom());
+}
 static void settingsView(const RECT& r,int& top,int& bottom){
     top=S(100);bottom=int(r.bottom)-S(8);
     for(auto& p:placements){
         if(!p.bottom||!visibleBit(p.c)||isSetting(p.c))continue;
+        if(p.c==notice&&text(notice).empty())continue;
+        if(p.c==hint_label&&footerInline())continue;
         bottom=std::min(bottom,int(r.bottom)-S(p.bottom+p.h)-S(8));
     }
 }
@@ -510,14 +791,21 @@ static void relayout(){
         bool settingsItem=false;
         if(!setup){
             const int id=GetDlgCtrlID(p.c);
-            // Mac-style header: the status capsule is a small eyebrow at the top-left, the big
-            // page title sits under it, then the subtitle and the next-step hint. Everything is
-            // packed above the hero (y=HERO_TOP) so the Home diagram is not pushed down.
-            if(p.c==badge){x=S(20);y=S(6);height=S(20);}
-            if(p.c==page_title){y=S(28);width=S(312);}
-            if(p.c==state_label){y=S(56);height=S(18);width=S(312);}
-            if(p.c==next_label){y=S(74);height=S(22);}
-            if(p.c==detail_button&&session_busy){x=S(438);width=S(114);}
+            // One header row, the same as the Mac: the page title, the status pill right after
+            // it (a button that opens the connection details), and the stop button at the right.
+            // An error gets one line under the row.
+            if(p.c==page_title||p.c==badge){
+                HDC measure=GetDC(window);SIZE size{};
+                auto old=SelectObject(measure,p.c==badge?font:title);
+                auto label=text(p.c);GetTextExtentPoint32W(measure,label.c_str(),int(label.size()),&size);
+                if(p.c==badge){
+                    auto heading=text(page_title);SIZE titleSize{};SelectObject(measure,title);
+                    GetTextExtentPoint32W(measure,heading.c_str(),int(heading.size()),&titleSize);
+                    x=S(20)+titleSize.cx+S(12);y=S(23);width=size.cx+S(34);height=S(26);
+                }else{y=S(24);width=size.cx+S(8);height=S(40);}
+                SelectObject(measure,old);ReleaseDC(window,measure);
+            }
+            if(p.c==state_label){y=S(70);height=S(20);width=S(520);}
             if(id==34||id==35){x=S(id==34?20:386);y=S(180);width=S(354);height=S(WorkspaceUI::cardHeight);}
             if(id==45||id==46){x=S(id==45?23:176);y=S(150);width=S(150);height=S(30);}
             if(id==37){x=S(386);y=S(266);width=S(354);height=S(44);}
@@ -528,12 +816,13 @@ static void relayout(){
                 if(p.c==screen_hint){x=S(36);y=S(150);width=S(680);}
                 if(id==39){x=S(226);y=S(240);width=S(230);height=S(32);}
             }
-            if(p.c==btn_stop){x=S(564);y=S(13);width=S(176);height=S(34);}
+            if(p.c==btn_stop){x=S(564);y=S(27);width=S(176);height=S(34);}
             if(p.c==btn_start||p.c==btn_refresh)y=S(271);
             if(p.c==btn_refresh)x=S(362);
 
             if(page==0&&GetDlgCtrlID(p.c)==38){y=S(266);x=S(20);}
             if(p.c==transfer_state&&page==0)y=S(466);
+            if((p.c==home_pair||p.c==transfer_state)&&page==0&&manualInfoRow())y+=S(52);
             if(p.c==screen_info&&page==0)height=S(workspace_live?144:132);
             else if(p.c==screen_info||p.c==diag_edit)height=std::max(S(85),int(r.bottom)-y-S(126));
             if(contains(out_controls,p.c)){
@@ -543,7 +832,10 @@ static void relayout(){
             if(!pairForm&&hasPeers){
                 if(p.c==out_peer||p.c==out_controls[5]||id==27)y=S(layout::homeTop(layout::homePeers));
                 if(p.c==out_ip||p.c==out_controls[0])y=S(layout::homeTop(layout::homeAddress));
-                if(p.c==out_info){y=S(manual?layout::homeTop(layout::homeInfo):layout::homeInfoAutomatic());width=S(720);}
+                if(p.c==out_info){
+                    y=S(manual?layout::homeTop(layout::homeInfo):layout::homeInfoAutomatic());width=S(720);
+                    if(manual&&!outMessage)height=0;
+                }
             }
             if(GetDlgCtrlID(p.c)==49||p.c==manualAddress)y=S(pairForm?layout::homeFormPairToggle:layout::homeTop(layout::homeManual));
             if(p.c==out_info&&pairForm)y=S(layout::homeFormInfo);
@@ -585,7 +877,9 @@ static void relayout(){
             else if(p.c==heroView){x=S(SIDE+10);y=S(HERO_TOP);width=int(r.right)+S(SIDE)-S(10)-x;height=S(HERO_HEIGHT);}
             else{
                 x+=S(SIDE);
-                if(page==0&&!p.bottom&&y>=S(136))y+=S(HERO_SHIFT);
+                if(page==0&&!p.bottom&&y>=S(136))y+=S(heroShift());
+                if(p.c==notice&&text(notice).empty())height=0;
+                if(p.c==hint_label&&footerInline()){y=int(r.bottom)-S(12+26);width=S(530)+extra;}
             }
         }
         // Cut settings controls at the edges of the scrolling area, so they never cover the
@@ -610,6 +904,16 @@ static void relayout(){
             SetWindowRgn(p.c,nullptr,FALSE);
             clippedControls.erase(std::find(clippedControls.begin(),clippedControls.end(),p.c));
         }
+        if(!setup&&isEdit(p.c)){
+            auto at=std::find_if(fieldFrames.begin(),fieldFrames.end(),[&](auto& f){return f.first==p.c;});
+            const RECT frame{x,y,x+width,y+height};
+            if(at==fieldFrames.end())fieldFrames.push_back({p.c,frame});else at->second=frame;
+            if(p.c!=out_code&&y>-S(4000)){
+                const bool multi=GetWindowLongPtrW(p.c,GWL_STYLE)&ES_MULTILINE;
+                const int line=S(20),inset=multi?S(6):std::max(S(2),(height-line)/2);
+                x+=S(8);width-=S(multi?10:16);y+=inset;height-=2*inset;
+            }
+        }
         SetWindowPos(p.c,nullptr,x,y,width,height,SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS);
     }
     if(!setup)sizePeerCards();
@@ -631,6 +935,14 @@ static void revealSetting(HWND c){
     if(y-settingsScroll<viewTop)scrollSettings(y-viewTop-12);
     else if(y+h-settingsScroll>viewBottom)scrollSettings(y+h-viewBottom+12);
 }
+// Scroll an opened card into view: its bottom if it fits, otherwise its title row at the top.
+static void revealCard(int section){
+    RECT r{};GetClientRect(window,&r);int top,bottom;settingsView(r,top,bottom);
+    const int viewTop=MulDiv(top,96,int(dpi)),viewBottom=MulDiv(bottom,96,int(dpi));
+    const int cardTop=settingsTops[section],cardBottom=cardTop+settingsHeights[section];
+    if(cardBottom-settingsScroll<=viewBottom)return;
+    scrollSettings(std::min(cardBottom-viewBottom+12,cardTop-viewTop-12));
+}
 static void updateAnimation();
 static void apply_view(){
     if(setup)return;
@@ -648,7 +960,9 @@ static void apply_view(){
     // Home opens Devices through the pairing code button.
     show(home_pair,page==0&&!session_busy&&!workspace_live);
     show(btn_stop,session_busy);
-    show(detail_button,true);
+    // The status pill opens the details, the same as the Mac, so there is no separate button.
+    show(detail_button,false);
+    show(state_label,setup||headerAlert);show(next_label,setup);
     show(heroView,page==0);
     show(screen_hint,page==1||(!page&&workspace_live));
     for(auto c:out_controls)show(c,outbound);
@@ -704,6 +1018,15 @@ static void apply_view(){
     const bool files=settings||(page==0&&canTransfer);
     show(transfer_state,files);
     show(GetDlgItem(window,31),files&&legacyFile);show(GetDlgItem(window,32),files&&legacyFile);
+    for(int i=0;i<layout::settingsCount;++i){
+        HWND toggle=GetDlgItem(window,150+i);
+        show(toggle,settings&&layout::settingsCollapsible[i]);InvalidateRect(toggle,nullptr,FALSE);
+    }
+    // The toggle draws these cards' icon and title itself, so the static titles stay hidden.
+    {const HWND titles[]={sectionTitle,sectionInput,sectionDisplay,sectionFiles,sectionDiag,sectionAbout};
+     for(int i=0;i<layout::settingsCount;++i)if(layout::settingsCollapsible[i])show(titles[i],false);}
+    // A collapsed card keeps only its title row; what it holds is hidden, so Tab skips it.
+    if(settings)for(auto& p:placements)if(settingsCollapsedMember(p.c))show(p.c,false);
     relayout();InvalidateRect(window,nullptr,TRUE);
     updateAccessibility();
     updateAnimation();
@@ -805,12 +1128,17 @@ static void refresh(bool explicitReport=false){retime();auto status=call("{\"op\
     }
     bool paired=flag(status,"paired"),sharing=flag(status,"sharing"),stopping=flag(status,"stopping");
     bool fatal=flag(status,"fatal");
+    if(fatal!=headerAlert){headerAlert=fatal;apply_view();}
     // 狀態顏色：需要處理（橘）優先於共享中（綠），其餘用系統文字色。
     // 待機但尚未連上任何對端（可被連入卻還沒人連）也用橘色，與 Mac 一致，避免「等待連線」被誤讀為已就緒；
     // 綠色只保留給真的連上：out_connected（本機主控外連）或有進行中的會話（workspace_token 非空）。
     const bool peerLive=flag(status,"out_connected")||(sharing&&!stopping&&!field(status,"workspace_token").empty());
-    COLORREF colour=systemContrast?inkColor:(fatal||(sharing&&!stopping&&!peerLive))?(darkUI?RGB(255,184,106):RGB(175,77,8)):((sharing&&!stopping)?(darkUI?RGB(93,217,162):RGB(16,124,16)):inkColor);
-    if(colour!=state_colour){state_colour=colour;InvalidateRect(state_label,nullptr,TRUE);InvalidateRect(badge,nullptr,TRUE);}
+    // Status tones: warn on its tint while waiting or failing, ok on its tint once connected,
+    // muted on the well otherwise.
+    const bool warning=fatal||(sharing&&!stopping&&!peerLive),linked=sharing&&!stopping;
+    COLORREF colour=systemContrast?inkColor:warning?rgb24(palette->warn):linked?rgb24(palette->ok):mutedColor;
+    const COLORREF tint=systemContrast?panelColor:warning?rgb24(palette->warnTint):linked?rgb24(palette->okTint):wellColor;
+    if(colour!=state_colour||tint!=stateTint){state_colour=colour;stateTint=tint;InvalidateRect(state_label,nullptr,TRUE);InvalidateRect(badge,nullptr,TRUE);}
     // 通知區提示文字跟著狀態；視窗縮到通知區時滑鼠移上去就知道目前情況。
     {auto label=field(status,"state_label");if(label!=tray_state&&tray.hWnd){tray_state=label;auto tip=wide("ShareScreen — "+label);tip.resize(std::min<size_t>(tip.size(),120));wcscpy_s(tray.szTip,tip.c_str());tray.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;Shell_NotifyIconW(NIM_MODIFY,&tray);}}
     // 配對區塊只在配對進行中展開。
@@ -868,7 +1196,7 @@ static void refresh(bool explicitReport=false){retime();auto status=call("{\"op\
     }
     for(auto c:roles)EnableWindow(c,!active&&!pairing_open);
     set(home_help,videoAllowed?"分享畫面：選擇一台螢幕並確認分享":standby_on?"待機中：已配對的電腦可直接連入":hasPeers?"待機已停止：按「恢復待機」讓已配對的電腦連入":"開始使用：首次使用才需要配對碼");
-    set(screen_hint,live?"顯示模式：切換外接螢幕的桌面來源":(videoAllowed?"分享畫面：選擇要傳送的本機桌面":"螢幕排列：連線到裝置後即可調整螢幕"));
+    set(screen_hint,live?"顯示模式：切換外接螢幕的桌面來源":(videoAllowed?"分享畫面：選擇要傳送的本機桌面":WorkspaceUI::utf8::screensEmptyTitle));
     EnableWindow(home_pair,!active&&!pairing_open);
     bool changing=flag(status,"changing");
     bool allowed=live&&!changing&&flag(status,"mode_access");
@@ -907,14 +1235,17 @@ static void refresh(bool explicitReport=false){retime();auto status=call("{\"op\
     {auto d=field(status,"details");auto p=d.find("版本");std::string ver;if(p!=std::string::npos){auto e=d.find('\n',p);ver=d.substr(p,e==std::string::npos?std::string::npos:e-p);}set(about_version,ver.empty()?"ShareScreen 工作區":ver);}
     EnableWindow(btn_pair_show,!busy&&!waiting);
     EnableWindow(btn_refresh,TRUE);
-    auto info=field(status,"out_message");set(out_info,info.empty()?(paired&&!pairForm?"留空自動尋找，或手動指定 IPv4。":"請對方在「接受控制」按「顯示配對碼」。"):info);
+    auto info=field(status,"out_message");
+    if(outMessage!=!info.empty()){outMessage=!info.empty();relayout();InvalidateRect(window,nullptr,TRUE);}
+    set(out_info,info.empty()?(paired&&!pairForm?"留空自動尋找，或手動指定 IPv4。":"請對方在「接受控制」按「顯示配對碼」。"):info);
     EnableWindow(out_ip,!busy);EnableWindow(out_code,!busy);EnableWindow(out_peer,!busy);
     EnableWindow(GetDlgItem(window,26),!busy&&!sharing&&!stopping&&!waiting&&!pairing_open);
     EnableWindow(GetDlgItem(window,27),!busy&&!stopping&&!waiting&&!pairing_open&&paired);
     const bool connected=flag(status,"out_connected");
     std::string phaseLabel=fatal?WorkspaceUI::utf8::phaseDisconnected:stopping?"停止中":changing?WorkspaceUI::utf8::phaseSwitching:pairing_open?WorkspaceUI::utf8::phasePairing:
         live?WorkspaceUI::utf8::phaseConnected:connected?WorkspaceUI::utf8::phaseControlling:busy?WorkspaceUI::utf8::phaseConnecting:sharing?WorkspaceUI::utf8::phaseWaiting:paired?WorkspaceUI::utf8::linkNone:WorkspaceUI::utf8::phaseUnpaired;
-    set(badge,phaseLabel);
+    {auto before=text(badge);set(badge,phaseLabel);
+     if(text(badge)!=before){relayout();accName(badge,(std::wstring(WorkspaceUI::details)+L"："+text(badge)).c_str());}}
     if(!fatal&&busy)set(state_label,connected?WorkspaceUI::utf8::readyToControl:WorkspaceUI::utf8::connectingDevice);
     if(!fatal&&live)set(state_label,changing?WorkspaceUI::utf8::switchingMode:mac?WorkspaceUI::utf8::macModeActive:WorkspaceUI::utf8::windowsMode);
     set(hint_label,connected?"Esc 暫停鍵鼠控制。關閉工作區會縮小到通知區。":live?"按「停止共享」即可恢復本機操作。關閉工作區不會中斷連線。":"關閉視窗會縮小到通知區，共享不會中斷。");
@@ -1031,7 +1362,9 @@ static void roundShape(Gdiplus::Graphics& g,Gdiplus::RectF r,float radius,const 
     if(fill){Gdiplus::SolidBrush brush(gp(*fill));g.FillPath(&brush,&path);}
     Gdiplus::Pen pen(gp(line),width);if(dash)pen.SetDashPattern(dash,2);g.DrawPath(&pen,&path);
 }
-static Gdiplus::RectF box(int left,int top,int right,int bottom){return Gdiplus::RectF(left+0.5f,top+0.5f,float(right-left-1),float(bottom-top-1));}
+// On whole pixels: GDI+ puts pixel centres on whole coordinates, so a 1 px line at x.5 blurs
+// into two half lines (2026-12-31 Windows run).
+static Gdiplus::RectF box(int left,int top,int right,int bottom){return Gdiplus::RectF(float(left),float(top),float(right-left-1),float(bottom-top-1));}
 static std::wstring computerName(){wchar_t name[MAX_COMPUTERNAME_LENGTH+1]{};DWORD n=MAX_COMPUTERNAME_LENGTH+1;return GetComputerNameW(name,&n)?name:L"Windows";}
 // The connection diagram on Home. It is its own owner-drawn STATIC (id 95) so screen readers
 // get its text, "連線圖：…", the same as the Mac app's label.
@@ -1139,15 +1472,15 @@ static void paintWorkspace(HDC dc,const RECT& client){
     const float radius=float(S(radiusCard)),line=float(S(1));
     {
         Gdiplus::Graphics g(dc);g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        roundShape(g,box(S(8),S(8),S(SIDE)-S(4),client.bottom-S(8)),radius,&side,lineColor,line);
-        const int shift=page==0?HERO_SHIFT:0;
+        // The sidebar is a filled panel without a border, the same as the Mac.
+        roundShape(g,box(S(8),S(8),S(SIDE)-S(4),client.bottom-S(8)),radius,&side,systemContrast?lineColor:side,line);
         auto card=[&](int top,int bottom,bool filled){roundShape(g,box(left,S(top),right,S(bottom)),radius,filled?&panelColor:nullptr,lineColor,line);};
         if(page==3){
             int top,bottom;settingsView(client,top,bottom);
             g.SetClip(Gdiplus::Rect(left,top,right-left,bottom-top));
             for(int i=0;i<layout::settingsCount;++i){
-                const int top=layout::settingsTop(layout::SettingsSection(i));
-                card(top-settingsScroll,top+layout::settingsCardHeight[i]-settingsScroll,true);
+                const int top=settingsTops[i];
+                card(top-settingsScroll,top+settingsHeights[i]-settingsScroll,true);
             }
             g.ResetClip();
             // A thin bar on the right shows where the page is scrolled to.
@@ -1159,8 +1492,21 @@ static void paintWorkspace(HDC dc,const RECT& client){
         }
         if(page==4)card(186,MulDiv(client.bottom,96,dpi)-135,true);
         if(screensEmpty())card(130,292,true);
-        if(page==0&&workspace_live)card(140+shift,461+shift,false);
-        if(page==0&&!workspace_live)card(226+shift,(pairForm?506:460)+shift,false);
+        // Home cards are filled with the card colour, the same as the Mac and the other pages.
+        if(page==0)card(homeCardTop(),homeCardBottom(),true);
+        // A well with a line border around every visible text box, cut to the settings view
+        // on the settings page so a box scrolled under the header draws nothing there.
+        {
+            int top=0,bottom=client.bottom;if(page==3)settingsView(client,top,bottom);
+            g.SetClip(Gdiplus::Rect(left,top,right-left,bottom-top));
+            for(auto& f:fieldFrames){
+                if(f.first==out_code||!visibleBit(f.first))continue;
+                const RECT r=f.second;
+                if(r.bottom<=top||r.top>=bottom)continue;
+                roundShape(g,box(r.left,r.top,r.right,r.bottom),float(S(radiusControl)),&fieldColor,systemContrast?inkColor:lineColor,line);
+            }
+            g.ResetClip();
+        }
         // Role switch removed in 0.15; its background well is no longer drawn.
     }
     SetBkMode(dc,TRANSPARENT);SelectObject(dc,font);
@@ -1176,7 +1522,7 @@ static void paintWorkspace(HDC dc,const RECT& client){
         const wchar_t* glyphs[]={iconGeneral,iconInput,iconDisplay,iconFiles,iconDiagnostics,iconAbout};
         auto tint=CreateSolidBrush(systemContrast?canvasColor:rgb24(palette->accentTint));
         for(int i=0;i<6;++i){
-            if(!titles[i])continue;
+            if(!titles[i]||!IsWindowVisible(titles[i]))continue;
             RECT at{};GetWindowRect(titles[i],&at);MapWindowPoints(nullptr,window,(POINT*)&at,2);
             const int cx=at.left-S(20),cy=(at.top+at.bottom)/2,half=S(13);
             SelectObject(dc,tint);SelectObject(dc,GetStockObject(NULL_PEN));
@@ -1223,7 +1569,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         }
         page_title=control(L"STATIC",WorkspaceUI::home,0,20,9,312,32,0,SS_NOPREFIX);SendMessageW(page_title,WM_SETFONT,(WPARAM)title,TRUE);
         SendMessageW(state_label,WM_SETFONT,(WPARAM)font,TRUE);
-        badge=control(L"STATIC",WorkspaceUI::linkNone,54,338,16,90,28,0,SS_OWNERDRAW);
+        badge=control(L"BUTTON",WorkspaceUI::linkNone,54,338,16,90,28,0,WS_TABSTOP);
         heroView=control(L"STATIC",L"",95,0,HERO_TOP,400,HERO_HEIGHT,0,SS_OWNERDRAW|SS_NOPREFIX);
         SetWindowTextW(heroView,heroText().c_str());
         const wchar_t* labels[]={WorkspaceUI::home,WorkspaceUI::displays,WorkspaceUI::devices,WorkspaceUI::settings,WorkspaceUI::diagnostics};
@@ -1261,17 +1607,20 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         control(L"STATIC",L"螢幕排列預覽",37,20,220,218,44,0,SS_OWNERDRAW|SS_NOPREFIX);
         control(L"BUTTON",L"分享本機畫面…",38,248,220,252,32,0,WS_TABSTOP|BS_OWNERDRAW);
         control(L"BUTTON",L"設定延伸桌面…",39,510,220,230,32,0,WS_TABSTOP);
-        screens_empty=control(L"STATIC",L"連線後可以拖曳排列兩台電腦的螢幕，游標會從相鄰的邊緣跨到對方。先到首頁連線到已配對的裝置。",0,36,186,680,44,0,SS_NOPREFIX);
-        control(L"BUTTON",L"到首頁連線",57,36,240,180,32,0,WS_TABSTOP);
+        screens_empty=control(L"STATIC",WorkspaceUI::screensEmptyBody,0,36,186,680,44,0,SS_NOPREFIX);
+        control(L"BUTTON",WorkspaceUI::goHomeConnect,57,36,240,180,32,0,WS_TABSTOP);
         screen_info=control(L"EDIT",L"",0,20,220,720,190,0,ES_READONLY|ES_MULTILINE|WS_VSCROLL|WS_TABSTOP);
         clipboard_note=control(L"STATIC",L"主控端開啟共用剪貼簿後，文字與 PNG 圖片（最多 4 MiB）都會同步。",0,20,390,720,26,0,SS_NOPREFIX);
         check_update=control(L"BUTTON",WorkspaceUI::checkUpdates,33,565,170,175,34,0,WS_TABSTOP);
         // 設定頁的「診斷」卡與「安裝與版本」卡（0.15：把螢幕頁的診斷資訊與版本收進設定頁，貼近 Mac 版面）。
         sectionDiag=control(L"STATIC",L"診斷",0,36,201,680,24,0,SS_NOPREFIX);
         diag_summary=control(L"EDIT",L"",0,36,235,680,92,0,ES_READONLY|ES_MULTILINE|WS_VSCROLL|WS_TABSTOP);
+        subclass(diag_summary,passTabProc);
         control(L"BUTTON",L"開啟完整診斷…",55,36,331,230,32,0,WS_TABSTOP);
         sectionAbout=control(L"STATIC",L"安裝與版本",0,36,201,680,24,0,SS_NOPREFIX);
         about_version=control(L"STATIC",L"",0,36,235,460,24,0,SS_NOPREFIX);
+        for(int i=0;i<layout::settingsCount;++i)
+            if(layout::settingsCollapsible[i])control(L"BUTTON",L"",150+i,0,0,10,10,0,WS_TABSTOP);
         sharescreen::inputOptions.store(readInputOptions());
         control(L"BUTTON",WorkspaceUI::slow,76,112,235,75,29,0,WS_TABSTOP);
         control(L"BUTTON",WorkspaceUI::standard,77,196,235,75,29,0,WS_TABSTOP);
@@ -1312,9 +1661,10 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         pair_deny=control(L"BUTTON",WorkspaceUI::denyDevice,15,200,298,110,34,0,WS_TABSTOP);quick_controls.push_back(pair_deny);
         btn_pair_cancel=control(L"BUTTON",WorkspaceUI::cancelPairing,13,610,298,130,34,0,WS_TABSTOP);quick_controls.push_back(btn_pair_cancel);
         out_controls.push_back(control(L"STATIC",WorkspaceUI::peerAddress,0,20,215,155,26,0));
-        out_ip=control(L"EDIT",L"",0,180,210,300,32,0,WS_TABSTOP|ES_AUTOHSCROLL);out_controls.push_back(out_ip);SendMessageW(out_ip,EM_SETLIMITTEXT,15,0);SendMessageW(out_ip,0x1501,TRUE,(LPARAM)L"已配對可留空，自動偵測");
+        out_ip=control(L"EDIT",L"",0,180,210,300,32,0,WS_TABSTOP|ES_AUTOHSCROLL);out_controls.push_back(out_ip);SendMessageW(out_ip,EM_SETLIMITTEXT,15,0);subclass(out_ip,cueProc);
         out_controls.push_back(control(L"STATIC",WorkspaceUI::sixDigitCode,0,20,259,155,26,0));
         out_code=control(L"EDIT",L"",0,180,254,300,32,0,WS_TABSTOP|ES_NUMBER);out_controls.push_back(out_code);SendMessageW(out_code,EM_SETLIMITTEXT,6,0);
+        subclass(out_code,codeSlotsProc);
         out_controls.push_back(control(L"BUTTON",WorkspaceUI::pairDevice,26,500,254,240,32,0,WS_TABSTOP));
         out_controls.push_back(control(L"STATIC",WorkspaceUI::pairedDevices,0,20,306,155,26,0));
         // 已配對裝置以一列卡片呈現（一張佔滿、兩張各半，更多時左右捲動）；選取的卡片是連線對象。
@@ -1325,12 +1675,14 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         peers=control(L"COMBOBOX",L"",0,20,402,380,200,0,CBS_DROPDOWNLIST|WS_VSCROLL|WS_TABSTOP);
         btn_revoke=control(L"BUTTON",L"移除所選裝置",10,410,400,190,30,0,WS_TABSTOP);
         // 摺疊開關列與診斷面板：排在區塊下方，區塊收合時整組上移
-        diag_edit=control(L"EDIT",L"",0,20,185,720,66,0,ES_READONLY|ES_MULTILINE|WS_VSCROLL|WS_TABSTOP);placements.back().zone=1;ShowWindow(diag_edit,SW_HIDE);
+        diag_edit=control(L"EDIT",L"",0,20,185,720,66,0,ES_READONLY|ES_MULTILINE|WS_VSCROLL|WS_TABSTOP);subclass(diag_edit,passTabProc);placements.back().zone=1;ShowWindow(diag_edit,SW_HIDE);
         // 底部資訊與控制（對齊視窗底緣，永不被版面擠出）
         notice=control(L"STATIC",L"",0,20,0,720,44,76,SS_NOPREFIX);
         hint_label=control(L"STATIC",L"關閉視窗會縮小到通知區，共享不會中斷。",0,20,0,720,20,52,SS_NOPREFIX);
         startup=control(L"BUTTON",WorkspaceUI::loginLaunch,4,20,0,304,26,16,BS_AUTOCHECKBOX|WS_TABSTOP);
         status_hud=control(L"BUTTON",WorkspaceUI::statusHints,98,36,0,460,26,0,BS_AUTOCHECKBOX|WS_TABSTOP);
+        // Tab order follows the Mac: 狀態提示, then 登入後自動開啟.
+        SetWindowPos(startup,status_hud,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
         SendMessageW(status_hud,BM_SETCHECK,sharescreen::hud::enabled()?BST_CHECKED:BST_UNCHECKED,0);
         // Files move by copy and paste (0.15). Save and skip appear only for a file that an
         // older Mac sent with its send button.
@@ -1339,6 +1691,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         control(L"BUTTON",WorkspaceUI::quitApp,11,570,0,170,32,12,WS_TABSTOP);
         applyPalette(h);
         CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);accSetup();
+        settingsTabOrder();
         apply_view();tray_add();refreshEvery=0;noticeWindow=h;refresh();return 0;
     }
     if(msg==WM_SETTINGCHANGE&&!setup&&canvasBrush){applyPalette(h);refresh();return 0;}
@@ -1347,9 +1700,14 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         HDC dc=(HDC)wp;HWND c=(HWND)lp;
         RECT box;GetWindowRect(c,&box);MapWindowPoints(nullptr,h,(POINT*)&box,2);
         RECT bounds;GetClientRect(h,&bounds);
-        bool card=page==3?isSetting(c):page==4&&box.top>=S(187)&&box.top<bounds.bottom-S(122);
+        bool card=page==3?isSetting(c):page==4?box.top>=S(187)&&box.top<bounds.bottom-S(122):inHomeCard(c);
         if(screensEmpty()&&(c==screen_hint||c==screens_empty))card=true;
-        if(msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORLISTBOX||c==screen_info)card=true;
+        if(msg==WM_CTLCOLORLISTBOX||c==screen_info)card=true;
+        // Text boxes are wells, the same as the Mac's fields: the well colour, with a line
+        // border that paintWorkspace draws around them.
+        if(msg==WM_CTLCOLOREDIT||(msg==WM_CTLCOLORSTATIC&&isEdit(c))){
+            SetBkColor(dc,fieldColor);SetTextColor(dc,IsWindowEnabled(c)?inkColor:mutedColor);return (LRESULT)fieldBrush;
+        }
         SetBkColor(dc,card?panelColor:canvasColor);
         SetTextColor(dc,c==state_label?state_colour:(!IsWindowEnabled(c)||c==hint_label||c==pair_detail_label||c==next_label||c==sectionNote||c==displayNote||c==settings_help||c==screens_empty?mutedColor:inkColor));
         return (LRESULT)(card?panelBrush:canvasBrush);
@@ -1410,9 +1768,19 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             if(!manual)SetWindowTextW(out_ip,L"");
             apply_view();refresh();SetFocus(manual?out_ip:manualAddress);return 0;
         }
+        if(!setup&&id>=150&&id<150+layout::settingsCount){
+            const int section=id-150;settingsOpen[section]=!settingsOpen[section];settingsColumnNow();
+            settingsScroll=std::clamp(settingsScroll,0,settingsMax());
+            // Tab order follows the new positions (2026-12-31 Windows run: 開啟完整診斷… came
+            // after the next card's title), and an opened card scrolls into view.
+            settingsTabOrder();
+            apply_view();InvalidateRect(GetDlgItem(h,id),nullptr,FALSE);
+            if(settingsOpen[section])revealCard(section);
+            return 0;
+        }
         if(!setup&&id==49){pairForm=!pairForm;if(!manual&&!pairForm)SetWindowTextW(out_ip,L"");if(!pairForm)SetWindowTextW(out_code,L"");apply_view();refresh();return 0;}
         if(!setup&&id==47){page=2;apply_view();result(call(R"({"op":"pair_start"})"));refresh();return 0;}
-        if(!setup&&(id==48||id==55)){diagnostic=0;nextReport=0;page=4;apply_view();refresh(true);return 0;}
+        if(!setup&&(id==48||id==54||id==55)){diagnostic=0;nextReport=0;page=4;apply_view();refresh(true);return 0;}
         if(!setup&&id==57){SendMessageW(h,WM_COMMAND,40,0);return 0;}
         if(!setup&&id==39){
             if(MessageBoxW(window,L"已安裝虛擬顯示器或已接上第二台螢幕時，請在 Windows 顯示設定選擇「延伸」。開啟顯示設定？",L"設定延伸桌面",MB_OKCANCEL)==IDOK)
@@ -1473,7 +1841,12 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
             int index=(int)SendMessageW(out_peer,LB_GETCURSEL,0,0);
             std::string fp=index>=0&&index<(int)peer_fps.size()?peer_fps[index]:"";
             auto ip=quote(IsWindowVisible(out_ip)?utf8(text(out_ip)):"");
-            if(id==26){result(call("{\"op\":\"out_pair\",\"ip\":"+ip+",\"code\":"+quote(utf8(text(out_code)))+"}"));SetWindowTextW(out_code,L"");}
+            if(id==26){
+                auto reply=call("{\"op\":\"out_pair\",\"ip\":"+ip+",\"code\":"+quote(utf8(text(out_code)))+"}");
+                result(reply);SetWindowTextW(out_code,L"");
+                // A wrong code clears the box and puts the cursor back in it, as on the Mac.
+                if(!field(reply,"error").empty())SetFocus(out_code);
+            }
             else {
                 auto valid=call("{\"op\":\"check_target\",\"ip\":"+ip+",\"peer\":"+quote(fp)+"}");
                 if(!field(valid,"error").empty())result(valid);
@@ -1494,10 +1867,29 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         if(!tray_hint){tray_hint=true;tray.uFlags|=NIF_INFO;wcscpy_s(tray.szInfo,L"ShareScreen 已縮小到通知區，共享與配對持續運作。要完全離開，請選「結束 ShareScreen」。");wcscpy_s(tray.szInfoTitle,L"ShareScreen");tray.dwInfoFlags=NIIF_INFO;Shell_NotifyIconW(NIM_MODIFY,&tray);}
         ShowWindow(h,SW_HIDE);return 0;
     }
+    // Settings check boxes draw as the Mac's switches: the label, then a track that is accent
+    // when on and the line colour when off, with a round knob. Windows keeps the check state,
+    // the keyboard handling and the check box role for screen readers.
+    if(!setup&&!systemContrast&&msg==WM_NOTIFY&&lp&&isSwitch(int(wp))){
+        auto draw=reinterpret_cast<NMCUSTOMDRAW*>(lp);
+        if(draw->hdr.code==NM_CUSTOMDRAW&&draw->dwDrawStage==CDDS_PREPAINT){
+            drawSwitch(*draw);return CDRF_SKIPDEFAULT;
+        }
+    }
     if(!setup&&!systemContrast&&msg==WM_NOTIFY&&lp&&(wp==80||wp==81)){
         auto draw=reinterpret_cast<NMCUSTOMDRAW*>(lp);
         if(draw->hdr.code==NM_CUSTOMDRAW){
-            if(draw->dwDrawStage==CDDS_PREPAINT)return CDRF_NOTIFYITEMDRAW;
+            if(draw->dwDrawStage==CDDS_PREPAINT)return CDRF_NOTIFYITEMDRAW|CDRF_NOTIFYPOSTPAINT;
+            // The trackbar's own focus mark is a dotted inverted frame; cover it and draw the
+            // app's focus ring instead (2026-12-31 Windows run of b39562c).
+            if(draw->dwDrawStage==CDDS_POSTPAINT){
+                if(GetFocus()==draw->hdr.hwndFrom){
+                    RECT r{};GetClientRect(draw->hdr.hwndFrom,&r);
+                    FrameRect(draw->hdc,&r,panelBrush);
+                    drawFocusRing(draw->hdc,r,S(WorkspaceUI::radiusControl*2),systemContrast);
+                }
+                return CDRF_DODEFAULT;
+            }
             if(draw->dwDrawStage==CDDS_ITEMPREPAINT){
                 auto dc=draw->hdc;
                 auto rect=draw->rc;

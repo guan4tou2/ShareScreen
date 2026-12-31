@@ -165,26 +165,24 @@ struct DevicesTab: View {
                         host.prepare(app)
                         host.begin(app, pair: true)
                     }.disabled(!available || !host.free)
-                    Button(WorkspaceUI.enterCode, action: pair).buttonStyle(.borderedProminent)
+                    Button(WorkspaceUI.enterCode, action: pair).buttonStyle(WorkspaceButtonStyle(.primary))
                         .disabled(!available || !host.free)
                 }
             }
             Hint("在一台顯示配對碼，另一台輸入").help("任一台電腦都可以顯示配對碼，在另一台輸入。配對後兩台互相信任，連線時再選擇由哪一台控制。")
             if host.phase == "offering" {
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("這台 Mac 的配對碼").font(.headline)
-                            Spacer()
-                            Button(WorkspaceUI.cancelPairing) {
-                                host.stop()
-                                app.resumeStandby()
-                            }
+                DashboardCard {
+                    HStack {
+                        Text("這台 Mac 的配對碼").font(.headline)
+                        Spacer()
+                        Button(WorkspaceUI.cancelPairing) {
+                            host.stop()
+                            app.resumeStandby()
                         }
-                        Text("本機位址  " + host.address).textSelection(.enabled)
-                        PairingCodeView(host: host)
-                        if !host.message.isEmpty { Text(host.message) }
-                    }.padding(8)
+                    }
+                    Text("本機位址  " + host.address).textSelection(.enabled)
+                    PairingCodeView(host: host)
+                    if !host.message.isEmpty { Text(host.message) }
                 }
             } else if host.phase == "idle" && !host.message.isEmpty {
                 Hint(host.message)
@@ -200,26 +198,42 @@ struct DevicesTab: View {
                 let current = id == app.expectedFingerprint
                 let profile = current ? app.currentProfile : app.deviceProfiles[id]
                 if let profile {
-                    GroupBox {
-                        HStack {
-                            Image(systemName: "desktopcomputer").font(.title2).accessibilityHidden(true)
-                            VStack(alignment: .leading) {
-                                Text(name(profile, id)).bold()
-                                Text(details(profile)).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if current {
-                                Text("使用中").foregroundStyle(Color.accentColor)
-                            } else {
-                                Button(app.connectionState == .disconnected ? "選取" : "切換並連線") {
-                                    app.switchDevice(id)
-                                }.disabled(!switchable)
-                            }
-                            Button(WorkspaceUI.removeDevice, role: .destructive) { forgetting = id }
-                                .disabled(!host.free)
-                                .accessibilityLabel(WorkspaceUI.removeDevice + " " + name(profile, id))
-                        }.padding(8)
+                    HStack(spacing: 12) {
+                        Image(systemName: "desktopcomputer")
+                            .font(.title2)
+                            .foregroundStyle(current ? WorkspacePalette.accentInk : WorkspacePalette.muted)
+                            .frame(width: 36, height: 36)
+                            .background(
+                                RoundedRectangle(cornerRadius: WorkspaceUI.radiusControl)
+                                    .fill(current ? WorkspacePalette.accentTint : WorkspacePalette.well)
+                            )
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(name(profile, id)).fontWeight(.semibold)
+                            Text(details(profile)).font(.caption).foregroundStyle(WorkspacePalette.muted)
+                        }
+                        Spacer()
+                        if current {
+                            StatusPill(text: "使用中", tone: .accent)
+                        } else {
+                            Button(app.connectionState == .disconnected ? "選取" : "切換並連線") {
+                                app.switchDevice(id)
+                            }.disabled(!switchable)
+                        }
+                        Button(WorkspaceUI.removeDevice, role: .destructive) { forgetting = id }
+                            .disabled(!host.free)
+                            .accessibilityLabel(WorkspaceUI.removeDevice + " " + name(profile, id))
                     }
+                    .padding(14)
+                    .background(
+                        RoundedRectangle(cornerRadius: WorkspaceUI.radiusCard)
+                            .fill(WorkspacePalette.card)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: WorkspaceUI.radiusCard)
+                            .stroke(
+                                current ? WorkspacePalette.accent : WorkspacePalette.line, lineWidth: current ? 1.5 : 1)
+                    )
                 }
             }
             Hint("每次連線一台").help("每次連線一台。選取後回首頁連線，將以配對身分檢查對方。")

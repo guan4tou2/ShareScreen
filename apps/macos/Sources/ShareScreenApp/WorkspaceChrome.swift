@@ -115,17 +115,10 @@ struct WorkspaceSidebar: View {
                         Image(systemName: icon).frame(width: 18)
                         Text(title)
                         Spacer()
-                        Text("⌘\(i + 1)").font(.caption).foregroundStyle(.secondary)
+                        Text("⌘\(i + 1)").font(.caption).foregroundStyle(WorkspacePalette.muted)
                     }
-                    .padding(.horizontal, 10).frame(height: 32)
-                    .foregroundStyle(selected ? WorkspacePalette.accentInk : Color.primary)
-                    .background(
-                        RoundedRectangle(cornerRadius: WorkspaceUI.radiusControl)
-                            .fill(selected ? WorkspacePalette.accentTint : .clear)
-                    )
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SidebarTabStyle(selected: selected))
                 .keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: .command)
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .help("\(title)（⌘\(i + 1)）")
@@ -146,43 +139,69 @@ struct WorkspaceSidebar: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(
             RoundedRectangle(cornerRadius: WorkspaceUI.radiusCard).fill(WorkspacePalette.sidebar)
-                .overlay(RoundedRectangle(cornerRadius: WorkspaceUI.radiusCard).stroke(WorkspacePalette.line))
         )
         .accessibilityElement(children: .contain)
         .accessibilityLabel("主要分頁")
     }
 }
 
+/// A sidebar tab: accentTint, a 1.5 px accent border and accentInk when selected, the hover
+/// colour under the pointer (docs/UI_GUIDELINES.md 4).
+private struct SidebarTabStyle: ButtonStyle {
+    let selected: Bool
+    func makeBody(configuration: Configuration) -> some View { Tab(selected: selected, configuration: configuration) }
+    private struct Tab: View {
+        let selected: Bool
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isFocused) private var focused
+        @State private var hovering = false
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: WorkspaceUI.radiusControl)
+            configuration.label
+                .padding(.horizontal, 10).frame(height: 32)
+                .foregroundStyle(selected ? WorkspacePalette.accentInk : WorkspacePalette.ink)
+                .background(
+                    shape.fill(selected ? WorkspacePalette.accentTint : hovering ? WorkspacePalette.hover : .clear)
+                )
+                .overlay(shape.strokeBorder(WorkspacePalette.accent, lineWidth: selected ? 1.5 : 0))
+                .workspaceFocusRing(focused)
+                .contentShape(shape)
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
 // MARK: - Toolbar
 
-struct WorkspaceToolbar: View {
+/// The one header row of every page, the same on Windows: the page title, the status pill
+/// (which opens the connection details), the page's own actions, and the stop button while
+/// anything runs (docs/UI_GUIDELINES.md 2).
+struct WorkspaceToolbar<Actions: View>: View {
+    let title: String
     let status: String
     let tone: WorkspacePresentation.Tone
     let stopLabel: String?
     let stop: () -> Void
     let openStatus: () -> Void
+    @ViewBuilder let actions: () -> Actions
     var body: some View {
         HStack(spacing: 12) {
-            Button(action: openStatus) {
-                HStack(spacing: 8) {
-                    Circle().fill(tone.color).frame(width: 8, height: 8)
-                    Text(status).font(.caption)
-                }.padding(.horizontal, 12).frame(height: 28)
-                    .background(RoundedRectangle(cornerRadius: WorkspaceUI.radiusControl).fill(WorkspacePalette.card))
-                    .overlay(RoundedRectangle(cornerRadius: WorkspaceUI.radiusControl).stroke(WorkspacePalette.line))
-            }
-            .buttonStyle(.plain)
-            .help(WorkspaceUI.details)
-            .accessibilityLabel("\(WorkspaceUI.details)：\(status)")
+            Text(title).font(.system(size: WorkspaceUI.fontTitle, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+            Button(action: openStatus) { StatusPill(text: status, tone: tone.workspace) }
+                .buttonStyle(.plain)
+                .help(WorkspaceUI.details)
+                .accessibilityLabel("\(WorkspaceUI.details)：\(status)")
             Spacer()
+            actions()
             if let stopLabel {
                 Button(role: .destructive, action: stop) { Text(stopLabel) }
-                    .buttonStyle(.borderedProminent).tint(WorkspacePalette.danger)
+                    .buttonStyle(WorkspaceButtonStyle(.stop))
                     .help("與 Ctrl＋Option＋Escape 相同")
                     .accessibilityHint("立即釋放所有按鍵並交回本機控制")
             }
         }
-        .frame(height: 44)
+        .frame(height: 56)
     }
 }
 
@@ -320,15 +339,6 @@ struct ConnectionDiagram: View {
         let duration = model.link == .waiting ? 1.0 : 2.4
         withAnimation(.linear(duration: duration).repeatForever(autoreverses: model.link == .active)) { phase = 24 }
     }
-}
-
-extension WorkspacePalette {
-    static let sidebar = themed(WorkspaceUI.colorSidebar, WorkspaceUI.colorSidebarLight)
-    static let hero = themed(WorkspaceUI.colorHero, WorkspaceUI.colorHeroLight)
-    static let well = themed(WorkspaceUI.colorWell, WorkspaceUI.colorWellLight)
-    static let ok = themed(WorkspaceUI.colorOk, WorkspaceUI.colorOkLight)
-    static let danger = themed(WorkspaceUI.colorDanger, WorkspaceUI.colorDangerLight)
-    static let accentTint = themed(WorkspaceUI.colorAccentTint, WorkspaceUI.colorAccentTintLight)
 }
 
 /// Page title with an optional action on the right, the same on every tab.

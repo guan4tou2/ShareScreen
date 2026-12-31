@@ -130,12 +130,12 @@ int main(){
  click(41);
  check(shown(btn_stop)&&shown(GetDlgItem(test,37)),"active");
  shot(test,"displays");click(43);shot(test,"settings");click(44);shot(test,"diagnostics");
- // The palette follows Windows' app theme and comes straight from the shared tokens unless high contrast is on.
+ // Unified dark palette from shared tokens unless Windows high contrast is on.
  {
    applyPalette(test);refresh();
    if(!systemContrast){
-     check(darkUI==!systemLight(),"follows the app theme");
-     check(palette==(systemLight()?&WorkspaceUI::lightPalette:&WorkspaceUI::darkPalette),"palette choice");
+     check(darkUI,"uses unified dark theme");
+     check(palette==&WorkspaceUI::darkPalette,"palette choice");
      check(canvasColor==rgb24(palette->window)&&panelColor==rgb24(palette->card),"palette");
      check(accentColor==rgb24(palette->accent),"accent");
    }

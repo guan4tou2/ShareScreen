@@ -93,7 +93,7 @@ struct ScreenMapPreview: View {
                             to: CGPoint(x: (passage.x1 - Double(minX)) * scale, y: (passage.y1 - Double(minY)) * scale))
                         path.addLine(
                             to: CGPoint(x: (passage.x2 - Double(minX)) * scale, y: (passage.y2 - Double(minY)) * scale))
-                    }.stroke(Color.green, lineWidth: 3)
+                    }.stroke(WorkspacePalette.ok, lineWidth: 3)
                 }
             }
         }.frame(height: 150).accessibilityElement(children: .ignore)

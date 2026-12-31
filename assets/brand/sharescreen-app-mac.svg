@@ -1,9 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-<rect x="100" y="100" width="824" height="824" rx="185" fill="#F6F8FB"></rect>
-<rect x="100.5" y="100.5" width="823" height="823" rx="184.5" fill="none" stroke="#D9DEE5"></rect>
-<g transform="translate(217.6 217.6) scale(2.3)">
-<rect x="14" y="24" width="110" height="208" rx="30" fill="#2F6FD6"></rect>
-<rect x="132" y="24" width="110" height="208" rx="30" fill="#8DB3F5"></rect>
-<path d="M0 0 L0 100 L26 76 L42 112 L58 105 L43 70 L76 70 Z" transform="translate(92 66) scale(1.05)" fill="#FFFFFF" stroke="#1E2A36" stroke-width="8" stroke-linejoin="round"></path>
-</g>
+  <defs>
+    <linearGradient id="macPlate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#21272B"/>
+      <stop offset="100%" stop-color="#131719"/>
+    </linearGradient>
+    <linearGradient id="leftScreen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#318391"/>
+      <stop offset="100%" stop-color="#226773"/>
+    </linearGradient>
+    <linearGradient id="rightScreen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8FD2D9"/>
+      <stop offset="100%" stop-color="#61B1BA"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#macPlate)"/>
+  <rect x="101" y="101" width="822" height="822" rx="184" fill="none" stroke="#39454B" stroke-width="3"/>
+  <g transform="translate(217.6 217.6) scale(2.3)">
+    <rect x="14" y="24" width="108" height="208" rx="30" fill="url(#leftScreen)"/>
+    <rect x="134" y="24" width="108" height="208" rx="30" fill="url(#rightScreen)"/>
+    <rect x="125.5" y="42" width="5" height="172" rx="2.5" fill="#4DC48E"/>
+    <path d="M0 0 L0 100 L26 76 L42 112 L58 105 L43 70 L76 70 Z" transform="translate(93 66) scale(1.04)" fill="#FFFFFF" stroke="#131719" stroke-width="7.5" stroke-linejoin="round"/>
+  </g>
 </svg>

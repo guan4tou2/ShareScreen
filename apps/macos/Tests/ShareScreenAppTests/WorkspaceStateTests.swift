@@ -44,12 +44,7 @@ final class WorkspaceStateTests: XCTestCase {
             WorkspaceUI.colorMuted, WorkspaceUI.colorAccentInk, WorkspaceUI.colorDangerInk, WorkspaceUI.colorAccent,
             WorkspaceUI.colorDanger
         )
-        let light: Theme = (
-            WorkspaceUI.colorWindowLight, WorkspaceUI.colorCardLight, WorkspaceUI.colorWellLight,
-            WorkspaceUI.colorInkLight, WorkspaceUI.colorMutedLight, WorkspaceUI.colorAccentInkLight,
-            WorkspaceUI.colorDangerInkLight, WorkspaceUI.colorAccentLight, WorkspaceUI.colorDangerLight
-        )
-        for theme in [dark, light] {
+        for theme in [dark] {
             for surface in [theme.window, theme.card, theme.well] {
                 XCTAssertGreaterThanOrEqual(ratio(theme.ink, surface), 4.5)
                 XCTAssertGreaterThanOrEqual(ratio(theme.muted, surface), 4.5)
