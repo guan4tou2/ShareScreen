@@ -635,7 +635,8 @@ static void apply_view(){
     show(screen_info,controls||host||(page==0&&can_send));
     show(GetDlgItem(window,37),controls&&workspace_live);
     show(GetDlgItem(window,38),can_send&&(page==1||page==0));
-    show(GetDlgItem(window,39),(page==1||settings)&&!workspace_live);
+    // 「設定延伸桌面…」只留設定頁的「畫面與延伸桌面」區（有區塊標題與說明），不再於螢幕頁重複出現。
+    show(GetDlgItem(window,39),settings&&!workspace_live);
     for(int id=34;id<=36;id++)show(GetDlgItem(window,id),controls&&workspace_live);
     show(home_help,page==0&&!workspace_live);
     show(diag_edit,diag);
@@ -746,7 +747,10 @@ static void refresh(bool explicitReport=false){retime();auto status=call("{\"op\
     bool paired=flag(status,"paired"),sharing=flag(status,"sharing"),stopping=flag(status,"stopping");
     bool fatal=flag(status,"fatal");
     // 狀態顏色：需要處理（橘）優先於共享中（綠），其餘用系統文字色。
-    COLORREF colour=systemContrast?inkColor:fatal?(darkUI?RGB(255,184,106):RGB(175,77,8)):((sharing&&!stopping)?(darkUI?RGB(93,217,162):RGB(16,124,16)):inkColor);
+    // 待機但尚未連上任何對端（可被連入卻還沒人連）也用橘色，與 Mac 一致，避免「等待連線」被誤讀為已就緒；
+    // 綠色只保留給真的連上：out_connected（本機主控外連）或有進行中的會話（workspace_token 非空）。
+    const bool peerLive=flag(status,"out_connected")||(sharing&&!stopping&&!field(status,"workspace_token").empty());
+    COLORREF colour=systemContrast?inkColor:(fatal||(sharing&&!stopping&&!peerLive))?(darkUI?RGB(255,184,106):RGB(175,77,8)):((sharing&&!stopping)?(darkUI?RGB(93,217,162):RGB(16,124,16)):inkColor);
     if(colour!=state_colour){state_colour=colour;InvalidateRect(state_label,nullptr,TRUE);InvalidateRect(badge,nullptr,TRUE);}
     // 通知區提示文字跟著狀態；視窗縮到通知區時滑鼠移上去就知道目前情況。
     {auto label=field(status,"state_label");if(label!=tray_state&&tray.hWnd){tray_state=label;auto tip=wide("ShareScreen — "+label);tip.resize(std::min<size_t>(tip.size(),120));wcscpy_s(tray.szTip,tip.c_str());tray.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;Shell_NotifyIconW(NIM_MODIFY,&tray);}}
