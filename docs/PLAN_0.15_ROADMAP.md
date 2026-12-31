@@ -69,7 +69,7 @@
 - [ ] **Phase 5：Windows 管理視窗重構與雙端對齊**
   - [ ] Task 5.1：拆分 `manager.cpp` 並導入 Stack/Flex Layout Helper（消除硬編碼座標）——部分完成，已建置驗證，待實機：新增 `manager_layout.hpp`（`vstack`／`hstack`／`scale`）、`manager_rpc.hpp`（JSON 呼叫、跳脫與解析快取）、`manager_theme.hpp`（主題選擇與色值轉換）；設定頁四張卡片的起點與等分列（側欄分頁、裝置分頁）改由流式排版計算，主機測試確認與舊座標逐點相同，並涵蓋 100%／125%／150% DPI；首頁「控制其他電腦」已配對時的 4 列（裝置卡片、位址切換、手動位址、狀態行）與配對表單展開後的兩個位置改由 `homeColumn()` 計算，主機測試確認與舊座標相同、列不重疊，Windows UI 夾具輸出不變。未做：配對表單本身與裝置頁（page 2）的條件座標仍是手寫數字；DWM 與 owner-draw 繪製仍在 manager.cpp。
   - [x] Task 5.2：狀態更新改由 Rust 事件推送（取代 1 秒輪詢）——已建置驗證，待實機：共享程序回報內容改變、程序結束與自動重啟時，Rust 呼叫 `ss_manager_notify()`，以 `PostMessageW(WM_APP+3)` 通知視窗；多執行緒同時通知會合併成一則訊息（主機測試 8 執行緒×1000 次只送出 1 則）。保底計時器平時 5 秒，只有配對碼顯示中、主控連線、切換角色或背景作業時維持 1 秒。Rust 端不直接操作 HWND。
-  - [x] Task 5.3：對齊新版雙主題色票、頂部緊急停止列、首頁瘦身與 `controller.cpp` 體驗統一——已建置驗證，待實機：管理視窗跟隨 `AppsUseLightTheme` 並在 `WM_SETTINGCHANGE` 切換（4.1 已做，主題讀取移到 `manager_theme.hpp` 共用）；頂部「停止」按鈕在每頁都是紅色；側欄 3 頁（4.2）；分享確認的 `\\n` 誤寫已修正；傳送檔案改為先選檔，再以實際檔名與大小確認（拖放同樣）；控制視窗套用雙主題色票與深色標題列，右上新增「收合為右側邊緣（F8）」，Windows 拒絕前景切換時藍邊展開 2 秒顯示「點一下開始控制」。首頁已配對裝置改為一列 owner-draw 卡片（取代下拉選單，Windows UI 夾具測試與截圖確認）。`check_distribution.py` 因 `dist/` 為舊封裝而失敗，於 6.3 重新封裝後驗證。
+  - [x] Task 5.3：對齊新版雙主題色票、頂部緊急停止列、首頁瘦身與 `controller.cpp` 體驗統一——已建置驗證，待實機：管理視窗跟隨 `AppsUseLightTheme` 並在 `WM_SETTINGCHANGE` 切換（4.1 已做，主題讀取移到 `manager_theme.hpp` 共用）（2026-12-31 已撤回：兩端改用單一深色柔霧青色票，不再跟隨系統深淺色，見 `docs/UI_GUIDELINES.md` 第 4 節。）；頂部「停止」按鈕在每頁都是紅色；側欄 3 頁（4.2）；分享確認的 `\\n` 誤寫已修正；傳送檔案改為先選檔，再以實際檔名與大小確認（拖放同樣）；控制視窗套用雙主題色票與深色標題列，右上新增「收合為右側邊緣（F8）」，Windows 拒絕前景切換時藍邊展開 2 秒顯示「點一下開始控制」。首頁已配對裝置改為一列 owner-draw 卡片（取代下拉選單，Windows UI 夾具測試與截圖確認）。`check_distribution.py` 因 `dist/` 為舊封裝而失敗，於 6.3 重新封裝後驗證。
 - [ ] **Phase 6：SSDLC 安全測試、實機驗收清單重整與全量驗證**
   - [x] Task 6.1：補齊協定與影像封包 Fuzzing / 屬性測試，以及 C++ 原生測試編譯靜態檢查——已完成：`sharescreen-protocol/tests/malformed.rs`（5 項）與 `video.rs` `malformed_tests`（3 項）以固定種子產生超長長度、截斷 NALU、非法 UTF-8、深層巢狀、極端解析度、亂序與溢位序號、SSVIDEO1 標頭等輸入，全數回傳錯誤且無 panic；`scripts/check_receiver_geometry.sh` 以 ASan＋UBSan 執行 7 個 C++ 主機測試。0.15 未新增相依套件，`deny.toml` 不需變更；本機未安裝 cargo-deny，由 CI 執行。`docs/THREAT_MODEL.md` 已同步 0.15 實作（該檔為未追蹤檔案，未納入提交）。
   - [x] Task 6.2：精簡 `HARDWARE_ACCEPTANCE.md` 為常駐回歸矩陣並加入 0.15 畫質／延遲驗收項——已完成：0.6.6 至 0.14.2 的版本專屬清單併入版本無關的第 10–13 節（游標軌跡與方向鍵、效能量測方法、剪貼簿與檔案、共用游標與 Windows 主控），移除已刪除的「僅剪貼簿」與手動角色流程；新增第 14 節「0.15 新增驗收項」（P0 安全、影像與編碼基準、連線與待機、前端與日常體驗）。第 1 節矩陣有他人未提交的修改，本次未動。
@@ -336,7 +336,7 @@
   1. 在 `scripts/workspace_ui.py` 定義兩套語意 Token（`dark` 與 `light`）：
      - **Dark**：`canvas: 0x1C1D21`、`sidebar: 0x22242A`、`card: 0x262830`、`hero: 0x22252E`、`well: 0x2F323C`、`line: 0x3A3D48`（或低透明邊框）、`ink: 0xF5F6F8`、`muted: 0x9CA0AE`、`accent: 0x3B82F6`。
      - **Light**：`canvas: 0xF4F5F7`、`sidebar: 0xECEEF2`、`card: 0xFFFFFF`、`hero: 0xF8F9FB`、`well: 0xE6E9EF`、`line: 0xD8DCE4`、`ink: 0x181A20`、`muted: 0x5E6472`、`accent: 0x2563EB`。
-  2. Mac 端 `WorkspacePalette` 改用動態 `NSColor(name:dynamicProvider:)` 自動跟隨系統外觀，側邊欄背景搭配輕量 `.ultraThinMaterial`。
+  2. Mac 端 `WorkspacePalette` 改用動態 `NSColor(name:dynamicProvider:)` 自動跟隨系統外觀，側邊欄背景搭配輕量 `.ultraThinMaterial`。（2026-12-31 已撤回：兩端改用單一深色柔霧青色票，不再跟隨系統深淺色，見 `docs/UI_GUIDELINES.md` 第 4 節。）
   3. 維持高對比度無障礙（WCAG AA 以上）與系統 High Contrast 覆寫邏輯。
 - **驗收條件**：
   - 執行 `python3 scripts/workspace_ui.py` 重新生成雙端標頭並通過現有 `WorkspacePresentationTests` 與 `workspace_ui` 測試。
@@ -447,7 +447,7 @@
   - `crates/sharescreen-windows/native/manager.cpp`、`manager_theme.hpp`、`controller.cpp`
   - `crates/sharescreen-windows/native/workspace_ui.hpp`
 - **實作細節**：
-  1. 讀取 Windows 系統深淺色登錄檔（`AppsUseLightTheme`）並監聽 `WM_SETTINGCHANGE`，搭配 `WorkspaceUI` 新版 Light／Dark 色票自動切換（High Contrast 維持最高優先權）。
+  1. 讀取 Windows 系統深淺色登錄檔（`AppsUseLightTheme`）並監聽 `WM_SETTINGCHANGE`，搭配 `WorkspaceUI` 新版 Light／Dark 色票自動切換（High Contrast 維持最高優先權）。（2026-12-31 已撤回：兩端改用單一深色柔霧青色票，不再跟隨系統深淺色，見 `docs/UI_GUIDELINES.md` 第 4 節。）
   2. 頂部工具列比照 Mac 加入固定狀態膠囊與紅色「停止共享／停止控制」按鈕；側邊欄同步精簡為 3 頁（首頁／螢幕／設定），首頁與 Mac 維持完全一致的對等裝置卡片與檔案拖放區。
   3. 修正 `manager.cpp:1231` 分享確認 `MessageBoxW` 字串中的 `\\n` 誤寫；修正 `manager.cpp:1257` 傳送檔案流程為「先選檔、再以實際檔名與大小確認」。
   4. 前景控制視窗（`controller.cpp`）套用雙主題色票，頂部新增「收合為右側邊緣（F8）」按鈕；4 像素藍邊若因 Windows 拒絕自動前景切換而未進入，短暫高光閃動並提示點擊藍邊啟用。
