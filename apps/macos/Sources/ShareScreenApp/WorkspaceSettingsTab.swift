@@ -12,7 +12,7 @@ struct SettingsTab: View {
             generalCard
             inputCard
             DashboardCard {
-                SectionHeading(WorkspaceUI.displayTitle, icon: "display.2")
+                SectionHeading(WorkspaceUI.displayTitle, icon: WorkspaceUI.iconDisplay)
                 if app.videoPhase == .active {
                     Hint("延伸桌面使用中變更時，會先停止再以新設定重新開始。")
                 }
@@ -29,7 +29,7 @@ struct SettingsTab: View {
                 }
             }
             DashboardCard {
-                SectionHeading(WorkspaceUI.filesTitle, icon: "doc.on.clipboard")
+                SectionHeading(WorkspaceUI.filesTitle, icon: WorkspaceUI.iconFiles)
                 Toggle("與對方共用剪貼簿", isOn: $app.clipboardSync)
                     .onChange(of: app.clipboardSync) { _ in app.updateClipboardSync() }
                 Hint(
@@ -45,7 +45,7 @@ struct SettingsTab: View {
 
     private var generalCard: some View {
         DashboardCard {
-            SectionHeading(WorkspaceUI.generalTitle, icon: "link")
+            SectionHeading(WorkspaceUI.generalTitle, icon: WorkspaceUI.iconGeneral)
             Toggle(
                 WorkspaceUI.allowPeerModes,
                 isOn: Binding(get: { app.rememberWorkspaceAccess }, set: { app.setRememberedWorkspaceAccess($0) })
@@ -133,7 +133,7 @@ struct SettingsTab: View {
 
     private var inputCard: some View {
         DashboardCard {
-            SectionHeading(WorkspaceUI.inputTitle, icon: "keyboard")
+            SectionHeading(WorkspaceUI.inputTitle, icon: WorkspaceUI.iconInput)
             Picker("Caps Lock／Fn 切換 Windows 中英文", selection: $app.inputMethodShortcut) {
                 ForEach(InputMethodShortcut.allCases) { Text($0.title).tag($0) }
             }.disabled(app.controlling).onChange(of: app.inputMethodShortcut) { _ in app.saveConnectionSettings() }
@@ -263,7 +263,7 @@ struct AdvancedTab: View {
             switch section {
             case 1:
                 DashboardCard {
-                    SectionHeading(WorkspaceUI.network, icon: "cable.connector")
+                    SectionHeading(WorkspaceUI.network, icon: WorkspaceUI.iconNetwork)
                     Text(app.linkMessage).font(.callout)
                     Button(WorkspaceUI.refreshNetwork) { app.refreshNetwork() }
                     LinkPanel(app: app)
@@ -308,7 +308,7 @@ struct AdvancedTab: View {
     private var diagnosticsCard: some View {
         DashboardCard {
             HStack {
-                SectionHeading(WorkspaceUI.reportTitle, icon: "stethoscope")
+                SectionHeading(WorkspaceUI.reportTitle, icon: WorkspaceUI.iconDiagnostics)
                 Spacer()
                 Button(WorkspaceUI.refresh) {
                     app.refreshPermissions()

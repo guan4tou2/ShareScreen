@@ -27,3 +27,6 @@ for package in sorted(metadata["packages"], key=lambda item: (item["name"], item
         for file in files:
             shutil.copyfile(file, dest / file.name)
 (output / "RUST-DEPENDENCIES.md").write_text("\n".join(rows) + "\n")
+# The Windows app embeds a few Phosphor icon glyphs (native/phosphor_icons.hpp).
+if "windows" in sys.argv[2]:
+    shutil.copyfile(root / "vendor/phosphor/LICENSE", output / "Phosphor-Icons-LICENSE.txt")

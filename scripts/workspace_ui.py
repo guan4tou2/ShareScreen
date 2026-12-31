@@ -137,6 +137,33 @@ cpp += "};\n"
 cpp += "namespace utf8 {\n"
 cpp += "".join(f"inline constexpr auto {key} = {json.dumps(value, ensure_ascii=False)};\n" for key, value in items.items() if isinstance(value, str))
 cpp += "}  // namespace utf8\n"
+# Icons by purpose: the SF Symbol the Mac draws and the Phosphor glyph Windows draws, so
+# both apps show the same picture in the same place (docs/UI_GUIDELINES.md 4). Windows embeds
+# only these glyphs: after changing the list run scripts/phosphor_subset.py.
+icons = [
+    ("iconHome", "house", "house", 0xE2C2),
+    ("iconDisplays", "display", "monitor", 0xE32E),
+    ("iconSettings", "slider.horizontal.3", "sliders-horizontal", 0xE434),
+    ("iconThisMac", "laptopcomputer", "laptop", 0xE586),
+    ("iconThisPC", "desktopcomputer", "desktop", 0xE560),
+    ("iconGeneral", "link", "link", 0xE2E2),
+    ("iconInput", "keyboard", "keyboard", 0xE2D8),
+    ("iconDisplay", "display.2", "screencast", 0xE404),
+    ("iconFiles", "doc.on.clipboard", "clipboard-text", 0xE198),
+    ("iconDiagnostics", "stethoscope", "stethoscope", 0xE7EA),
+    ("iconAbout", "shippingbox", "package", 0xE390),
+    ("iconNetwork", "cable.connector", "plugs", 0xEB56),
+]
+if "--icons" in sys.argv:
+    print(",".join(f"U+{code:04X}" for _, _, _, code in icons))
+    sys.exit(0)
+for key, symbol, phosphor, code in icons:
+    swift += f"    static let {key} = {json.dumps(symbol)}\n"
+    cpp += f"inline constexpr auto {key} = L\"\\x{code:04X}\";  // Phosphor {phosphor}\n"
+font_header = root / "crates/sharescreen-windows/native/phosphor_icons.hpp"
+listed = font_header.read_text().splitlines()[1] if font_header.exists() else ""
+if listed != "// Glyphs: " + " ".join(f"{code:04X}" for _, _, _, code in icons):
+    sys.exit("The embedded Phosphor glyphs differ from the icon list: run scripts/phosphor_subset.py")
 swift = swift.replace("enum WorkspaceUI", "import Foundation\n\nenum WorkspaceUI")
 for name, body in [("apps/macos/Sources/ShareScreenApp/WorkspaceUI.swift", swift),
                    ("crates/sharescreen-windows/native/workspace_ui.hpp", cpp)]:

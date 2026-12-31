@@ -304,4 +304,16 @@ inline constexpr auto reenterCode = "重新輸入";
 inline constexpr auto retryNow = "立即重試";
 inline constexpr auto openSettings = "開啟系統設定";
 }  // namespace utf8
+inline constexpr auto iconHome = L"\xE2C2";  // Phosphor house
+inline constexpr auto iconDisplays = L"\xE32E";  // Phosphor monitor
+inline constexpr auto iconSettings = L"\xE434";  // Phosphor sliders-horizontal
+inline constexpr auto iconThisMac = L"\xE586";  // Phosphor laptop
+inline constexpr auto iconThisPC = L"\xE560";  // Phosphor desktop
+inline constexpr auto iconGeneral = L"\xE2E2";  // Phosphor link
+inline constexpr auto iconInput = L"\xE2D8";  // Phosphor keyboard
+inline constexpr auto iconDisplay = L"\xE404";  // Phosphor screencast
+inline constexpr auto iconFiles = L"\xE198";  // Phosphor clipboard-text
+inline constexpr auto iconDiagnostics = L"\xE7EA";  // Phosphor stethoscope
+inline constexpr auto iconAbout = L"\xE390";  // Phosphor package
+inline constexpr auto iconNetwork = L"\xEB56";  // Phosphor plugs
 }

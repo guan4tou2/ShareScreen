@@ -242,4 +242,16 @@ enum WorkspaceUI {
             }
         }
     }
+    static let iconHome = "house"
+    static let iconDisplays = "display"
+    static let iconSettings = "slider.horizontal.3"
+    static let iconThisMac = "laptopcomputer"
+    static let iconThisPC = "desktopcomputer"
+    static let iconGeneral = "link"
+    static let iconInput = "keyboard"
+    static let iconDisplay = "display.2"
+    static let iconFiles = "doc.on.clipboard"
+    static let iconDiagnostics = "stethoscope"
+    static let iconAbout = "shippingbox"
+    static let iconNetwork = "cable.connector"
 }

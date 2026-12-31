@@ -72,7 +72,7 @@ def main():
             "Windows payload does not match VERSION")
     require((app / "Contents/Resources/Windows/VERSION.txt").read_text().strip() == expected_version,
             "Bundled Windows version does not match the app")
-    require(notices | {"licenses/RUST-DEPENDENCIES.md"} <= payload.keys(),
+    require(notices | {"licenses/RUST-DEPENDENCIES.md", "licenses/Phosphor-Icons-LICENSE.txt"} <= payload.keys(),
             "Windows payload is missing required dependency notices")
     for name in payload:
         require(name in runtimes | {"ShareScreenAgent.exe", "VERSION.txt"} | GUIDES
