@@ -468,7 +468,9 @@ async fn a_cancelled_paste_stops_its_file_and_leaves_nothing_to_save() {
         copied(&dir, "two.bin", &big),
     ]);
     let attachments = &session.clipboard.attachments;
-    eventually(|| attachments.paste.remote_files().is_some()).await;
+    // Two 64 MiB files take longer than the default 5 s to reach the other end on the Windows
+    // CI runner (three timeouts on main, 2026-12-31).
+    eventually_for(30, || attachments.paste.remote_files().is_some()).await;
     paste::request(&session).unwrap();
     let progress = || {
         let p = attachments.progress.json();
