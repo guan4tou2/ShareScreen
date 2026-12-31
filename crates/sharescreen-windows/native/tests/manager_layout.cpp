@@ -14,7 +14,9 @@ int main() {
     assert(layout::settingsTop(layout::settingsInput) == 300);
     assert(layout::settingsTop(layout::settingsDisplay) == 677);
     assert(layout::settingsTop(layout::settingsFiles) == 839);
-    assert(layout::settingsEnd() == 1037);
+    assert(layout::settingsTop(layout::settingsDiag) == 1037);
+    assert(layout::settingsTop(layout::settingsAbout) == 1231);
+    assert(layout::settingsEnd() == 1361);
     // Cards never overlap.
     for (int i = 0; i + 1 < layout::settingsCount; ++i)
         assert(layout::settingsTop(layout::SettingsSection(i)) + layout::settingsCardHeight[i] <
