@@ -76,7 +76,7 @@ static HFONT font,head,big,title; // 一般／小標（粗體）／配對碼大�
 // zone 1 的控制項排在配對／進階區塊下方，區塊收合時整組上移（見 block_shift）。
 struct Placed{HWND c;int x,y,w,h,bottom,zone;};static std::vector<Placed> placements;static int S(int v){return MulDiv(v,(int)dpi,96);}
 // page_title names the open page, like the Mac header; state_label below it says what the connection is doing.
-static HWND page_title,state_label,next_label,summary_label,btn_start,btn_stop,btn_refresh,startup,notice,hint_label,pair_title,status_hud;
+static HWND page_title,state_label,next_label,summary_label,btn_start,btn_stop,btn_refresh,startup,hint_label,pair_title,status_hud;
 static HWND peers,btn_revoke;
 static std::vector<std::pair<std::wstring,std::wstring>> outCards; // 首頁已配對裝置卡片：名稱、指紋前 8 碼
 static HWND pair_code_edit,btn_pair_show,btn_pair_enter,btn_pair_cancel,pair_peer_label,pair_status_label,pair_detail_label,pair_allow,pair_deny,diag_edit;
@@ -94,6 +94,8 @@ using sharescreen::rpc::quote;
 using sharescreen::rpc::view;using sharescreen::rpc::field;using sharescreen::rpc::flag;
 static std::wstring text(HWND h){int n=GetWindowTextLengthW(h);std::wstring s(n+1,0);GetWindowTextW(h,s.data(),n+1);s.resize(n);return s;}
 // 文字沒變就不重設：狀態每秒輪詢一次，重設相同文字會讓標籤每秒閃一下。
+static void relayout();
+static HWND notice;
 static void set(HWND h,const std::string& s){
     auto next=wide(s);
     // A multi-line edit box breaks lines only at "\r\n".
@@ -101,7 +103,11 @@ static void set(HWND h,const std::string& s){
         wchar_t cls[8]{};GetClassNameW(h,cls,8);
         if(!lstrcmpiW(cls,L"Edit")){std::wstring lines;for(size_t i=0;i<next.size();i++){if(next[i]==L'\n'&&(i==0||next[i-1]!=L'\r'))lines+=L'\r';lines+=next[i];}next=lines;}
     }
-    if(text(h)!=next)SetWindowTextW(h,next.c_str());
+    if(text(h)!=next){
+        const bool wasEmpty=text(h).empty();SetWindowTextW(h,next.c_str());
+        // The notice row takes room only while it says something.
+        if(h==notice&&wasEmpty!=next.empty())relayout();
+    }
 }
 // The reply to "開始共享" stays in the notice only until the receiver reports its own state.
 static bool startNotice=false;
@@ -125,7 +131,7 @@ static LRESULT CALLBACK hoverProc(HWND h,UINT m,WPARAM w,LPARAM l){
 }
 static HWND control(const wchar_t* cls,const wchar_t* title,int id,int x,int y,int w,int h,int bottom,DWORD style=0){
     if(!setup&&!wcscmp(cls,L"BUTTON")&&(style&BS_TYPEMASK)==BS_PUSHBUTTON)style|=BS_OWNERDRAW;
-    HWND c=CreateWindowExW(wcscmp(cls,L"EDIT")==0?WS_EX_CLIENTEDGE:0,cls,title,WS_CHILD|WS_VISIBLE|style,x,y,w,h,window,(HMENU)(INT_PTR)id,GetModuleHandleW(nullptr),nullptr);SendMessageW(c,WM_SETFONT,(WPARAM)font,TRUE);
+    HWND c=CreateWindowExW(wcscmp(cls,L"EDIT")==0&&setup?WS_EX_CLIENTEDGE:0,cls,title,WS_CHILD|WS_VISIBLE|style,x,y,w,h,window,(HMENU)(INT_PTR)id,GetModuleHandleW(nullptr),nullptr);SendMessageW(c,WM_SETFONT,(WPARAM)font,TRUE);
     if(c&&(style&BS_TYPEMASK)==BS_OWNERDRAW&&!wcscmp(cls,L"BUTTON")){SetPropW(c,L"ShareScreenHover",(HANDLE)GetWindowLongPtrW(c,GWLP_WNDPROC));SetWindowLongPtrW(c,GWLP_WNDPROC,(LONG_PTR)hoverProc);}
     placements.push_back({c,x,y,w,h,bottom,0});return c;}
 static std::wstring choose(bool save,bool data=false){wchar_t path[32768]={};OPENFILENAMEW file={};file.lStructSize=sizeof(file);file.hwndOwner=window;file.lpstrFilter=L"公開憑證 (*.pem)\0*.pem\0\0";if(data)file.lpstrFilter=L"所有檔案\0*.*\0\0";file.lpstrFile=path;file.nMaxFile=32768;file.lpstrDefExt=data?nullptr:L"pem";file.Flags=OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);return (save?GetSaveFileNameW(&file):GetOpenFileNameW(&file))?path:L"";}
@@ -170,7 +176,8 @@ static int diagnostic=0;
 static std::wstring reportText;
 static ULONGLONG nextReport=0;
 static bool darkUI=false,systemContrast=false;
-static HBRUSH canvasBrush=nullptr,panelBrush=nullptr,sideBrush=nullptr;
+static HBRUSH canvasBrush=nullptr,panelBrush=nullptr,sideBrush=nullptr,fieldBrush=nullptr;
+static COLORREF fieldColor;
 // Sidebar width and the extra room Home gives the connection diagram, in 96-dpi pixels.
 static constexpr int SIDE=224,HERO_TOP=100,HERO_HEIGHT=124,HERO_SHIFT=100;
 static sharescreen::Connection link;static int stageAt=0;static bool linkReceiver=false;
@@ -205,6 +212,8 @@ static void applyPalette(HWND h){
     if(canvasBrush)DeleteObject(canvasBrush);
     if(panelBrush)DeleteObject(panelBrush);
     if(sideBrush)DeleteObject(sideBrush);
+    if(fieldBrush)DeleteObject(fieldBrush);
+    fieldColor=color(palette->well,COLOR_WINDOW);fieldBrush=CreateSolidBrush(fieldColor);
     canvasBrush=CreateSolidBrush(canvasColor);panelBrush=CreateSolidBrush(panelColor);
     sideBrush=CreateSolidBrush(color(palette->sidebar,COLOR_WINDOW));
     if(auto dll=LoadLibraryExW(L"dwmapi.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32)){
@@ -298,6 +307,8 @@ static void drawIcon(HDC dc,const wchar_t* glyph,int cx,int cy,int size,COLORREF
     DrawTextW(dc,glyph,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
     SelectObject(dc,old);DeleteObject(f);
 }
+static bool inHomeCard(HWND c);
+static bool isEdit(HWND c){wchar_t cls[8]{};return c&&GetClassNameW(c,cls,8)&&!lstrcmpiW(cls,L"Edit");}
 // The 2 px keyboard focus outline in focusRing, inside the control so it is never clipped.
 static void drawFocusRing(HDC dc,RECT r,int radius,bool high){
  if(high){InflateRect(&r,-S(3),-S(3));DrawFocusRect(dc,&r);return;}
@@ -407,7 +418,7 @@ static bool drawWorkspaceButton(const DRAWITEMSTRUCT& item){
  // with white text, secondary is the well with a line border, a selected choice is accentTint
  // with an accent border, the header status is its tone on its tint. Disabled buttons are the
  // well with muted text. High contrast keeps the system colours.
- const auto bg=(secondary&&!stop&&((page==3&&id!=11&&id!=48)||(page==4&&(id==67||id==68))))?panelColor:canvasColor;
+ const auto bg=(secondary&&!stop&&((page==3&&id!=11&&id!=48)||(page==4&&(id==67||id==68))||inHomeCard(item.hwndItem)))?panelColor:canvasColor;
  COLORREF fill,border,ink;int borderWidth=S(1);
  if(high){
    const bool solid=selected&&!(role||mode||pill);
@@ -523,10 +534,24 @@ static bool settingsSlot(HWND c,int& x,int& y,int& w,int& h){
 static bool isSetting(HWND c){int x=-1,y=0,w=-1,h=0;return settingsSlot(c,x,y,w,h);}
 // The part of the window the settings cards scroll in, in pixels: below the page header and
 // above the footer text and buttons.
+// The footer hint shares the button row while 另存檔案 and 略過 are hidden, which is almost
+// always; they only appear for a file from an older Mac.
+static bool footerInline(){return !visibleBit(GetDlgItem(window,31));}
+// Home: the diagram has a fixed height; the card under it starts right below it.
+static int heroShift(){return workspace_live?HERO_SHIFT:14;}
+static int homeCardTop(){return (workspace_live?140:226)+heroShift();}
+static int homeCardBottom(){return (workspace_live?461:(pairForm?506:460))+heroShift();}
+static bool inHomeCard(HWND c){
+    if(page!=0||!c)return false;
+    RECT box;GetWindowRect(c,&box);MapWindowPoints(nullptr,window,(POINT*)&box,2);
+    return box.top>=S(homeCardTop())&&box.bottom<=S(homeCardBottom());
+}
 static void settingsView(const RECT& r,int& top,int& bottom){
     top=S(100);bottom=int(r.bottom)-S(8);
     for(auto& p:placements){
         if(!p.bottom||!visibleBit(p.c)||isSetting(p.c))continue;
+        if(p.c==notice&&text(notice).empty())continue;
+        if(p.c==hint_label&&footerInline())continue;
         bottom=std::min(bottom,int(r.bottom)-S(p.bottom+p.h)-S(8));
     }
 }
@@ -556,11 +581,11 @@ static void relayout(){
                 if(p.c==badge){
                     auto heading=text(page_title);SIZE titleSize{};SelectObject(measure,title);
                     GetTextExtentPoint32W(measure,heading.c_str(),int(heading.size()),&titleSize);
-                    x=S(20)+titleSize.cx+S(12);y=S(21);width=size.cx+S(34);height=S(26);
-                }else{y=S(14);width=size.cx+S(8);height=S(40);}
+                    x=S(20)+titleSize.cx+S(12);y=S(31);width=size.cx+S(34);height=S(26);
+                }else{y=S(24);width=size.cx+S(8);height=S(40);}
                 SelectObject(measure,old);ReleaseDC(window,measure);
             }
-            if(p.c==state_label){y=S(60);height=S(20);width=S(520);}
+            if(p.c==state_label){y=S(70);height=S(20);width=S(520);}
             if(id==34||id==35){x=S(id==34?20:386);y=S(180);width=S(354);height=S(WorkspaceUI::cardHeight);}
             if(id==45||id==46){x=S(id==45?23:176);y=S(150);width=S(150);height=S(30);}
             if(id==37){x=S(386);y=S(266);width=S(354);height=S(44);}
@@ -571,7 +596,7 @@ static void relayout(){
                 if(p.c==screen_hint){x=S(36);y=S(150);width=S(680);}
                 if(id==39){x=S(226);y=S(240);width=S(230);height=S(32);}
             }
-            if(p.c==btn_stop){x=S(564);y=S(17);width=S(176);height=S(34);}
+            if(p.c==btn_stop){x=S(564);y=S(27);width=S(176);height=S(34);}
             if(p.c==btn_start||p.c==btn_refresh)y=S(271);
             if(p.c==btn_refresh)x=S(362);
 
@@ -628,7 +653,9 @@ static void relayout(){
             else if(p.c==heroView){x=S(SIDE+10);y=S(HERO_TOP);width=int(r.right)+S(SIDE)-S(10)-x;height=S(HERO_HEIGHT);}
             else{
                 x+=S(SIDE);
-                if(page==0&&!p.bottom&&y>=S(136))y+=S(HERO_SHIFT);
+                if(page==0&&!p.bottom&&y>=S(136))y+=S(heroShift());
+                if(p.c==notice&&text(notice).empty())height=0;
+                if(p.c==hint_label&&footerInline()){y=int(r.bottom)-S(12+26);width=S(530)+extra;}
             }
         }
         // Cut settings controls at the edges of the scrolling area, so they never cover the
@@ -1192,7 +1219,6 @@ static void paintWorkspace(HDC dc,const RECT& client){
         Gdiplus::Graphics g(dc);g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         // The sidebar is a filled panel without a border, the same as the Mac.
         roundShape(g,box(S(8),S(8),S(SIDE)-S(4),client.bottom-S(8)),radius,&side,systemContrast?lineColor:side,line);
-        const int shift=page==0?HERO_SHIFT:0;
         auto card=[&](int top,int bottom,bool filled){roundShape(g,box(left,S(top),right,S(bottom)),radius,filled?&panelColor:nullptr,lineColor,line);};
         if(page==3){
             int top,bottom;settingsView(client,top,bottom);
@@ -1211,8 +1237,22 @@ static void paintWorkspace(HDC dc,const RECT& client){
         }
         if(page==4)card(186,MulDiv(client.bottom,96,dpi)-135,true);
         if(screensEmpty())card(130,292,true);
-        if(page==0&&workspace_live)card(140+shift,461+shift,false);
-        if(page==0&&!workspace_live)card(226+shift,(pairForm?506:460)+shift,false);
+        // Home cards are filled with the card colour, the same as the Mac and the other pages.
+        if(page==0)card(homeCardTop(),homeCardBottom(),true);
+        // A well with a line border around every visible text box, cut to the settings view
+        // on the settings page so a box scrolled under the header draws nothing there.
+        {
+            int top=0,bottom=client.bottom;if(page==3)settingsView(client,top,bottom);
+            g.SetClip(Gdiplus::Rect(left,top,right-left,bottom-top));
+            for(auto& p:placements){
+                if(!isEdit(p.c)||!visibleBit(p.c))continue;
+                RECT r;GetWindowRect(p.c,&r);MapWindowPoints(nullptr,window,(POINT*)&r,2);
+                if(r.bottom<=top||r.top>=bottom)continue;
+                InflateRect(&r,S(4),S(4));
+                roundShape(g,box(r.left,r.top,r.right,r.bottom),float(S(radiusControl)),&fieldColor,systemContrast?inkColor:lineColor,line);
+            }
+            g.ResetClip();
+        }
         // Role switch removed in 0.15; its background well is no longer drawn.
     }
     SetBkMode(dc,TRANSPARENT);SelectObject(dc,font);
@@ -1399,9 +1439,14 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         HDC dc=(HDC)wp;HWND c=(HWND)lp;
         RECT box;GetWindowRect(c,&box);MapWindowPoints(nullptr,h,(POINT*)&box,2);
         RECT bounds;GetClientRect(h,&bounds);
-        bool card=page==3?isSetting(c):page==4&&box.top>=S(187)&&box.top<bounds.bottom-S(122);
+        bool card=page==3?isSetting(c):page==4?box.top>=S(187)&&box.top<bounds.bottom-S(122):inHomeCard(c);
         if(screensEmpty()&&(c==screen_hint||c==screens_empty))card=true;
-        if(msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORLISTBOX||c==screen_info)card=true;
+        if(msg==WM_CTLCOLORLISTBOX||c==screen_info)card=true;
+        // Text boxes are wells, the same as the Mac's fields: the well colour, with a line
+        // border that paintWorkspace draws around them.
+        if(msg==WM_CTLCOLOREDIT||(msg==WM_CTLCOLORSTATIC&&isEdit(c))){
+            SetBkColor(dc,fieldColor);SetTextColor(dc,IsWindowEnabled(c)?inkColor:mutedColor);return (LRESULT)fieldBrush;
+        }
         SetBkColor(dc,card?panelColor:canvasColor);
         SetTextColor(dc,c==state_label?state_colour:(!IsWindowEnabled(c)||c==hint_label||c==pair_detail_label||c==next_label||c==sectionNote||c==displayNote||c==settings_help||c==screens_empty?mutedColor:inkColor));
         return (LRESULT)(card?panelBrush:canvasBrush);
