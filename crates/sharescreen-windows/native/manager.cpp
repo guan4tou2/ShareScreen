@@ -755,7 +755,12 @@ static bool footerInline(){return !visibleBit(GetDlgItem(window,31));}
 // Home: the diagram has a fixed height; the card under it starts right below it.
 static int heroShift(){return workspace_live?HERO_SHIFT:14;}
 static int homeCardTop(){return (workspace_live?140:226)+heroShift();}
-static int homeCardBottom(){return (workspace_live?461:(pairForm?506:460))+heroShift();}
+// With a typed address the status line sits where 顯示配對碼 is (2026-12-31 Windows run of
+// b39562c: the two overlapped). Its default text repeats the address box's hint, so it only
+// shows for a real message, and then 顯示配對碼 and the card move down a row.
+static bool outMessage=false;
+static bool manualInfoRow(){return manual&&!pairForm&&outMessage;}
+static int homeCardBottom(){return (workspace_live?461:(pairForm?506:460+(manualInfoRow()?52:0)))+heroShift();}
 static bool inHomeCard(HWND c){
     if(page!=0||!c)return false;
     RECT box;GetWindowRect(c,&box);MapWindowPoints(nullptr,window,(POINT*)&box,2);
@@ -817,6 +822,7 @@ static void relayout(){
 
             if(page==0&&GetDlgCtrlID(p.c)==38){y=S(266);x=S(20);}
             if(p.c==transfer_state&&page==0)y=S(466);
+            if((p.c==home_pair||p.c==transfer_state)&&page==0&&manualInfoRow())y+=S(52);
             if(p.c==screen_info&&page==0)height=S(workspace_live?144:132);
             else if(p.c==screen_info||p.c==diag_edit)height=std::max(S(85),int(r.bottom)-y-S(126));
             if(contains(out_controls,p.c)){
@@ -826,7 +832,10 @@ static void relayout(){
             if(!pairForm&&hasPeers){
                 if(p.c==out_peer||p.c==out_controls[5]||id==27)y=S(layout::homeTop(layout::homePeers));
                 if(p.c==out_ip||p.c==out_controls[0])y=S(layout::homeTop(layout::homeAddress));
-                if(p.c==out_info){y=S(manual?layout::homeTop(layout::homeInfo):layout::homeInfoAutomatic());width=S(720);}
+                if(p.c==out_info){
+                    y=S(manual?layout::homeTop(layout::homeInfo):layout::homeInfoAutomatic());width=S(720);
+                    if(manual&&!outMessage)height=0;
+                }
             }
             if(GetDlgCtrlID(p.c)==49||p.c==manualAddress)y=S(pairForm?layout::homeFormPairToggle:layout::homeTop(layout::homeManual));
             if(p.c==out_info&&pairForm)y=S(layout::homeFormInfo);
@@ -1226,7 +1235,9 @@ static void refresh(bool explicitReport=false){retime();auto status=call("{\"op\
     {auto d=field(status,"details");auto p=d.find("版本");std::string ver;if(p!=std::string::npos){auto e=d.find('\n',p);ver=d.substr(p,e==std::string::npos?std::string::npos:e-p);}set(about_version,ver.empty()?"ShareScreen 工作區":ver);}
     EnableWindow(btn_pair_show,!busy&&!waiting);
     EnableWindow(btn_refresh,TRUE);
-    auto info=field(status,"out_message");set(out_info,info.empty()?(paired&&!pairForm?"留空自動尋找，或手動指定 IPv4。":"請對方在「接受控制」按「顯示配對碼」。"):info);
+    auto info=field(status,"out_message");
+    if(outMessage!=!info.empty()){outMessage=!info.empty();relayout();InvalidateRect(window,nullptr,TRUE);}
+    set(out_info,info.empty()?(paired&&!pairForm?"留空自動尋找，或手動指定 IPv4。":"請對方在「接受控制」按「顯示配對碼」。"):info);
     EnableWindow(out_ip,!busy);EnableWindow(out_code,!busy);EnableWindow(out_peer,!busy);
     EnableWindow(GetDlgItem(window,26),!busy&&!sharing&&!stopping&&!waiting&&!pairing_open);
     EnableWindow(GetDlgItem(window,27),!busy&&!stopping&&!waiting&&!pairing_open&&paired);
@@ -1868,7 +1879,17 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
     if(!setup&&!systemContrast&&msg==WM_NOTIFY&&lp&&(wp==80||wp==81)){
         auto draw=reinterpret_cast<NMCUSTOMDRAW*>(lp);
         if(draw->hdr.code==NM_CUSTOMDRAW){
-            if(draw->dwDrawStage==CDDS_PREPAINT)return CDRF_NOTIFYITEMDRAW;
+            if(draw->dwDrawStage==CDDS_PREPAINT)return CDRF_NOTIFYITEMDRAW|CDRF_NOTIFYPOSTPAINT;
+            // The trackbar's own focus mark is a dotted inverted frame; cover it and draw the
+            // app's focus ring instead (2026-12-31 Windows run of b39562c).
+            if(draw->dwDrawStage==CDDS_POSTPAINT){
+                if(GetFocus()==draw->hdr.hwndFrom){
+                    RECT r{};GetClientRect(draw->hdr.hwndFrom,&r);
+                    FrameRect(draw->hdc,&r,panelBrush);
+                    drawFocusRing(draw->hdc,r,S(WorkspaceUI::radiusControl*2),systemContrast);
+                }
+                return CDRF_DODEFAULT;
+            }
             if(draw->dwDrawStage==CDDS_ITEMPREPAINT){
                 auto dc=draw->hdc;
                 auto rect=draw->rc;
