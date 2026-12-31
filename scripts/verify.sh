@@ -49,10 +49,11 @@ fi
 mingw="${SHARESCREEN_LLVM_MINGW:-$HOME/Library/Caches/ShareScreen/toolchains/llvm-mingw-20261006-ucrt-macos-universal}"
 if [[ -x "$mingw/bin/x86_64-w64-mingw32-clang++" ]]; then
   echo "== Windows workspace UI test compiles =="
+  # The same libraries build.rs links for the agent, so a new import fails here first.
   ui_test_dir="$(mktemp -d "${TMPDIR:-/private/tmp}/ShareScreen-ui.XXXXXX")"
   "$mingw/bin/x86_64-w64-mingw32-clang++" -std=c++17 -static -O1 -Wall -Wno-unused-function -Wno-unused-variable \
     crates/sharescreen-windows/native/tests/workspace.cpp -o "$ui_test_dir/workspace.exe" \
-    -luser32 -lgdi32 -lgdiplus -loleacc -loleaut32 -lshell32 -lcomdlg32 -ladvapi32 -lole32 -luuid -lcomctl32
+    -luser32 -lgdi32 -lgdiplus -loleacc -loleaut32 -lshell32 -lcomdlg32 -ladvapi32 -lole32 -luuid
   rm -rf "$ui_test_dir"
 else
   echo "== Windows workspace UI test：略過，找不到 LLVM-MinGW（$mingw）=="

@@ -351,10 +351,20 @@ static void drawSwitch(const NMCUSTOMDRAW& draw){
         Gdiplus::Pen focus(gp(focusColor),float(S(2)));g.DrawPath(&focus,&ring);
     }
 }
+// Subclass a control without comctl32 (the agent imports no comctl32, see build.rs): the
+// previous window procedure is kept in a property and called through.
+static LRESULT callOld(HWND h,UINT m,WPARAM w,LPARAM l){
+    return CallWindowProcW((WNDPROC)GetPropW(h,L"ShareScreenOldProc"),h,m,w,l);
+}
+static void subclass(HWND c,WNDPROC proc){
+    if(!c)return;
+    SetPropW(c,L"ShareScreenOldProc",(HANDLE)GetWindowLongPtrW(c,GWLP_WNDPROC));
+    SetWindowLongPtrW(c,GWLP_WNDPROC,(LONG_PTR)proc);
+}
 static bool isEdit(HWND c){wchar_t cls[8]{};return c&&GetClassNameW(c,cls,8)&&!lstrcmpiW(cls,L"Edit");}
 // The six-digit code box shows its digits in 3 + 3 slots, the same as the Mac. It stays a
 // normal edit box, so typing, paste and screen readers see one field with the digits.
-static LRESULT CALLBACK codeSlotsProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
+static LRESULT CALLBACK codeSlotsProc(HWND h,UINT m,WPARAM w,LPARAM l){
     if(m==WM_ERASEBKGND)return 1;
     if(m==WM_PAINT){
         PAINTSTRUCT ps{};HDC dc=BeginPaint(h,&ps);RECT r;GetClientRect(h,&r);
@@ -381,7 +391,8 @@ static LRESULT CALLBACK codeSlotsProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,D
         }
         EndPaint(h,&ps);return 0;
     }
-    LRESULT result=DefSubclassProc(h,m,w,l);
+    if(m==WM_NCDESTROY){LRESULT r=callOld(h,m,w,l);RemovePropW(h,L"ShareScreenOldProc");return r;}
+    LRESULT result=callOld(h,m,w,l);
     // The box draws typed text and selections straight away, outside WM_PAINT: paint the
     // slots again over it, and keep the caret hidden since the active slot shows where it is.
     switch(m){
@@ -582,8 +593,9 @@ static void settingsTabOrder(){
 }
 // A read-only multi-line box asks for Tab and then does nothing with it, so focus could not
 // leave the diagnostics box (2026-12-31 Windows run). Let Tab move on.
-static LRESULT CALLBACK passTabProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
-    LRESULT r=DefSubclassProc(h,m,w,l);
+static LRESULT CALLBACK passTabProc(HWND h,UINT m,WPARAM w,LPARAM l){
+    LRESULT r=callOld(h,m,w,l);
+    if(m==WM_NCDESTROY)RemovePropW(h,L"ShareScreenOldProc");
     if(m==WM_GETDLGCODE)r&=~(DLGC_WANTTAB|DLGC_WANTALLKEYS);
     return r;
 }
@@ -1537,7 +1549,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         // 設定頁的「診斷」卡與「安裝與版本」卡（0.15：把螢幕頁的診斷資訊與版本收進設定頁，貼近 Mac 版面）。
         sectionDiag=control(L"STATIC",L"診斷",0,36,201,680,24,0,SS_NOPREFIX);
         diag_summary=control(L"EDIT",L"",0,36,235,680,92,0,ES_READONLY|ES_MULTILINE|WS_VSCROLL|WS_TABSTOP);
-        SetWindowSubclass(diag_summary,passTabProc,1,0);
+        subclass(diag_summary,passTabProc);
         control(L"BUTTON",L"開啟完整診斷…",55,36,331,230,32,0,WS_TABSTOP);
         sectionAbout=control(L"STATIC",L"安裝與版本",0,36,201,680,24,0,SS_NOPREFIX);
         about_version=control(L"STATIC",L"",0,36,235,460,24,0,SS_NOPREFIX);
@@ -1586,7 +1598,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         out_ip=control(L"EDIT",L"",0,180,210,300,32,0,WS_TABSTOP|ES_AUTOHSCROLL);out_controls.push_back(out_ip);SendMessageW(out_ip,EM_SETLIMITTEXT,15,0);SendMessageW(out_ip,0x1501,TRUE,(LPARAM)L"已配對可留空，自動偵測");
         out_controls.push_back(control(L"STATIC",WorkspaceUI::sixDigitCode,0,20,259,155,26,0));
         out_code=control(L"EDIT",L"",0,180,254,300,32,0,WS_TABSTOP|ES_NUMBER);out_controls.push_back(out_code);SendMessageW(out_code,EM_SETLIMITTEXT,6,0);
-        SetWindowSubclass(out_code,codeSlotsProc,1,0);
+        subclass(out_code,codeSlotsProc);
         out_controls.push_back(control(L"BUTTON",WorkspaceUI::pairDevice,26,500,254,240,32,0,WS_TABSTOP));
         out_controls.push_back(control(L"STATIC",WorkspaceUI::pairedDevices,0,20,306,155,26,0));
         // 已配對裝置以一列卡片呈現（一張佔滿、兩張各半，更多時左右捲動）；選取的卡片是連線對象。
@@ -1597,7 +1609,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM wp,LPARAM lp){
         peers=control(L"COMBOBOX",L"",0,20,402,380,200,0,CBS_DROPDOWNLIST|WS_VSCROLL|WS_TABSTOP);
         btn_revoke=control(L"BUTTON",L"移除所選裝置",10,410,400,190,30,0,WS_TABSTOP);
         // 摺疊開關列與診斷面板：排在區塊下方，區塊收合時整組上移
-        diag_edit=control(L"EDIT",L"",0,20,185,720,66,0,ES_READONLY|ES_MULTILINE|WS_VSCROLL|WS_TABSTOP);SetWindowSubclass(diag_edit,passTabProc,1,0);placements.back().zone=1;ShowWindow(diag_edit,SW_HIDE);
+        diag_edit=control(L"EDIT",L"",0,20,185,720,66,0,ES_READONLY|ES_MULTILINE|WS_VSCROLL|WS_TABSTOP);subclass(diag_edit,passTabProc);placements.back().zone=1;ShowWindow(diag_edit,SW_HIDE);
         // 底部資訊與控制（對齊視窗底緣，永不被版面擠出）
         notice=control(L"STATIC",L"",0,20,0,720,44,76,SS_NOPREFIX);
         hint_label=control(L"STATIC",L"關閉視窗會縮小到通知區，共享不會中斷。",0,20,0,720,20,52,SS_NOPREFIX);
