@@ -365,7 +365,9 @@ static bool isEdit(HWND c){wchar_t cls[8]{};return c&&GetClassNameW(c,cls,8)&&!l
 // The address box's hint, in the muted text colour: the system cue banner draws it in a fixed
 // grey that is too faint on the dark field (2026-12-31 Windows run, #575757, about 1.9:1).
 static LRESULT CALLBACK cueProc(HWND h,UINT m,WPARAM w,LPARAM l){
-    if(m==WM_PAINT&&GetWindowTextLengthW(h)==0&&GetFocus()!=h){
+    // Shown until something is typed, focused or not, like the Mac's placeholder. The caret is
+    // hidden between BeginPaint and EndPaint, so it still shows over the hint.
+    if(m==WM_PAINT&&GetWindowTextLengthW(h)==0){
         PAINTSTRUCT ps{};HDC dc=BeginPaint(h,&ps);RECT r;GetClientRect(h,&r);
         FillRect(dc,&r,fieldBrush?fieldBrush:panelBrush);
         RECT text{};SendMessageW(h,EM_GETRECT,0,(LPARAM)&text);
@@ -375,7 +377,12 @@ static LRESULT CALLBACK cueProc(HWND h,UINT m,WPARAM w,LPARAM l){
     }
     if(m==WM_NCDESTROY){LRESULT r=callOld(h,m,w,l);RemovePropW(h,L"ShareScreenOldProc");return r;}
     LRESULT r=callOld(h,m,w,l);
-    if(m==WM_SETFOCUS||m==WM_KILLFOCUS||m==WM_SETTEXT)InvalidateRect(h,nullptr,TRUE);
+    // Typing into an empty box draws only the new character: repaint so the hint goes away.
+    switch(m){
+    case WM_SETFOCUS:case WM_KILLFOCUS:case WM_SETTEXT:case WM_CHAR:case WM_KEYDOWN:
+    case WM_PASTE:case WM_CUT:case WM_CLEAR:case WM_UNDO:case EM_REPLACESEL:
+        InvalidateRect(h,nullptr,TRUE);break;
+    }
     return r;
 }
 static LRESULT CALLBACK codeSlotsProc(HWND h,UINT m,WPARAM w,LPARAM l){
@@ -636,9 +643,11 @@ static void accSettingsToggles(){
     for(int i=0;i<layout::settingsCount;++i){
         HWND c=GetDlgItem(window,150+i);if(!c)continue;
         // The Win32 button has no UIA ExpandCollapse pattern; say the state in the name too.
+        // It stays a push button: as an outline button UIA showed a Pane with no Invoke
+        // (2026-12-31 Windows run of c9e254c).
         accName(c,(text(titles[i])+(settingsOpen[i]?L"，已展開":L"，已收合")).c_str());
         VARIANT v;VariantInit(&v);v.vt=VT_I4;
-        v.lVal=ROLE_SYSTEM_OUTLINEBUTTON;accProps->SetHwndProp(c,OBJID_CLIENT,CHILDID_SELF,PROPID_ACC_ROLE,v);
+        v.lVal=ROLE_SYSTEM_PUSHBUTTON;accProps->SetHwndProp(c,OBJID_CLIENT,CHILDID_SELF,PROPID_ACC_ROLE,v);
         v.lVal=(settingsOpen[i]?STATE_SYSTEM_EXPANDED:STATE_SYSTEM_COLLAPSED)|STATE_SYSTEM_FOCUSABLE|(IsWindowVisible(c)?0:STATE_SYSTEM_INVISIBLE);
         accProps->SetHwndProp(c,OBJID_CLIENT,CHILDID_SELF,PROPID_ACC_STATE,v);
     }
